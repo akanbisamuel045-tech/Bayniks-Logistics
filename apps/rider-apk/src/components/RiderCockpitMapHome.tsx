@@ -38,7 +38,7 @@ import { initiateNativePhoneCall, shareLiveTripDetails } from '../services/nativ
 import {
   CURATED_NIGERIA_PLACES,
   MapSearchPlace,
-  requestRealDeviceLocation,
+  requestRealDeviceLocationWithDiagnostics,
   watchRealDeviceLocation,
 } from '../utils/locationSearch';
 
@@ -80,6 +80,7 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
     setPreferredMapEngine,
     currentLocation,
     currentBearing,
+    currentAccuracy,
     setCurrentLocation,
     dispatchRadiusKm,
     setDispatchRadiusKm,
@@ -119,9 +120,15 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
   // Sync currentLocation with the rider's real device GPS location on mount and live movement
   useEffect(() => {
     let active = true;
-    requestRealDeviceLocation().then((fix) => {
-      if (active && fix) {
-        setCurrentLocation({ lat: fix.lat, lng: fix.lng }, fix.heading, fix.speed, fix.accuracy);
+    requestRealDeviceLocationWithDiagnostics().then((result) => {
+      if (active && result.fix) {
+        setCurrentLocation(
+          { lat: result.fix.lat, lng: result.fix.lng },
+          result.fix.heading,
+          result.fix.speed,
+          result.fix.accuracy
+        );
+        setRecenterNonce((n) => n + 1);
       }
     });
     const stopWatch = watchRealDeviceLocation((fix) => {
@@ -137,14 +144,29 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
 
   const handleSyncRealGps = async () => {
     setSearchedPlace(null);
-    const fix = await requestRealDeviceLocation();
-    if (fix) {
-      setCurrentLocation({ lat: fix.lat, lng: fix.lng }, fix.heading, fix.speed, fix.accuracy);
+    const result = await requestRealDeviceLocationWithDiagnostics();
+    if (result.fix) {
+      setCurrentLocation(
+        { lat: result.fix.lat, lng: result.fix.lng },
+        result.fix.heading,
+        result.fix.speed,
+        result.fix.accuracy
+      );
       setRecenterNonce((n) => n + 1);
-      showToast('Centered on your real current GPS location');
+      if (result.fix.source === 'ip_approx') {
+        showToast(
+          result.errorMessage ||
+            'Using approximate network location (~2.5km). Open on localhost/HTTPS or enable GPS for exact pin.'
+        );
+      } else {
+        const acc = Math.round(result.fix.accuracy ?? currentAccuracy ?? 20);
+        showToast(`Live GPS synced (±${acc}m)`);
+      }
     } else {
       setRecenterNonce((n) => n + 1);
-      showToast('GPS centered on dispatch bike');
+      showToast(
+        result.errorMessage || 'Could not detect device GPS. Allow location access and try again.'
+      );
     }
   };
 
@@ -548,11 +570,18 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
                   playKeypadChime();
                   handleSyncRealGps();
                 }}
-                title="Center location"
+                title="Center on real GPS location"
                 aria-label="Center location"
-                className="w-10 h-10 rounded-full bg-white text-[#18181B] shadow-md border border-zinc-100 flex items-center justify-center active:scale-95 transition-all cursor-pointer hover:bg-zinc-50"
+                data-testid="cockpit-center-gps-btn"
+                className="w-10 h-10 rounded-full bg-white text-[#18181B] shadow-md border border-zinc-100 flex items-center justify-center relative active:scale-95 transition-all cursor-pointer hover:bg-zinc-50"
               >
                 <Crosshair size={18} strokeWidth={2.2} />
+                {currentAccuracy > 0 && currentAccuracy <= 150 && (
+                  <span
+                    className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#FF5722] border-2 border-white"
+                    aria-hidden="true"
+                  />
+                )}
               </button>
 
               {!hasActiveDelivery && (

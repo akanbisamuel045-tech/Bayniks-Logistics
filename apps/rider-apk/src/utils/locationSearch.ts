@@ -131,36 +131,162 @@ export interface DeviceLocationFix extends LatLng {
   accuracy?: number;
   heading?: number;
   speed?: number;
+  source?: 'gps' | 'network_wifi' | 'ip_approx';
 }
 
-/** Fetches the device/browser's current physical GPS coordinates (`{ lat, lng }`). */
-export function requestRealDeviceLocation(): Promise<DeviceLocationFix | null> {
-  if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
-    return Promise.resolve(null);
-  }
+export interface DeviceLocationDiagnostics {
+  fix: DeviceLocationFix | null;
+  errorCode?: 'permission_denied' | 'insecure_origin' | 'unavailable' | 'timeout';
+  errorMessage?: string;
+}
 
+function getBrowserPositionOnce(options: PositionOptions): Promise<{
+  pos?: GeolocationPosition;
+  code?: number;
+}> {
   return new Promise((resolve) => {
     try {
       navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          resolve({
-            lat: pos.coords.latitude,
-            lng: pos.coords.longitude,
-            accuracy: pos.coords.accuracy,
-            heading: pos.coords.heading ?? 0,
-            speed: pos.coords.speed ?? 0,
-          });
-        },
-        () => resolve(null),
-        { enableHighAccuracy: true, timeout: 8000, maximumAge: 10000 }
+        (pos) => resolve({ pos }),
+        (err) => resolve({ code: err?.code }),
+        options
       );
     } catch {
-      resolve(null);
+      resolve({ code: 2 });
     }
   });
 }
 
-/** Subscribes to live device GPS updates and returns a clean stop callback. */
+async function fetchApproximateIpLocation(): Promise<DeviceLocationFix | null> {
+  if (typeof fetch === 'undefined') return null;
+  if (typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent || '')) {
+    return null;
+  }
+
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 3500) : null;
+  try {
+    const res = await fetch('https://ipwho.is/', {
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      success?: boolean;
+      latitude?: number;
+      longitude?: number;
+    };
+    if (data && data.success !== false && Number.isFinite(data.latitude) && Number.isFinite(data.longitude)) {
+      return {
+        lat: Number(data.latitude),
+        lng: Number(data.longitude),
+        accuracy: 2500,
+        heading: 0,
+        speed: 0,
+        source: 'ip_approx',
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/**
+ * Fetches current device coordinates with multi-tier fallback:
+ * 1) High-accuracy hardware GPS (`maximumAge: 0`)
+ * 2) Low-power Wi-Fi / OS Location Service (`enableHighAccuracy: false`) on timeout/unavailable
+ * 3) Explicit error diagnostic (+ coarse IP geo fallback in live browsers if blocked/timed out)
+ */
+export async function requestRealDeviceLocationWithDiagnostics(): Promise<DeviceLocationDiagnostics> {
+  if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+    const ipFix = await fetchApproximateIpLocation();
+    return {
+      fix: ipFix,
+      errorCode: 'unavailable',
+      errorMessage: 'Geolocation API is unavailable in this browser.',
+    };
+  }
+
+  if (typeof window !== 'undefined' && window.isSecureContext === false) {
+    const ipFix = await fetchApproximateIpLocation();
+    return {
+      fix: ipFix,
+      errorCode: 'insecure_origin',
+      errorMessage:
+        'Browser blocked exact GPS on non-HTTPS LAN URL. Open via localhost/HTTPS or Android APK for exact street GPS.',
+    };
+  }
+
+  // Pass 1: High-accuracy fresh GPS fix
+  const highAcc = await getBrowserPositionOnce({
+    enableHighAccuracy: true,
+    timeout: 9000,
+    maximumAge: 0,
+  });
+
+  if (highAcc.pos) {
+    return {
+      fix: {
+        lat: highAcc.pos.coords.latitude,
+        lng: highAcc.pos.coords.longitude,
+        accuracy: highAcc.pos.coords.accuracy,
+        heading: highAcc.pos.coords.heading ?? 0,
+        speed: highAcc.pos.coords.speed ?? 0,
+        source: 'gps',
+      },
+    };
+  }
+
+  // If permission was explicitly denied, do not retry geolocation — fall back only to diagnostic (+ optional IP approx)
+  if (highAcc.code === 1) {
+    const ipFix = await fetchApproximateIpLocation();
+    return {
+      fix: ipFix,
+      errorCode: 'permission_denied',
+      errorMessage: 'Location permission denied. Allow location access in browser or Android settings.',
+    };
+  }
+
+  // Pass 2: Wi-Fi / OS Location Services (resolves reliably indoors & on Windows/macOS laptops)
+  const lowAcc = await getBrowserPositionOnce({
+    enableHighAccuracy: false,
+    timeout: 8000,
+    maximumAge: 60000,
+  });
+
+  if (lowAcc.pos) {
+    return {
+      fix: {
+        lat: lowAcc.pos.coords.latitude,
+        lng: lowAcc.pos.coords.longitude,
+        accuracy: lowAcc.pos.coords.accuracy,
+        heading: lowAcc.pos.coords.heading ?? 0,
+        speed: lowAcc.pos.coords.speed ?? 0,
+        source: 'network_wifi',
+      },
+    };
+  }
+
+  const ipFix = await fetchApproximateIpLocation();
+  const isTimeout = highAcc.code === 3 || lowAcc.code === 3;
+  return {
+    fix: ipFix,
+    errorCode: isTimeout ? 'timeout' : 'unavailable',
+    errorMessage: isTimeout
+      ? 'GPS signal timed out indoors. Turn on Windows/Android Location Services and retry.'
+      : 'Device location sensor unavailable. Enable Location Services in system settings.',
+  };
+}
+
+/** Fetches the device/browser's current physical GPS coordinates (`{ lat, lng }`). */
+export async function requestRealDeviceLocation(): Promise<DeviceLocationFix | null> {
+  const result = await requestRealDeviceLocationWithDiagnostics();
+  return result.fix;
+}
+
+/** Subscribes to live device GPS updates with automatic Wi-Fi fallback & accuracy guard. */
 export function watchRealDeviceLocation(
   onFix: (fix: DeviceLocationFix) => void
 ): () => void {
@@ -168,29 +294,58 @@ export function watchRealDeviceLocation(
     return () => undefined;
   }
 
-  let watchId: number | null = null;
+  let primaryWatchId: number | null = null;
+  let fallbackWatchId: number | null = null;
+  let lastFixAt = 0;
+  let lastAccuracy = Infinity;
+
+  const emitIfQualityAcceptable = (pos: GeolocationPosition, source: 'gps' | 'network_wifi') => {
+    const acc = typeof pos.coords.accuracy === 'number' ? pos.coords.accuracy : 50;
+    const now = Date.now();
+    // Avoid overwriting a fresh <100m GPS fix with a noisy >1000m cell-tower jump
+    if (lastAccuracy < 100 && acc > 1000 && now - lastFixAt < 30000) {
+      return;
+    }
+    lastFixAt = now;
+    lastAccuracy = acc;
+    onFix({
+      lat: pos.coords.latitude,
+      lng: pos.coords.longitude,
+      accuracy: acc,
+      heading: pos.coords.heading ?? 0,
+      speed: pos.coords.speed ?? 0,
+      source,
+    });
+  };
+
   try {
-    watchId = navigator.geolocation.watchPosition(
-      (pos) => {
-        onFix({
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
-          accuracy: pos.coords.accuracy,
-          heading: pos.coords.heading ?? 0,
-          speed: pos.coords.speed ?? 0,
-        });
+    primaryWatchId = navigator.geolocation.watchPosition(
+      (pos) => emitIfQualityAcceptable(pos, 'gps'),
+      (err) => {
+        // Attach network/Wi-Fi fallback watcher if high-accuracy GPS times out or is unavailable
+        if (err?.code !== 1 && fallbackWatchId === null) {
+          try {
+            fallbackWatchId = navigator.geolocation.watchPosition(
+              (pos) => emitIfQualityAcceptable(pos, 'network_wifi'),
+              () => undefined,
+              { enableHighAccuracy: false, timeout: 15000, maximumAge: 10000 }
+            );
+          } catch {
+            // Ignore fallback watcher errors
+          }
+        }
       },
-      () => undefined,
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 }
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
     );
   } catch {
     return () => undefined;
   }
 
   return () => {
-    if (watchId !== null && typeof navigator !== 'undefined' && 'geolocation' in navigator) {
+    if (typeof navigator !== 'undefined' && 'geolocation' in navigator) {
       try {
-        navigator.geolocation.clearWatch(watchId);
+        if (primaryWatchId !== null) navigator.geolocation.clearWatch(primaryWatchId);
+        if (fallbackWatchId !== null) navigator.geolocation.clearWatch(fallbackWatchId);
       } catch {
         // Ignore cleanup errors
       }

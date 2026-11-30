@@ -299,6 +299,8 @@ const MapLibreVectorCanvas: React.FC<{
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markersRef = useRef<maplibregl.Marker[]>([]);
   const [styleReady, setStyleReady] = useState(false);
+  const latestFocusRef = useRef<LatLng>(focusLocation || riderLocation);
+  latestFocusRef.current = focusLocation || riderLocation;
 
   const webGLAvailable = useMemo(() => hasWebGLSupport(), []);
 
@@ -312,7 +314,7 @@ const MapLibreVectorCanvas: React.FC<{
     const map = new maplibregl.Map({
       container: containerRef.current,
       style: OPENFREEMAP_POSITRON_STYLE_URL,
-      center: toLngLatArray(riderLocation),
+      center: toLngLatArray(latestFocusRef.current),
       zoom,
       pitch,
       bearing: pitch > 0 ? riderBearing : 0,
@@ -324,6 +326,16 @@ const MapLibreVectorCanvas: React.FC<{
       if (isDisposed) return;
       loaded = true;
       setStyleReady(true);
+      try {
+        map.jumpTo({
+          center: toLngLatArray(latestFocusRef.current),
+          zoom,
+          pitch,
+          bearing: pitch > 0 ? riderBearing : 0,
+        });
+      } catch {
+        // Ignore camera sync errors
+      }
     });
 
     // Guard fallback timer in case OpenFreeMap vector style stalls

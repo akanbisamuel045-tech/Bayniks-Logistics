@@ -1054,7 +1054,11 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
   // Video 2: Auto-Confirm & Active Trip Lifecycle Telemetry
   autoConfirm: true,
   setAutoConfirm: (enabled: boolean) => set({ autoConfirm: enabled }),
-  preferredMapEngine: 'google',
+  preferredMapEngine:
+    (import.meta as any).env?.VITE_PRIMARY_MAP_PROVIDER === 'maplibre' ||
+    !((import.meta as any).env?.VITE_GOOGLE_MAPS_API_KEY || '').trim()
+      ? 'maplibre'
+      : 'google',
   setPreferredMapEngine: (engine: 'google' | 'maplibre') => set({ preferredMapEngine: engine }),
   dispatchRadiusKm: 2,
   setDispatchRadiusKm: (radius: number) => set({ dispatchRadiusKm: radius }),

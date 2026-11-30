@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { useRiderStore } from '../store/riderStore';
 import { openGoogleMapsNavigation } from '../utils/navigationDeepLink';
+import { requestRealDeviceLocationWithDiagnostics } from '../utils/locationSearch';
 import { BayniksLiveMap } from './map/BayniksLiveMap';
 
 export interface FullMapScreenProps {
@@ -36,6 +37,7 @@ export const FullMapScreen: React.FC<FullMapScreenProps> = ({
     simulationMode,
     currentLocation,
     currentBearing,
+    setCurrentLocation,
     preferredMapEngine,
     setPreferredMapEngine,
     dispatchRadiusKm,
@@ -76,10 +78,29 @@ export const FullMapScreen: React.FC<FullMapScreenProps> = ({
       setRecenterNonce((n) => n + 1);
 
       if (!silent) {
-        showToast(`GPS centered on ${displayName}${displayPlate ? ` (${displayPlate})` : ''}`);
+        void requestRealDeviceLocationWithDiagnostics().then((res) => {
+          if (res.fix) {
+            setCurrentLocation(
+              { lat: res.fix.lat, lng: res.fix.lng },
+              res.fix.heading,
+              res.fix.speed,
+              res.fix.accuracy
+            );
+            setRecenterNonce((n) => n + 1);
+            showToast(
+              res.fix.source === 'ip_approx'
+                ? res.errorMessage || 'Approximate network location centered'
+                : `GPS locked (±${Math.round(res.fix.accuracy ?? 20)}m)`
+            );
+          } else {
+            showToast(
+              res.errorMessage || `GPS centered on ${displayName}${displayPlate ? ` (${displayPlate})` : ''}`
+            );
+          }
+        });
       }
     },
-    [hasActiveDelivery, showToast]
+    [hasActiveDelivery, showToast, setCurrentLocation, displayName, displayPlate]
   );
 
   useEffect(() => {
