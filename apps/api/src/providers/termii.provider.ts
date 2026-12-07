@@ -39,11 +39,13 @@ export class TermiiProvider {
   private apiKey: string;
   private senderId: string;
   private baseUrl: string;
+  private whatsappDeviceId: string;
 
   constructor() {
     this.apiKey = process.env.TERMII_API_KEY || '';
-    this.senderId = process.env.TERMII_SENDER_ID || 'LogisticsNG';
+    this.senderId = process.env.TERMII_SENDER_ID || 'Bayniks';
     this.baseUrl = process.env.TERMII_BASE_URL || 'https://api.ng.termii.com';
+    this.whatsappDeviceId = process.env.TERMII_WHATSAPP_DEVICE_ID || '';
   }
 
   /**
@@ -99,6 +101,8 @@ export class TermiiProvider {
     to: string;
     message: string;
     channel?: NotificationChannel;
+    templateId?: string;
+    templateData?: Record<string, string>;
     metadata?: {
       orderId?: string;
       trackingCode?: string;
@@ -147,19 +151,41 @@ export class TermiiProvider {
     }
 
     try {
-      const response = await fetch(`${this.baseUrl}/api/sms/send`, {
+      const termiiTo = normalizedPhone.replace(/^\+/, '');
+      const templateId =
+        params.templateId ||
+        (channel === 'whatsapp' ? process.env.TERMII_WHATSAPP_TEMPLATE_ID : undefined);
+
+      const useWhatsappTemplate =
+        channel === 'whatsapp' && Boolean(templateId) && Boolean(this.whatsappDeviceId);
+
+      const endpoint = useWhatsappTemplate
+        ? `${this.baseUrl}/api/send/template`
+        : `${this.baseUrl}/api/sms/send`;
+
+      const requestBody = useWhatsappTemplate
+        ? {
+            phone_number: termiiTo,
+            device_id: this.whatsappDeviceId,
+            template_id: templateId,
+            data: params.templateData || { message: params.message },
+            api_key: this.apiKey,
+          }
+        : {
+            to: termiiTo,
+            from: this.senderId,
+            sms: params.message,
+            type: 'plain',
+            channel: channel === 'whatsapp' ? 'whatsapp' : 'dnd',
+            api_key: this.apiKey,
+          };
+
+      const response = await fetch(endpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({
-          to: normalizedPhone,
-          from: this.senderId,
-          sms: params.message,
-          type: 'plain',
-          channel: channel === 'whatsapp' ? 'whatsapp' : 'dnd',
-          api_key: this.apiKey,
-        }),
+        body: JSON.stringify(requestBody),
       });
 
       if (!response.ok) {

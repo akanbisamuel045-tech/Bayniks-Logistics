@@ -308,7 +308,17 @@ export const RiderEarningsDualScreen: React.FC<RiderEarningsDualScreenProps> = (
   onOpenHistory,
   initialSegment = 'earnings',
 }) => {
-  const { walletBalanceKobo, todayEarningsKobo, showToast, liveEarningsPeriods, simulationMode } = useRiderStore();
+  const {
+    walletBalanceKobo,
+    todayEarningsKobo,
+    showToast,
+    liveEarningsPeriods,
+    liveDailyPeriods,
+    liveMonthlyPeriods,
+    todayBreakdown,
+    balanceSummary,
+    simulationMode,
+  } = useRiderStore();
 
   const [activeSegment, setActiveSegment] = useState<'earnings' | 'balances'>(() => {
     if (typeof window !== 'undefined') {
@@ -344,11 +354,10 @@ export const RiderEarningsDualScreen: React.FC<RiderEarningsDualScreenProps> = (
   }, [granularity, selectedPeriodId, activeSegment]);
 
   const todayEarningsNaira = Math.floor((todayEarningsKobo || 0) / 100);
-  const todayExpensesNaira = Math.round(todayEarningsNaira * 0.2);
+  const todayExpensesNaira = Math.round(todayEarningsNaira * 0.15);
   const todayNetNaira = todayEarningsNaira - todayExpensesNaira;
 
-  const dailyPeriods: EarningsPeriodData[] = [
-    ...DAILY_PERIODS_STATIC,
+  const emptyDailyFallback: EarningsPeriodData[] = [
     {
       id: 'd-today',
       label: 'Today',
@@ -357,24 +366,60 @@ export const RiderEarningsDualScreen: React.FC<RiderEarningsDualScreenProps> = (
       netNaira: todayNetNaira,
       yMaxNaira: todayEarningsNaira > 0 ? Math.max(10000, Math.ceil(todayEarningsNaira / 5000) * 5000) : 10,
       bars: [
-        { label: '11-01', showTick: true, totalNaira: 0, expensesNaira: 0, netNaira: 0 },
-        { label: '11-02', showTick: true, totalNaira: 0, expensesNaira: 0, netNaira: 0 },
-        {
-          label: 'Thu 11-03',
-          showTick: true,
-          totalNaira: todayEarningsNaira,
-          expensesNaira: todayExpensesNaira,
-          netNaira: todayNetNaira,
-        },
+        { label: 'Today', showTick: true, totalNaira: todayEarningsNaira, expensesNaira: todayExpensesNaira, netNaira: todayNetNaira },
       ],
     },
   ];
 
+  const dailyPeriods: EarningsPeriodData[] = !simulationMode
+    ? (liveDailyPeriods && liveDailyPeriods.length > 0 ? liveDailyPeriods : emptyDailyFallback)
+    : [
+        ...DAILY_PERIODS_STATIC,
+        {
+          id: 'd-today',
+          label: 'Today',
+          totalNaira: todayEarningsNaira,
+          expensesNaira: todayExpensesNaira,
+          netNaira: todayNetNaira,
+          yMaxNaira: todayEarningsNaira > 0 ? Math.max(10000, Math.ceil(todayEarningsNaira / 5000) * 5000) : 10,
+          bars: [
+            { label: '11-01', showTick: true, totalNaira: 0, expensesNaira: 0, netNaira: 0 },
+            { label: '11-02', showTick: true, totalNaira: 0, expensesNaira: 0, netNaira: 0 },
+            {
+              label: 'Thu 11-03',
+              showTick: true,
+              totalNaira: todayEarningsNaira,
+              expensesNaira: todayExpensesNaira,
+              netNaira: todayNetNaira,
+            },
+          ],
+        },
+      ];
+
+  const emptyWeeklyFallback: EarningsPeriodData[] = [
+    {
+      id: 'w-current',
+      label: 'Current week',
+      totalNaira: todayEarningsNaira,
+      expensesNaira: todayExpensesNaira,
+      netNaira: todayNetNaira,
+      yMaxNaira: todayEarningsNaira > 0 ? Math.max(10000, Math.ceil(todayEarningsNaira / 5000) * 5000) : 10,
+      bars: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => ({
+        label: d,
+        showTick: true,
+        totalNaira: 0,
+        expensesNaira: 0,
+        netNaira: 0,
+      })),
+    },
+  ];
+
   // Live wallet & backend weekly aggregation when authenticated; curated fallback in simulation
-  const baseWeeklyPeriods: EarningsPeriodData[] =
-    !simulationMode && liveEarningsPeriods && liveEarningsPeriods.length > 0
+  const baseWeeklyPeriods: EarningsPeriodData[] = !simulationMode
+    ? liveEarningsPeriods && liveEarningsPeriods.length > 0
       ? liveEarningsPeriods
-      : WEEKLY_PERIODS;
+      : emptyWeeklyFallback
+    : WEEKLY_PERIODS;
 
   const weeklyPeriods: EarningsPeriodData[] = baseWeeklyPeriods.map((p, idx) => {
     const isLatestBucket = p.id === 'w-current' || idx === baseWeeklyPeriods.length - 1;
@@ -392,19 +437,35 @@ export const RiderEarningsDualScreen: React.FC<RiderEarningsDualScreenProps> = (
     };
   });
 
-  const monthlyPeriods: EarningsPeriodData[] = MONTHLY_PERIODS.map((p) => {
-    if (p.id !== 'm-this' || todayEarningsNaira === 0) return p;
-    return {
-      ...p,
+  const emptyMonthlyFallback: EarningsPeriodData[] = [
+    {
+      id: 'm-this',
+      label: 'This month',
       totalNaira: todayEarningsNaira,
       expensesNaira: todayExpensesNaira,
       netNaira: todayNetNaira,
-      yMaxNaira: Math.max(10000, Math.ceil(todayEarningsNaira / 5000) * 5000),
-      bars: p.bars.map((b, idx) =>
-        idx === 2 ? { ...b, totalNaira: todayEarningsNaira, expensesNaira: todayExpensesNaira, netNaira: todayNetNaira } : b
-      ),
-    };
-  });
+      yMaxNaira: todayEarningsNaira > 0 ? Math.max(10000, Math.ceil(todayEarningsNaira / 5000) * 5000) : 10,
+      bars: buildMonthlyBars([]),
+    },
+  ];
+
+  const monthlyPeriods: EarningsPeriodData[] = !simulationMode
+    ? liveMonthlyPeriods && liveMonthlyPeriods.length > 0
+      ? liveMonthlyPeriods
+      : emptyMonthlyFallback
+    : MONTHLY_PERIODS.map((p) => {
+        if (p.id !== 'm-this' || todayEarningsNaira === 0) return p;
+        return {
+          ...p,
+          totalNaira: todayEarningsNaira,
+          expensesNaira: todayExpensesNaira,
+          netNaira: todayNetNaira,
+          yMaxNaira: Math.max(10000, Math.ceil(todayEarningsNaira / 5000) * 5000),
+          bars: p.bars.map((b, idx) =>
+            idx === 2 ? { ...b, totalNaira: todayEarningsNaira, expensesNaira: todayExpensesNaira, netNaira: todayNetNaira } : b
+          ),
+        };
+      });
 
   const activePeriods =
     granularity === 'daily'
@@ -417,35 +478,55 @@ export const RiderEarningsDualScreen: React.FC<RiderEarningsDualScreenProps> = (
     activePeriods.find((p) => p.id === selectedPeriodId) ||
     activePeriods[activePeriods.length - 1]!;
 
-  // Balances time periods matching video (11-01 | Yesterday | Today)
+  // Balances time periods
   const currentWalletNaira = Math.floor((walletBalanceKobo || 0) / 100);
-  const displayTodayBalance = currentWalletNaira;
+  const displayTodayBalance = balanceSummary ? Math.floor(balanceSummary.endingKobo / 100) : currentWalletNaira;
+  const startingTodayNaira = balanceSummary ? Math.floor(balanceSummary.startingKobo / 100) : displayTodayBalance;
+  const changeTodayNaira = balanceSummary ? Math.floor(balanceSummary.changeKobo / 100) : 0;
   const minCashoutNaira = 1015;
   const canCashout = displayTodayBalance >= minCashoutNaira;
 
-  const balancePeriods: BalancePeriodData[] = [
-    {
-      id: 'b-1101',
-      label: '11-01',
-      startingNaira: 0,
-      changeNaira: 0,
-      endingNaira: 0,
-    },
-    {
-      id: 'b-yesterday',
-      label: 'Yesterday',
-      startingNaira: 0,
-      changeNaira: displayTodayBalance,
-      endingNaira: displayTodayBalance,
-    },
-    {
-      id: 'b-today',
-      label: 'Today',
-      startingNaira: displayTodayBalance,
-      changeNaira: 0,
-      endingNaira: displayTodayBalance,
-    },
-  ];
+  const nextPayoutDateLabel = simulationMode
+    ? '7 November'
+    : balanceSummary?.nextWeeklyPayoutLabel ||
+      new Date(Date.now() + 7 * 86_400_000).toLocaleDateString('en-NG', {
+        day: 'numeric',
+        month: 'long',
+      });
+
+  const balancePeriods: BalancePeriodData[] = simulationMode
+    ? [
+        {
+          id: 'b-1101',
+          label: '11-01',
+          startingNaira: 0,
+          changeNaira: 0,
+          endingNaira: 0,
+        },
+        {
+          id: 'b-yesterday',
+          label: 'Yesterday',
+          startingNaira: 0,
+          changeNaira: displayTodayBalance,
+          endingNaira: displayTodayBalance,
+        },
+        {
+          id: 'b-today',
+          label: 'Today',
+          startingNaira: displayTodayBalance,
+          changeNaira: 0,
+          endingNaira: displayTodayBalance,
+        },
+      ]
+    : [
+        {
+          id: 'b-today',
+          label: 'Today',
+          startingNaira: startingTodayNaira,
+          changeNaira: changeTodayNaira,
+          endingNaira: displayTodayBalance,
+        },
+      ];
 
   const activeBalanceData =
     balancePeriods.find((b) => b.id === balancePeriodId) ||
@@ -741,13 +822,21 @@ export const RiderEarningsDualScreen: React.FC<RiderEarningsDualScreenProps> = (
                     <div className="flex justify-between">
                       <span>Trip fares</span>
                       <span className="font-bold text-zinc-900 tabular-nums">
-                        {formatNairaPlain(Math.round(currentPeriod.totalNaira * 0.92))}
+                        {formatNairaPlain(
+                          !simulationMode && todayBreakdown && granularity === 'daily'
+                            ? Math.round(todayBreakdown.baseFaresKobo / 100)
+                            : Math.round(currentPeriod.totalNaira * 0.92)
+                        )}
                       </span>
                     </div>
                     <div className="flex justify-between">
                       <span>Tips &amp; surge adjustments</span>
                       <span className="font-bold text-[#FF5722] tabular-nums">
-                        {formatNairaPlain(currentPeriod.totalNaira - Math.round(currentPeriod.totalNaira * 0.92))}
+                        {formatNairaPlain(
+                          !simulationMode && todayBreakdown && granularity === 'daily'
+                            ? Math.round((todayBreakdown.surgeKobo + todayBreakdown.tipsKobo) / 100)
+                            : currentPeriod.totalNaira - Math.round(currentPeriod.totalNaira * 0.92)
+                        )}
                       </span>
                     </div>
                   </div>
@@ -814,7 +903,7 @@ export const RiderEarningsDualScreen: React.FC<RiderEarningsDualScreenProps> = (
                   {formatNairaPlain(activeBalanceData.endingNaira)}
                 </div>
                 <div className="text-[11px] font-medium text-zinc-500 mt-1">
-                  Next weekly payout: 7 November
+                  Next weekly payout: {nextPayoutDateLabel}
                 </div>
               </div>
 

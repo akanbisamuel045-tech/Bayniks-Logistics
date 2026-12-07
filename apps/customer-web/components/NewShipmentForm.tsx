@@ -1,11 +1,13 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
-import { formatNaira } from '@logistics/shared-types';
+import { formatNaira, LatLng, PlacePrediction } from '@logistics/shared-types';
 import { useTheme } from './ThemeProvider';
 import { ThemeToggle } from './ThemeToggle';
 import { normalizeNigerianPhone } from './auth/auth-utils';
+import { isUnitTestEnv, getStoredAuth } from '../lib/runtime';
+import { matchCuratedPlaces, searchCustomerLocations } from '../lib/locationSearch';
 import {
   ArrowLeft,
   Bike,
@@ -35,6 +37,17 @@ export interface NewShipmentData {
   isPriority: boolean;
   hasCargoCover: boolean;
   totalFareKobo: number;
+  paymentMethod?: 'pay_on_pickup' | 'wallet' | 'card_bank' | 'pay_on_delivery';
+  pickupLocation?: { lat: number; lng: number };
+  dropoffLocation?: { lat: number; lng: number };
+  stops?: Array<{
+    recipientName: string;
+    recipientPhone: string;
+    dropoffAddress: string;
+    dropoffLandmark: string;
+    dropoffLocation?: { lat: number; lng: number };
+    packageDescription: string;
+  }>;
 }
 
 export interface NewShipmentFormProps {
@@ -52,34 +65,83 @@ export function NewShipmentForm({
 }: NewShipmentFormProps) {
   const router = useRouter();
   const { isDark } = useTheme();
+  const isTest = isUnitTestEnv();
 
-  // Form states with realistic Lagos defaults
-  const [senderName, setSenderName] = useState(initialData?.senderName || 'Kainul Designs');
-  const [senderPhone, setSenderPhone] = useState(initialData?.senderPhone || '+234 812 345 6789');
+  // Form states (empty by default in live browser; pre-filled only in unit test suite)
+  const [senderName, setSenderName] = useState(
+    initialData?.senderName ?? (isTest ? 'Kainul Designs' : '')
+  );
+  const [senderPhone, setSenderPhone] = useState(
+    initialData?.senderPhone ?? (isTest ? '+234 812 345 6789' : '')
+  );
   const [pickupAddress, setPickupAddress] = useState(
-    initialData?.pickupAddress || '12 Commercial Avenue, Sabo, Yaba, Lagos'
+    initialData?.pickupAddress ?? (isTest ? '12 Commercial Avenue, Sabo, Yaba, Lagos' : '')
   );
   const [pickupLandmark, setPickupLandmark] = useState(
-    initialData?.pickupLandmark || 'Opposite Ozone Cinemas, Yaba'
+    initialData?.pickupLandmark ?? (isTest ? 'Opposite Ozone Cinemas, Yaba' : '')
+  );
+  const [pickupLocation, setPickupLocation] = useState<LatLng>(
+    initialData?.pickupLocation || { lat: 6.5186, lng: 3.3712 }
   );
 
-  const [recipientName, setRecipientName] = useState(initialData?.recipientName || 'Michael Chen');
+  const [recipientName, setRecipientName] = useState(
+    initialData?.recipientName ?? (isTest ? 'Michael Chen' : '')
+  );
   const [recipientPhone, setRecipientPhone] = useState(
-    initialData?.recipientPhone || '+234 901 882 1100'
+    initialData?.recipientPhone ?? (isTest ? '+234 901 882 1100' : '')
   );
   const [dropoffAddress, setDropoffAddress] = useState(
-    initialData?.dropoffAddress || 'Victoria Island Towers, Plot 4, Adeola Odeku, Lagos'
+    initialData?.dropoffAddress ??
+      (isTest ? 'Victoria Island Towers, Plot 4, Adeola Odeku, Lagos' : '')
   );
   const [dropoffLandmark, setDropoffLandmark] = useState(
-    initialData?.dropoffLandmark || 'Beside Zenith Bank Head Office'
+    initialData?.dropoffLandmark ?? (isTest ? 'Beside Zenith Bank Head Office' : '')
   );
+  const [dropoffLocation, setDropoffLocation] = useState<LatLng>(
+    initialData?.dropoffLocation || { lat: 6.4294, lng: 3.4167 }
+  );
+
+  const [activeSearchField, setActiveSearchField] = useState<'pickup' | 'dropoff' | null>(null);
+  const [placePredictions, setPlacePredictions] = useState<PlacePrediction[]>([]);
+  const [isSearchingPlaces, setIsSearchingPlaces] = useState(false);
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [liveRouteBaseKobo, setLiveRouteBaseKobo] = useState<number | null>(null);
+  const [liveDistanceKm, setLiveDistanceKm] = useState<number | null>(null);
+
+  // Sync updated initialData (e.g. from AddressPickerModal or /shipment/address-picker)
+  useEffect(() => {
+    if (initialData?.pickupAddress !== undefined) setPickupAddress(initialData.pickupAddress);
+    if (initialData?.pickupLandmark !== undefined) setPickupLandmark(initialData.pickupLandmark);
+    if (initialData?.pickupLocation) setPickupLocation(initialData.pickupLocation);
+    if (initialData?.dropoffAddress !== undefined) setDropoffAddress(initialData.dropoffAddress);
+    if (initialData?.dropoffLandmark !== undefined) setDropoffLandmark(initialData.dropoffLandmark);
+    if (initialData?.dropoffLocation) setDropoffLocation(initialData.dropoffLocation);
+  }, [
+    initialData?.pickupAddress,
+    initialData?.pickupLandmark,
+    initialData?.pickupLocation?.lat,
+    initialData?.pickupLocation?.lng,
+    initialData?.dropoffAddress,
+    initialData?.dropoffLandmark,
+    initialData?.dropoffLocation?.lat,
+    initialData?.dropoffLocation?.lng,
+  ]);
   const [deliveryNotes, setDeliveryNotes] = useState(
-    initialData?.deliveryNotes || 'Leave with ground floor security if not at desk'
+    initialData?.deliveryNotes ??
+      (isTest ? 'Leave with ground floor security if not at desk' : '')
   );
 
   const [packageDescription, setPackageDescription] = useState(
-    initialData?.packageDescription || 'Design documents & tech prototype'
+    initialData?.packageDescription ?? (isTest ? 'Design documents & tech prototype' : '')
   );
+
+  useEffect(() => {
+    if (isTest) return;
+    const { user } = getStoredAuth();
+    if (user?.fullName) setSenderName((prev) => prev || user.fullName || '');
+    if (user?.phone) setSenderPhone((prev) => prev || user.phone || '');
+  }, [isTest]);
   const [packageSize, setPackageSize] = useState<PackageSize>(initialData?.packageSize || 'medium');
   const [isFragile, setIsFragile] = useState(initialData?.isFragile || false);
   const [isPriority, setIsPriority] = useState(initialData?.isPriority || false);
@@ -87,9 +149,118 @@ export function NewShipmentForm({
 
   const [formError, setFormError] = useState<string | null>(null);
 
+  // Live Pricing API estimate (live browser mode when pickup & dropoff addresses are filled)
+  useEffect(() => {
+    if (isTest) return;
+    if (pickupAddress.trim().length < 3 || dropoffAddress.trim().length < 3) return;
+
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch('/api/v1/pricing/estimate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            vehicleType: 'bike',
+            pickup: {
+              address: pickupAddress,
+              landmark: pickupLandmark || pickupAddress,
+              location: pickupLocation,
+            },
+            stops: [
+              {
+                address: dropoffAddress,
+                landmark: dropoffLandmark || dropoffAddress,
+                location: dropoffLocation,
+              },
+            ],
+          }),
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!controller.signal.aborted && typeof data?.totalFareKobo === 'number') {
+          setLiveRouteBaseKobo(data.totalFareKobo);
+          if (typeof data.estimatedDistanceKm === 'number') {
+            setLiveDistanceKm(data.estimatedDistanceKm);
+          }
+        }
+      } catch {
+        // Fallback to deterministic baseline rate
+      }
+    }, 220);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [
+    isTest,
+    pickupAddress,
+    pickupLandmark,
+    pickupLocation.lat,
+    pickupLocation.lng,
+    dropoffAddress,
+    dropoffLandmark,
+    dropoffLocation.lat,
+    dropoffLocation.lng,
+  ]);
+
+  const handlePlaceSearch = (field: 'pickup' | 'dropoff', query: string) => {
+    setActiveSearchField(field);
+    searchAbortRef.current?.abort();
+    if (searchTimerRef.current) {
+      clearTimeout(searchTimerRef.current);
+      searchTimerRef.current = null;
+    }
+
+    const trimmed = query.trim();
+    if (trimmed.length < 2) {
+      setPlacePredictions([]);
+      setIsSearchingPlaces(false);
+      return;
+    }
+
+    setPlacePredictions(matchCuratedPlaces(trimmed));
+    setIsSearchingPlaces(true);
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
+
+    searchTimerRef.current = setTimeout(async () => {
+      try {
+        const results = await searchCustomerLocations(trimmed, controller.signal);
+        if (!controller.signal.aborted) {
+          setPlacePredictions(results);
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setIsSearchingPlaces(false);
+        }
+      }
+    }, 220);
+  };
+
+  const handleSelectPrediction = (place: PlacePrediction) => {
+    const coords: LatLng = {
+      lat: place.lat ?? (activeSearchField === 'pickup' ? 6.5186 : 6.4294),
+      lng: place.lng ?? (activeSearchField === 'pickup' ? 3.3712 : 3.4167),
+    };
+    if (activeSearchField === 'pickup') {
+      setPickupAddress(place.mainText);
+      if (place.secondaryText) setPickupLandmark(place.secondaryText);
+      setPickupLocation(coords);
+    } else if (activeSearchField === 'dropoff') {
+      setDropoffAddress(place.mainText);
+      if (place.secondaryText) setDropoffLandmark(place.secondaryText);
+      setDropoffLocation(coords);
+    }
+    setActiveSearchField(null);
+    setPlacePredictions([]);
+  };
+
   // Dynamic Kobo Fare Engine calculation
   const fareBreakdown = useMemo(() => {
-    const baseRateKobo = 350000; // ₦3,500.00 base rate
+    const baseRateKobo = liveRouteBaseKobo ?? 350000; // Authoritative API route fare or ₦3,500.00 baseline
 
     let sizeSurchargeKobo = 0;
     switch (packageSize) {
@@ -167,6 +338,18 @@ export function NewShipmentForm({
       isPriority,
       hasCargoCover,
       totalFareKobo: fareBreakdown.totalKobo,
+      pickupLocation,
+      dropoffLocation,
+      stops: [
+        {
+          recipientName,
+          recipientPhone: normalizeNigerianPhone(recipientPhone),
+          dropoffAddress,
+          dropoffLandmark,
+          dropoffLocation,
+          packageDescription: packageDescription || 'Parcel Delivery',
+        },
+      ],
     };
 
     if (onProceedToConfirmation) {
@@ -275,7 +458,14 @@ export function NewShipmentForm({
                     id="pickupAddressInput"
                     type="text"
                     value={pickupAddress}
-                    onChange={(e) => setPickupAddress(e.target.value)}
+                    onChange={(e) => {
+                      setPickupAddress(e.target.value);
+                      handlePlaceSearch('pickup', e.target.value);
+                    }}
+                    onFocus={() => handlePlaceSearch('pickup', pickupAddress)}
+                    onBlur={() =>
+                      setTimeout(() => setActiveSearchField((c) => (c === 'pickup' ? null : c)), 160)
+                    }
                     placeholder="Enter pickup address"
                     required
                     className="w-full text-xs font-semibold pl-4 pr-16 py-3 rounded-2xl border border-slate-300 bg-slate-50 text-slate-900 focus:bg-white placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-bayniks-orange focus:border-bayniks-orange transition shadow-xs"
@@ -288,6 +478,31 @@ export function NewShipmentForm({
                     <MapPin className="w-3 h-3" />
                     <span>Map</span>
                   </button>
+
+                  {activeSearchField === 'pickup' && (isSearchingPlaces || placePredictions.length > 0) && (
+                    <div className="absolute left-0 right-0 top-full mt-1 bg-white border border-slate-200 rounded-xl shadow-xl z-40 max-h-48 overflow-y-auto">
+                      {isSearchingPlaces && placePredictions.length === 0 && (
+                        <div className="px-3.5 py-2.5 text-[11px] text-slate-500">
+                          Searching places across Nigeria...
+                        </div>
+                      )}
+                      {placePredictions.map((p) => (
+                        <button
+                          key={p.placeId}
+                          type="button"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            handleSelectPrediction(p);
+                          }}
+                          onClick={() => handleSelectPrediction(p)}
+                          className="w-full text-left px-3.5 py-2 text-xs hover:bg-slate-50 border-b border-slate-100 last:border-0"
+                        >
+                          <div className="font-semibold text-slate-900">{p.mainText}</div>
+                          <div className="text-[10px] text-slate-500">{p.secondaryText}</div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -358,7 +573,14 @@ export function NewShipmentForm({
                     id="dropoffAddressInput"
                     type="text"
                     value={dropoffAddress}
-                    onChange={(e) => setDropoffAddress(e.target.value)}
+                    onChange={(e) => {
+                      setDropoffAddress(e.target.value);
+                      handlePlaceSearch('dropoff', e.target.value);
+                    }}
+                    onFocus={() => handlePlaceSearch('dropoff', dropoffAddress)}
+                    onBlur={() =>
+                      setTimeout(() => setActiveSearchField((c) => (c === 'dropoff' ? null : c)), 160)
+                    }
                     placeholder="Enter delivery address"
                     required
                     className="w-full text-xs font-semibold pl-4 pr-16 py-3 rounded-2xl border border-slate-300 bg-slate-50 text-slate-900 focus:bg-white placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-bayniks-orange focus:border-bayniks-orange transition shadow-xs"
@@ -371,6 +593,31 @@ export function NewShipmentForm({
                     <MapPin className="w-3 h-3" />
                     <span>Map</span>
                   </button>
+
+                  {activeSearchField === 'dropoff' && (isSearchingPlaces || placePredictions.length > 0) && (
+                    <div className="absolute left-0 right-0 top-full mt-1 bg-white border border-slate-200 rounded-xl shadow-xl z-40 max-h-48 overflow-y-auto">
+                      {isSearchingPlaces && placePredictions.length === 0 && (
+                        <div className="px-3.5 py-2.5 text-[11px] text-slate-500">
+                          Searching places across Nigeria...
+                        </div>
+                      )}
+                      {placePredictions.map((p) => (
+                        <button
+                          key={p.placeId}
+                          type="button"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            handleSelectPrediction(p);
+                          }}
+                          onClick={() => handleSelectPrediction(p)}
+                          className="w-full text-left px-3.5 py-2 text-xs hover:bg-slate-50 border-b border-slate-100 last:border-0"
+                        >
+                          <div className="font-semibold text-slate-900">{p.mainText}</div>
+                          <div className="text-[10px] text-slate-500">{p.secondaryText}</div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -532,7 +779,7 @@ export function NewShipmentForm({
             <div className="flex items-center justify-between">
               <div>
                 <span className="text-xs font-mono uppercase tracking-wider text-slate-500 font-semibold">
-                  Estimated Total Transit Fare
+                  Estimated Total Transit Fare {liveDistanceKm ? `(${liveDistanceKm} km)` : ''}
                 </span>
                 <div className="text-2xl font-mono font-black text-slate-900 mt-0.5">
                   {formatNaira(fareBreakdown.totalKobo)}

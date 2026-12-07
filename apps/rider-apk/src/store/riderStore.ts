@@ -1,6 +1,7 @@
 import { create } from 'zustand';
-import type { JobNewOffer } from '@logistics/shared-types';
-import { MAX_CASH_DEBT_LIMIT_KOBO } from '@logistics/shared-types';
+import type { JobNewOffer, RiderLocationPing } from '@logistics/shared-types';
+import { MAX_CASH_DEBT_LIMIT_KOBO, PLATFORM_COMMISSION_RATE } from '@logistics/shared-types';
+import type { Socket } from 'socket.io-client';
 import { backgroundLocationService } from '../services/backgroundLocation.service';
 import { offlineTelemetryQueue } from '../services/offlineTelemetryQueue.service';
 import { checkArrivalProximity } from '../utils/geofenceProximity';
@@ -12,11 +13,21 @@ import {
   playErrorChime,
 } from '../utils/audioChimes';
 
+let sharedRiderSocket: Socket | null = null;
+
 /** Resolves explicit override URL first, then VITE_API_BASE_URL for Capacitor/APK builds. */
 export function resolveApiBaseUrl(override?: string): string {
   if (override) return override.replace(/\/+$/, '');
   const envUrl = (import.meta as any).env?.VITE_API_BASE_URL || '';
-  return typeof envUrl === 'string' ? envUrl.replace(/\/+$/, '') : '';
+  if (typeof envUrl === 'string' && envUrl.trim()) return envUrl.replace(/\/+$/, '');
+  return (import.meta as any).env?.MODE === 'test' ? '' : 'http://localhost:4000';
+}
+
+export function resolveWsUrl(override?: string): string {
+  if (override) return override.replace(/\/+$/, '');
+  const envWs = (import.meta as any).env?.VITE_WS_URL || '';
+  if (typeof envWs === 'string' && envWs.trim()) return envWs.replace(/\/+$/, '');
+  return resolveApiBaseUrl();
 }
 
 export interface RiderVehicleOption {
@@ -129,6 +140,8 @@ export interface KycDocumentData {
   fleetCode?: string;
   passportPhotoUrl?: string;
   licensePhotoUrl?: string;
+  ridersCardDocumentUrl?: string;
+  vehiclePhotoUrl?: string;
   submittedAt?: string;
 }
 
@@ -227,6 +240,11 @@ export interface RiderStoreState {
   // Offline Sync & Network Telemetry
   pendingOfflinePingsCount: number;
   isNetworkConnected: boolean;
+  isSocketConnected: boolean;
+  setActiveSocket: (socket: Socket | null) => void;
+  getActiveSocket: () => Socket | null;
+  setSocketConnected: (connected: boolean) => void;
+  emitIdleHeartbeatPing: (apiBaseUrl?: string) => Promise<void>;
 
   // Shift & Wallet Summary State
   shiftSettledTrips: Array<{
@@ -286,10 +304,13 @@ export interface RiderStoreState {
     apiBaseUrl?: string
   ) => Promise<{ success: boolean; error?: string }>;
   completeCurrentTrip: (meta?: { pinUsed?: string; podPhotoUrl?: string }) => void;
+  cancelCurrentTrip: (reason: string, apiBaseUrl?: string) => Promise<{ success: boolean; error?: string }>;
+  recoverActiveOrder: (apiBaseUrl?: string) => Promise<void>;
   setSimulationMode: (enabled: boolean) => void;
   triggerDemoOffer: () => void;
   fetchShiftSummary: (apiBaseUrl?: string) => Promise<void>;
   requestInstantCashout: (amountKobo?: number, apiBaseUrl?: string) => Promise<{ success: boolean; message: string }>;
+  fetchOrderMessages: (orderId?: string, apiBaseUrl?: string) => Promise<void>;
   sendChatMessage: (text: string, apiBaseUrl?: string) => Promise<void>;
   receiveChatMessage: (msg: { id: string; sender: 'rider' | 'customer'; text: string; time: string }) => void;
   triggerEmergencySos: (apiBaseUrl?: string) => Promise<{ success: boolean; sosTicket?: string; message: string }>;
@@ -298,6 +319,7 @@ export interface RiderStoreState {
   // Auth state & actions
   isLoggedIn: boolean;
   riderUser: RiderUser | null;
+  refreshToken: string | null;
   isAuthModalOpen: boolean;
   setAuthModalOpen: (open: boolean) => void;
   loginRider: (phone: string, password: string, apiBaseUrl?: string) => Promise<{ success: boolean; error?: string }>;
@@ -313,6 +335,11 @@ export interface RiderStoreState {
     },
     apiBaseUrl?: string
   ) => Promise<{ success: boolean; error?: string }>;
+  requestRiderOtp: (
+    phone: string,
+    channel?: 'sms' | 'whatsapp',
+    apiBaseUrl?: string
+  ) => Promise<{ success: boolean; error?: string }>;
   activeOtpCode: string;
   setActiveOtpCode: (code: string) => void;
   verifyRiderOtp: (phone: string, otp: string, apiBaseUrl?: string) => Promise<{ success: boolean; error?: string }>;
@@ -322,6 +349,13 @@ export interface RiderStoreState {
   kycStatus: KycReviewStatus;
   kycRejectionReason: string | null;
   kycDocuments: KycDocumentData;
+  uploadImage: (params: {
+    dataUrl: string;
+    filename?: string;
+    folder?: string;
+    apiBaseUrl?: string;
+  }) => Promise<{ success: boolean; url?: string; error?: string }>;
+  fetchRiderProfile: (apiBaseUrl?: string) => Promise<void>;
   submitKyc: (docs: Partial<KycDocumentData>, apiBaseUrl?: string) => Promise<{ success: boolean; error?: string }>;
   setKycStatus: (status: KycReviewStatus) => void;
   updateKycDocuments: (docs: Partial<KycDocumentData>) => void;
@@ -400,6 +434,28 @@ export interface RiderStoreState {
   savedAddresses: SavedAddressOption[];
   defaultNavApp: 'google' | 'waze';
   liveEarningsPeriods: LiveEarningsPeriod[] | null;
+  liveDailyPeriods: LiveEarningsPeriod[] | null;
+  liveMonthlyPeriods: LiveEarningsPeriod[] | null;
+  todayBreakdown: {
+    baseFaresKobo: number;
+    distancePayKobo: number;
+    surgeKobo: number;
+    tipsKobo: number;
+  } | null;
+  balanceSummary: {
+    startingKobo: number;
+    changeKobo: number;
+    endingKobo: number;
+    nextWeeklyPayoutLabel: string;
+  } | null;
+  recentPayouts: Array<{
+    payoutId: string;
+    bankName: string;
+    accountNumber: string;
+    amountKobo: number;
+    status: string;
+    createdAt: string;
+  }>;
   liveActivityWeeks: LiveActivityWeek[] | null;
   inboxNotifications: RiderNotificationItem[];
   scheduledOrders: ScheduledOrderItem[];
@@ -504,10 +560,21 @@ function getInitialTheme(): 'light' | 'dark' {
   return 'light';
 }
 
+function isDummyRiderToken(token: unknown): boolean {
+  if (typeof token !== 'string' || !token.trim()) return true;
+  return (
+    token === 'jwt-rider-live' ||
+    token === 'jwt-verified-token' ||
+    token.startsWith('jwt-mock-rider-session-') ||
+    token.startsWith('jwt-rider-session-')
+  );
+}
+
 function getInitialAuthState(): {
   isLoggedIn: boolean;
   riderUser: RiderUser | null;
   authToken: string | null;
+  refreshToken: string | null;
   riderName: string;
   plateNumber: string;
 } {
@@ -516,19 +583,22 @@ function getInitialAuthState(): {
       isLoggedIn: false,
       riderUser: null,
       authToken: null,
+      refreshToken: null,
       riderName: '',
       plateNumber: '',
     };
   }
+  const isTestMode = (import.meta as any).env?.MODE === 'test';
   try {
     const raw = window.localStorage?.getItem('bayniks_rider_auth');
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (parsed && parsed.riderUser) {
+      if (parsed && parsed.riderUser && (isTestMode || !isDummyRiderToken(parsed.authToken))) {
         return {
           isLoggedIn: true,
           riderUser: parsed.riderUser,
           authToken: parsed.authToken || null,
+          refreshToken: parsed.refreshToken || null,
           riderName: parsed.riderUser.fullName || '',
           plateNumber: parsed.riderUser.plateNumber || '',
         };
@@ -539,6 +609,7 @@ function getInitialAuthState(): {
     isLoggedIn: false,
     riderUser: null,
     authToken: null,
+    refreshToken: null,
     riderName: '',
     plateNumber: '',
   };
@@ -661,6 +732,13 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
   simulationMode: (import.meta as any).env?.MODE === 'test',
   pendingOfflinePingsCount: 0,
   isNetworkConnected: typeof navigator !== 'undefined' ? navigator.onLine : true,
+  isSocketConnected: false,
+  setActiveSocket: (socket: Socket | null) => {
+    sharedRiderSocket = socket;
+    set({ isSocketConnected: Boolean(socket?.connected) });
+  },
+  getActiveSocket: () => sharedRiderSocket,
+  setSocketConnected: (connected: boolean) => set({ isSocketConnected: connected }),
 
   // Shift & Wallet Summary Initial State (Real empty initial state)
   shiftSettledTrips: [],
@@ -672,6 +750,7 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
   // Auth state & actions
   isLoggedIn: initialAuth.isLoggedIn,
   riderUser: initialAuth.riderUser,
+  refreshToken: initialAuth.refreshToken,
   isAuthModalOpen: false,
   setAuthModalOpen: (open: boolean) => set({ isAuthModalOpen: open }),
 
@@ -679,11 +758,12 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
     set({ isSubmitting: true });
     const normalizedPhone = phone.startsWith('+234') ? phone : `+234${phone.replace(/^0/, '')}`;
     const targetUrl = apiBaseUrl || (import.meta as any).env?.VITE_API_BASE_URL || '';
+    const allowSimFallback = get().simulationMode && !apiBaseUrl;
 
-    if ((!get().simulationMode || apiBaseUrl) && targetUrl) {
+    if (targetUrl) {
       try {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 2500);
+        const timeoutId = setTimeout(() => controller.abort(), 5000);
         const res = await fetch(`${targetUrl}/api/v1/auth/login`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -692,12 +772,14 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
         });
         clearTimeout(timeoutId);
         const data = await res.json().catch(() => ({}));
+        const token = data.accessToken || data.tokens?.accessToken;
+        const refreshToken = data.refreshToken || data.tokens?.refreshToken || null;
+
         if (!res.ok) {
-          if (res.status === 400 || res.status === 401) {
-            set({ isSubmitting: false });
-            return { success: false, error: data.error || 'Invalid phone or password' };
-          }
-        } else if (data.user) {
+          set({ isSubmitting: false });
+          return { success: false, error: data.error || 'Invalid phone or password' };
+        }
+        if (data.user && token) {
           const riderUser: RiderUser = {
             id: data.user.id || data.user._id,
             fullName: data.user.fullName,
@@ -705,21 +787,24 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
             email: data.user.email,
             role: 'rider',
             isVerified: data.user.isVerified,
-            plateNumber: data.user.plateNumber || 'KJA-824-XY',
+            plateNumber: data.user.plateNumber || '',
             vehicleType: data.user.vehicleType || 'bike',
           };
-          const token = data.tokens?.accessToken || 'jwt-rider-live';
           try {
             if (typeof window !== 'undefined' && window.localStorage) {
-              window.localStorage.setItem('bayniks_rider_auth', JSON.stringify({ isLoggedIn: true, riderUser, authToken: token }));
+              window.localStorage.setItem(
+                'bayniks_rider_auth',
+                JSON.stringify({ isLoggedIn: true, riderUser, authToken: token, refreshToken })
+              );
             }
           } catch {}
           set({
             isLoggedIn: true,
             riderUser,
             riderName: riderUser.fullName,
-            plateNumber: riderUser.plateNumber || 'KJA-824-XY',
+            plateNumber: riderUser.plateNumber || '',
             authToken: token,
+            refreshToken,
             simulationMode: false,
             isAuthModalOpen: false,
             isSubmitting: false,
@@ -728,10 +813,23 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
           get().showToast(`Welcome back, ${riderUser.fullName.split(' ')[0]}!`);
           return { success: true };
         }
+
+        set({ isSubmitting: false });
+        return { success: false, error: 'Invalid authentication payload from server' };
       } catch (err: any) {
-        // Backend offline or connection refused — gracefully proceed to device login
-        console.warn('[Backend API unreachable or offline, proceeding with device login]', err);
+        if (!allowSimFallback) {
+          set({ isSubmitting: false });
+          return {
+            success: false,
+            error: err?.message || 'Unable to reach Bayniks auth server. Check network and retry.',
+          };
+        }
       }
+    }
+
+    if (!allowSimFallback) {
+      set({ isSubmitting: false });
+      return { success: false, error: 'Authentication API URL is not configured' };
     }
 
     const userFullName = get().riderName || 'Courier Rider';
@@ -755,6 +853,7 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
       isLoggedIn: true,
       riderUser: mockUser,
       authToken: token,
+      refreshToken: null,
       isAuthModalOpen: false,
       isSubmitting: false,
     });
@@ -766,42 +865,12 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
     set({ isSubmitting: true });
     const normalizedPhone = payload.phone.startsWith('+234') ? payload.phone : `+234${payload.phone.replace(/^0/, '')}`;
     const targetUrl = apiBaseUrl || (import.meta as any).env?.VITE_API_BASE_URL || '';
-    const generatedOtp = get().simulationMode ? '123456' : Math.floor(100000 + Math.random() * 900000).toString();
+    const allowSimFallback = get().simulationMode && !apiBaseUrl;
 
-    // 1. Dispatch real SMS to Termii if VITE_TERMII_API_KEY is available
-    const termiiApiKey = (import.meta as any).env?.VITE_TERMII_API_KEY || '';
-    if (termiiApiKey) {
-      const termiiTo = normalizedPhone.replace(/^\+/, '');
-      const senderId = (import.meta as any).env?.VITE_TERMII_SENDER_ID || 'BAYNIKS';
-      const baseUrl = (import.meta as any).env?.VITE_TERMII_BASE_URL || 'https://api.ng.termii.com';
-
-      fetch(`${baseUrl}/api/sms/send`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          to: termiiTo,
-          from: senderId,
-          sms: `Your Bayniks verification code is: ${generatedOtp}. Valid for 5 minutes. Do not share.`,
-          type: 'plain',
-          channel: 'dnd',
-          api_key: termiiApiKey,
-        }),
-      })
-        .then(async (res) => {
-          if (!res.ok) {
-            const err = await res.text();
-            console.warn('[Termii SMS Dispatch Gateway Response]', err);
-          } else {
-            console.log('[Termii SMS Dispatch Success] Code delivered to telco gateway');
-          }
-        })
-        .catch((err) => console.warn('[Termii Network Dispatch Catch]', err));
-    }
-
-    if ((!get().simulationMode || apiBaseUrl) && targetUrl) {
+    if (targetUrl && (!get().simulationMode || apiBaseUrl)) {
       try {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 2500);
+        const timeoutId = setTimeout(() => controller.abort(), 5000);
         const res = await fetch(`${targetUrl}/api/v1/auth/register`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -817,22 +886,30 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
         clearTimeout(timeoutId);
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          // If the backend actively rejected with an error message (like duplicate phone)
-          if (res.status === 400 || res.status === 409) {
-            set({ isSubmitting: false });
-            return { success: false, error: data.error || 'Phone number or email is already registered.' };
-          }
-        } else {
-          set({ isSubmitting: false, activeOtpCode: generatedOtp });
-          get().showToast('Verification code sent to ' + normalizedPhone);
-          return { success: true };
+          set({ isSubmitting: false });
+          return { success: false, error: data.error || 'Registration failed. Please check your details.' };
         }
+        set({
+          isSubmitting: false,
+          riderName: payload.fullName || get().riderName,
+          plateNumber: payload.plateNumber || get().plateNumber,
+        });
+        get().showToast('Verification code sent to ' + normalizedPhone);
+        return { success: true };
       } catch (err: any) {
-        // Backend API offline / unreachable — gracefully proceed to device registration
-        console.warn('[Backend API unreachable or offline, proceeding with device registration]', err);
+        if (!allowSimFallback) {
+          set({ isSubmitting: false });
+          return { success: false, error: err?.message || 'Unable to connect to Bayniks server' };
+        }
       }
     }
 
+    if (!allowSimFallback) {
+      set({ isSubmitting: false });
+      return { success: false, error: 'Registration API URL is not configured' };
+    }
+
+    const generatedOtp = '123456';
     const mockUser: RiderUser = {
       id: 'usr-rider-' + Math.floor(1000 + Math.random() * 9000),
       fullName: payload.fullName || 'Bayniks Courier',
@@ -844,8 +921,8 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
       vehicleType: payload.vehicleType || 'bike',
     };
     set({
-      riderName: payload.fullName,
-      plateNumber: payload.plateNumber,
+      riderName: payload.fullName || get().riderName,
+      plateNumber: payload.plateNumber || get().plateNumber,
       riderUser: mockUser,
       activeOtpCode: generatedOtp,
       isSubmitting: false,
@@ -854,16 +931,49 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
     return { success: true };
   },
 
+  requestRiderOtp: async (phone: string, _channel = 'sms', apiBaseUrl = '') => {
+    const normalizedPhone = phone.startsWith('+234') ? phone : `+234${phone.replace(/^0/, '')}`;
+    const targetUrl = apiBaseUrl || (import.meta as any).env?.VITE_API_BASE_URL || '';
+    const allowSimFallback = get().simulationMode && !apiBaseUrl;
+
+    if (targetUrl && (!get().simulationMode || apiBaseUrl)) {
+      try {
+        const res = await fetch(`${targetUrl}/api/v1/auth/request-otp`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ phone: normalizedPhone }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          return { success: false, error: data.error || 'Failed to send verification code' };
+        }
+        get().showToast(`Verification code sent to ${normalizedPhone}`);
+        return { success: true };
+      } catch (err: any) {
+        if (!allowSimFallback) {
+          return { success: false, error: err?.message || 'Unable to reach OTP server' };
+        }
+      }
+    }
+
+    if (!allowSimFallback) {
+      return { success: false, error: 'OTP service API URL is not configured' };
+    }
+
+    get().showToast(`Verification code sent to ${normalizedPhone}`);
+    return { success: true };
+  },
+
   verifyRiderOtp: async (phone: string, otp: string, apiBaseUrl = '') => {
     set({ isSubmitting: true });
     const normalizedPhone = phone.startsWith('+234') ? phone : `+234${phone.replace(/^0/, '')}`;
     const targetUrl = apiBaseUrl || (import.meta as any).env?.VITE_API_BASE_URL || '';
+    const allowSimFallback = get().simulationMode && !apiBaseUrl;
 
-    // If backend URL is specified, attempt live verification with timeout
-    if (targetUrl) {
+    if (targetUrl && (!get().simulationMode || apiBaseUrl)) {
       try {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 2500);
+        const timeoutId = setTimeout(() => controller.abort(), 5000);
         const res = await fetch(`${targetUrl}/api/v1/auth/verify-otp`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -871,37 +981,48 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
           signal: controller.signal,
         });
         clearTimeout(timeoutId);
-        if (res.ok) {
-          const data = await res.json();
-          const token = data.tokens?.accessToken || 'jwt-verified-token';
-          const user = data.user || get().riderUser;
-          try {
-            if (typeof window !== 'undefined' && window.localStorage) {
-              window.localStorage.setItem('bayniks_rider_auth', JSON.stringify({ isLoggedIn: true, riderUser: user, authToken: token }));
-            }
-          } catch {}
-          set({
-            isLoggedIn: true,
-            authToken: token,
-            riderUser: user,
-            riderName: user?.fullName || get().riderName,
-            plateNumber: user?.plateNumber || get().plateNumber,
-            activeTab: 'kyc',
-            simulationMode: false,
-            isAuthModalOpen: false,
-            isSubmitting: false,
-          });
-          get().hydrateRiderData(targetUrl).catch(() => {});
-          get().showToast('Account verified! Welcome to Bayniks Logistics');
-          return { success: true };
+        const data = await res.json().catch(() => ({}));
+        const token = data.accessToken || data.tokens?.accessToken;
+        const refreshToken = data.refreshToken || data.tokens?.refreshToken || null;
+
+        if (!res.ok || !token) {
+          set({ isSubmitting: false });
+          return { success: false, error: data.error || 'Invalid or expired verification code' };
         }
-      } catch {
-        // Backend offline or timeout — gracefully proceed to device verification
+
+        const user = data.user || get().riderUser;
+        try {
+          if (typeof window !== 'undefined' && window.localStorage) {
+            window.localStorage.setItem(
+              'bayniks_rider_auth',
+              JSON.stringify({ isLoggedIn: true, riderUser: user, authToken: token, refreshToken })
+            );
+          }
+        } catch {}
+        set({
+          isLoggedIn: true,
+          authToken: token,
+          refreshToken,
+          riderUser: user,
+          riderName: user?.fullName || get().riderName,
+          plateNumber: user?.plateNumber || get().plateNumber,
+          activeTab: 'kyc',
+          simulationMode: false,
+          isAuthModalOpen: false,
+          isSubmitting: false,
+        });
+        get().hydrateRiderData(targetUrl).catch(() => {});
+        get().showToast('Account verified! Welcome to Bayniks Logistics');
+        return { success: true };
+      } catch (err: any) {
+        if (!allowSimFallback) {
+          set({ isSubmitting: false });
+          return { success: false, error: err?.message || 'Unable to verify OTP with server' };
+        }
       }
     }
 
-    // Local / Device Verification (always succeeds for valid 6 digits)
-    if (otp && otp.length === 6) {
+    if (allowSimFallback && otp && otp.length === 6) {
       const token = 'jwt-rider-session-' + Date.now();
       const registeredUser = get().riderUser;
       const currentUser: RiderUser = {
@@ -927,6 +1048,7 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
         riderName: currentUser.fullName,
         plateNumber: currentUser.plateNumber || 'KJA-824-XY',
         authToken: token,
+        refreshToken: null,
         activeTab: 'kyc',
         isAuthModalOpen: false,
         isSubmitting: false,
@@ -936,10 +1058,22 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
     }
 
     set({ isSubmitting: false });
-    return { success: false, error: 'Please enter all 6 digits of the OTP' };
+    return {
+      success: false,
+      error: allowSimFallback ? 'Please enter all 6 digits of the OTP' : 'OTP verification failed',
+    };
   },
 
   logoutRider: () => {
+    const refreshToken = get().refreshToken;
+    const targetUrl = (import.meta as any).env?.VITE_API_BASE_URL || '';
+    if (refreshToken && targetUrl) {
+      fetch(`${targetUrl}/api/v1/auth/logout`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refreshToken }),
+      }).catch(() => {});
+    }
     try {
       if (typeof window !== 'undefined' && window.localStorage) {
         window.localStorage.removeItem('bayniks_rider_auth');
@@ -949,6 +1083,7 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
       isLoggedIn: false,
       riderUser: null,
       authToken: null,
+      refreshToken: null,
       riderStatus: 'offline',
       activeTab: 'home',
       isAuthModalOpen: true,
@@ -973,6 +1108,93 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
     nextOfKinName: '',
     nextOfKinPhone: '',
   },
+  uploadImage: async ({ dataUrl, filename = 'image.jpg', folder = 'uploads', apiBaseUrl = '' }) => {
+    if (!dataUrl) {
+      return { success: false, error: 'Image payload is required' };
+    }
+    if (/^https?:\/\//i.test(dataUrl)) {
+      return { success: true, url: dataUrl };
+    }
+
+    const { simulationMode, authToken } = get();
+    const baseUrl = resolveApiBaseUrl(apiBaseUrl);
+    if (simulationMode || !baseUrl || !authToken) {
+      return { success: true, url: dataUrl };
+    }
+
+    try {
+      const res = await fetch(`${baseUrl}/api/v1/uploads/image`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({
+          imageBase64: dataUrl,
+          filename,
+          folder,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.url) {
+        return { success: false, error: data?.error || 'Failed to upload image to object storage' };
+      }
+      return { success: true, url: data.url as string };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Network error uploading image' };
+    }
+  },
+
+  fetchRiderProfile: async (apiBaseUrl = '') => {
+    const { authToken, simulationMode } = get();
+    const baseUrl = resolveApiBaseUrl(apiBaseUrl);
+    if (!authToken || simulationMode || !baseUrl) return;
+
+    try {
+      const res = await fetch(`${baseUrl}/api/v1/riders/me`, {
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (res.status === 404) {
+        set({ kycStatus: 'not_submitted', kycRejectionReason: null });
+        return;
+      }
+      if (!res.ok) return;
+      const data = await res.json().catch(() => ({}));
+      const profile = data?.profile;
+      const user = data?.user;
+      if (!profile) return;
+
+      set((state) => ({
+        kycStatus: (profile.kycStatus as KycReviewStatus) || state.kycStatus,
+        kycRejectionReason: profile.kycRejectionReason || null,
+        plateNumber: profile.plateNumber || state.plateNumber,
+        riderName: user?.fullName || state.riderName,
+        riderUser: state.riderUser
+          ? {
+              ...state.riderUser,
+              fullName: user?.fullName || state.riderUser.fullName,
+              email: user?.email || state.riderUser.email,
+              plateNumber: profile.plateNumber || state.riderUser.plateNumber,
+              vehicleType: profile.vehicleType || state.riderUser.vehicleType,
+              isVerified: user?.isVerified ?? state.riderUser.isVerified,
+            }
+          : state.riderUser,
+        kycDocuments: {
+          ...state.kycDocuments,
+          vehicleType: profile.vehicleType || state.kycDocuments.vehicleType,
+          plateNumber: profile.plateNumber || state.kycDocuments.plateNumber,
+          ridersCardNumber: profile.ridersCardNumber || state.kycDocuments.ridersCardNumber,
+          ridersCardDocumentUrl: profile.ridersCardDocumentUrl || state.kycDocuments.ridersCardDocumentUrl,
+          licensePhotoUrl: profile.ridersCardDocumentUrl || state.kycDocuments.licensePhotoUrl,
+          vehiclePhotoUrl: profile.vehiclePhotoUrl || state.kycDocuments.vehiclePhotoUrl,
+          passportPhotoUrl: profile.vehiclePhotoUrl || state.kycDocuments.passportPhotoUrl,
+        },
+      }));
+    } catch {
+      // Ignore transient network errors on profile hydration
+    }
+  },
+
   submitKyc: async (docs, apiBaseUrl = '') => {
     set({ isSubmitting: true });
     const mergedDocs = { ...get().kycDocuments, ...docs, submittedAt: new Date().toISOString() };
@@ -988,6 +1210,47 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
     }
 
     try {
+      let ridersCardDocumentUrl =
+        mergedDocs.ridersCardDocumentUrl || mergedDocs.licensePhotoUrl || '';
+      let vehiclePhotoUrl =
+        mergedDocs.vehiclePhotoUrl || mergedDocs.passportPhotoUrl || '';
+
+      if (ridersCardDocumentUrl.startsWith('data:')) {
+        const up = await get().uploadImage({
+          dataUrl: ridersCardDocumentUrl,
+          filename: 'riders-card.jpg',
+          folder: 'kyc',
+          apiBaseUrl: baseUrl,
+        });
+        if (!up.success || !up.url) {
+          set({ isSubmitting: false });
+          return { success: false, error: up.error || 'Failed to upload Rider Card document' };
+        }
+        ridersCardDocumentUrl = up.url;
+      }
+
+      if (vehiclePhotoUrl.startsWith('data:')) {
+        const up = await get().uploadImage({
+          dataUrl: vehiclePhotoUrl,
+          filename: 'vehicle-photo.jpg',
+          folder: 'kyc',
+          apiBaseUrl: baseUrl,
+        });
+        if (!up.success || !up.url) {
+          set({ isSubmitting: false });
+          return { success: false, error: up.error || 'Failed to upload vehicle photo' };
+        }
+        vehiclePhotoUrl = up.url;
+      }
+
+      if (!ridersCardDocumentUrl || !/^https?:\/\//i.test(ridersCardDocumentUrl)) {
+        set({ isSubmitting: false });
+        return {
+          success: false,
+          error: 'Please capture or upload a valid Rider Card / NIN document photo before submitting.',
+        };
+      }
+
       const res = await fetch(`${baseUrl}/api/v1/riders/onboard`, {
         method: 'POST',
         headers: {
@@ -998,19 +1261,29 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
           vehicleType: mergedDocs.vehicleType,
           plateNumber: mergedDocs.plateNumber,
           ridersCardNumber: mergedDocs.ridersCardNumber,
-          ridersCardDocumentUrl: mergedDocs.licensePhotoUrl || 'https://storage.bayniks.ng/docs/demo-permit.jpg',
-          vehiclePhotoUrl: mergedDocs.passportPhotoUrl || 'https://storage.bayniks.ng/docs/demo-bike.jpg',
-          fleetInviteCodeOrPhone: mergedDocs.fleetCode,
+          ridersCardDocumentUrl,
+          ...(vehiclePhotoUrl && /^https?:\/\//i.test(vehiclePhotoUrl)
+            ? { vehiclePhotoUrl }
+            : {}),
+          ...(mergedDocs.fleetCode ? { fleetInviteCodeOrPhone: mergedDocs.fleetCode } : {}),
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         set({ isSubmitting: false });
-        return { success: false, error: data.error || 'Failed to submit KYC' };
+        const firstIssue = Array.isArray(data?.issues) ? data.issues[0]?.message : undefined;
+        return { success: false, error: firstIssue || data.error || 'Failed to submit KYC' };
       }
       set({
-        kycDocuments: mergedDocs,
+        kycDocuments: {
+          ...mergedDocs,
+          ridersCardDocumentUrl,
+          licensePhotoUrl: ridersCardDocumentUrl,
+          ...(vehiclePhotoUrl ? { vehiclePhotoUrl, passportPhotoUrl: vehiclePhotoUrl } : {}),
+        },
         kycStatus: 'pending_review',
+        kycRejectionReason: null,
+        plateNumber: mergedDocs.plateNumber || get().plateNumber,
         isSubmitting: false,
       });
       return { success: true };
@@ -1103,13 +1376,13 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
   lastCompletedOrderId: null,
   bankDetails: {
     bankCode: '058',
-    bankName: 'Guaranty Trust Bank',
-    accountNumber: '0148298291',
+    bankName: (import.meta as any).env?.MODE === 'test' ? 'Guaranty Trust Bank' : 'Select Bank',
+    accountNumber: (import.meta as any).env?.MODE === 'test' ? '0148298291' : '',
     accountName: initialAuth.riderName || 'Courier Rider',
   },
   homeDepot: 'Yaba Central',
   vehicles: [
-    { id: 'veh-1', plate: 'FST476FB', description: 'Toyota Corolla 2004, Silver', isActive: true },
+    { id: 'veh-1', plate: 'FST476FB', description: 'Bajaj Boxer 150cc, Matte Black', isActive: true },
     { id: 'veh-2', plate: 'KJA921BD', description: 'Bajaj Boxer 150cc, Red', isActive: false },
     { id: 'veh-3', plate: 'LSR304AP', description: 'TVS HLX Plus 125cc, Black', isActive: false },
   ],
@@ -1132,6 +1405,11 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
   ],
   defaultNavApp: 'google',
   liveEarningsPeriods: null,
+  liveDailyPeriods: null,
+  liveMonthlyPeriods: null,
+  todayBreakdown: null,
+  balanceSummary: null,
+  recentPayouts: [],
   liveActivityWeeks: null,
   inboxNotifications: [
     {
@@ -1199,10 +1477,22 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
 
   setRiderProfile: (name: string, plate: string) => set({ riderName: name, plateNumber: plate }),
 
-  recordCashCollection: async (amountKobo: number, notes?: string) => {
-    const { walletBalanceKobo, showToast } = get();
-    // 20% platform commission on collected physical cash
-    const commissionKobo = Math.round(amountKobo * 0.2);
+  recordCashCollection: async (amountKobo: number, _notes?: string) => {
+    const { walletBalanceKobo, showToast, simulationMode, authToken } = get();
+    // 15% platform commission on collected physical cash (85% retained by rider)
+    const commissionKobo = Math.round(amountKobo * PLATFORM_COMMISSION_RATE);
+
+    if (!simulationMode && authToken) {
+      // Live backend deducts platform commission atomically in /verify-delivery;
+      // record collection confirmation locally without double-deducting server ledger.
+      showToast(
+        `Physical cash collected: ₦${Math.floor(amountKobo / 100).toLocaleString(
+          'en-NG'
+        )}. Complete Delivery PIN verification to reconcile commission.`
+      );
+      return { success: true, newBalanceKobo: walletBalanceKobo };
+    }
+
     const newBalance = walletBalanceKobo - commissionKobo;
     const shouldLock = newBalance <= -(MAX_CASH_DEBT_LIMIT_KOBO || 500000);
 
@@ -1229,25 +1519,67 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
   topUpWallet: async (amountKobo: number, paymentRef?: string, apiBaseUrl = '') => {
     const { walletBalanceKobo, showToast, authToken, simulationMode } = get();
     const baseUrl = resolveApiBaseUrl(apiBaseUrl);
-    let resolvedBalance = walletBalanceKobo + amountKobo;
 
-    // Refresh wallet ledger from live backend if authenticated
+    // Live mode: NEVER locally fabricate wallet balance — always read real server ledger
     if (authToken && !simulationMode && baseUrl) {
       try {
         const res = await fetch(`${baseUrl}/api/v1/wallet/me`, {
           headers: { Authorization: `Bearer ${authToken}` },
         });
-        if (res.ok) {
-          const data = await res.json();
-          if (typeof data.balanceKobo === 'number') {
-            resolvedBalance = data.balanceKobo + (paymentRef ? 0 : amountKobo);
-          }
+        if (!res.ok) {
+          return {
+            success: false,
+            newBalanceKobo: walletBalanceKobo,
+            error: 'Could not verify wallet balance with server',
+          };
         }
-      } catch {
-        // Offline fallback keeps local credit
+
+        const data = await res.json();
+        const serverBalance =
+          typeof data.balanceKobo === 'number' ? data.balanceKobo : walletBalanceKobo;
+        const isStillLocked = Boolean(
+          data.isDebtLocked || serverBalance <= -(MAX_CASH_DEBT_LIMIT_KOBO || 500000)
+        );
+        const didCredit = serverBalance > walletBalanceKobo;
+
+        set({
+          walletBalanceKobo: serverBalance,
+          isDebtLocked: isStillLocked,
+          riderStatus: isStillLocked ? 'offline' : 'available',
+        });
+
+        await get().fetchShiftSummary(baseUrl).catch(() => {});
+
+        if (didCredit) {
+          playMissionAcceptChime();
+          showToast(
+            isStillLocked
+              ? 'Wallet credited on server. Remaining debt balance.'
+              : 'Wallet credited! Debt cleared & dispatch unlocked.'
+          );
+          return { success: true, newBalanceKobo: serverBalance };
+        }
+
+        showToast(
+          paymentRef
+            ? `Paystack checkout opened (${paymentRef}). Balance refreshes after confirmation.`
+            : 'Balance unchanged. Complete Paystack payment and tap Refresh.'
+        );
+        return {
+          success: false,
+          newBalanceKobo: serverBalance,
+          error: 'Awaiting Paystack webhook confirmation',
+        };
+      } catch (err: any) {
+        return {
+          success: false,
+          newBalanceKobo: walletBalanceKobo,
+          error: err?.message || 'Network error refreshing wallet balance',
+        };
       }
     }
 
+    const resolvedBalance = walletBalanceKobo + amountKobo;
     const isStillLocked = resolvedBalance <= -(MAX_CASH_DEBT_LIMIT_KOBO || 500000);
 
     set({
@@ -1333,9 +1665,54 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
   syncOfflinePings: async (apiBaseUrl = '') => {
     const { authToken } = get();
     const baseUrl = resolveApiBaseUrl(apiBaseUrl);
-    const result = await offlineTelemetryQueue.flushOfflineQueue(baseUrl, authToken || '');
+    if (!authToken || !baseUrl) {
+      const remainingCount = await offlineTelemetryQueue.getQueueLength();
+      set({ pendingOfflinePingsCount: remainingCount });
+      return { flushedCount: 0, remainingCount };
+    }
+    const result = await offlineTelemetryQueue.flushOfflineQueue(baseUrl, authToken);
     set({ pendingOfflinePingsCount: result.remainingCount });
     return result;
+  },
+
+  emitIdleHeartbeatPing: async (apiBaseUrl = '') => {
+    const {
+      authToken,
+      simulationMode,
+      riderStatus,
+      activeOrder,
+      currentLocation,
+      currentBearing,
+      currentSpeed,
+      currentAccuracy,
+      batteryLevel,
+      isMockLocationDetected,
+    } = get();
+
+    if (!authToken || simulationMode || riderStatus !== 'available' || activeOrder !== null) {
+      return;
+    }
+
+    const ping: RiderLocationPing = {
+      lat: Number(currentLocation.lat.toFixed(6)),
+      lng: Number(currentLocation.lng.toFixed(6)),
+      bearing: Math.round(currentBearing),
+      speed: Math.max(0, Math.round(currentSpeed)),
+      accuracy: Math.max(0.1, Number((currentAccuracy || 5).toFixed(1))),
+      batteryLevel,
+      isMockLocation: isMockLocationDetected,
+      timestamp: Date.now(),
+    };
+
+    const result = await backgroundLocationService.transmitTelemetryPing(
+      ping,
+      sharedRiderSocket,
+      authToken,
+      resolveApiBaseUrl(apiBaseUrl)
+    );
+    if (typeof result.queuedCount === 'number') {
+      set({ pendingOfflinePingsCount: result.queuedCount });
+    }
   },
 
   toggleOnlineStatus: async () => {
@@ -1358,8 +1735,13 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
     const nextStatus = riderStatus === 'available' ? 'offline' : 'available';
     const baseUrl = resolveApiBaseUrl();
 
-    // If online token is present and not purely simulating, update status on backend using resolved APK URL
-    if (authToken && !simulationMode) {
+    // When authenticated in live mode, require backend confirmation before flipping online availability
+    if (!simulationMode) {
+      if (!authToken || !baseUrl) {
+        playErrorChime();
+        showToast('Sign in required before changing availability');
+        return;
+      }
       try {
         const res = await fetch(`${baseUrl}/api/v1/riders/status`, {
           method: 'PATCH',
@@ -1373,14 +1755,16 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
             lng: get().currentLocation.lng,
           }),
         });
-        if (!res.ok && (res.status === 403 || res.status === 400)) {
+        if (!res.ok) {
           const errData = await res.json().catch(() => ({}));
           playErrorChime();
           showToast(errData.error || 'Unable to change dispatch availability');
           return;
         }
       } catch {
-        // Fallback to local state toggle if unreachable
+        playErrorChime();
+        showToast('Network error syncing availability with Bayniks server');
+        return;
       }
     }
 
@@ -1461,11 +1845,16 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
           isSubmitting: false,
         });
 
-        // Launch background geolocation foreground service
+        // Launch background geolocation foreground service with live Socket.io & explicit API URL fallback
         backgroundLocationService.startForegroundDeliveryTracking({
           orderId,
           trackingCode: data.order.trackingCode,
           authToken,
+          socket: sharedRiderSocket,
+          getSocket: () => sharedRiderSocket,
+          apiBaseUrl: resolveApiBaseUrl(apiBaseUrl),
+          getBatteryLevel: () => get().batteryLevel,
+          getMinEmitIntervalMs: () => (get().isLowBatteryThrottled ? 15000 : 5000),
           onLocation: (ping) => {
             get().setCurrentLocation(
               { lat: ping.lat, lng: ping.lng },
@@ -1473,6 +1862,11 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
               ping.speed,
               ping.accuracy
             );
+          },
+          onTransmissionResult: (result) => {
+            if (typeof result.queuedCount === 'number') {
+              set({ pendingOfflinePingsCount: result.queuedCount });
+            }
           },
         });
         return true;
@@ -1728,6 +2122,24 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
     }
 
     try {
+      let podPayloadUrl = photoDataUrl;
+      if (photoDataUrl.startsWith('data:')) {
+        const uploaded = await get().uploadImage({
+          dataUrl: photoDataUrl,
+          filename: `pod-stop-${stopSequenceNumber}.jpg`,
+          folder: 'pod',
+          apiBaseUrl,
+        });
+        if (!uploaded.success || !uploaded.url) {
+          set({ isSubmitting: false });
+          return {
+            success: false,
+            error: uploaded.error || 'Failed to upload Proof of Delivery photo',
+          };
+        }
+        podPayloadUrl = uploaded.url;
+      }
+
       const res = await fetch(`${resolveApiBaseUrl(apiBaseUrl)}/api/v1/dispatch/orders/${activeOrder._id}/verify-delivery`, {
         method: 'POST',
         headers: {
@@ -1738,7 +2150,7 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
           orderId: activeOrder._id,
           stopSequenceNumber,
           deliveryPin: pin.trim(),
-          proofOfDeliveryBase64OrUrl: photoDataUrl,
+          proofOfDeliveryBase64OrUrl: podPayloadUrl,
           byteSize,
         }),
       });
@@ -1750,7 +2162,7 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
       }
 
       if (data.order?.status === 'delivered') {
-        completeCurrentTrip({ pinUsed: pin.trim(), podPhotoUrl: photoDataUrl });
+        completeCurrentTrip({ pinUsed: pin.trim(), podPhotoUrl: podPayloadUrl });
       } else {
         set({ activeOrder: data.order });
       }
@@ -1776,7 +2188,7 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
 
     if (isCashOrder) {
       const fareKobo = activeOrder?.totalFareKobo || earningsEarned + 50000;
-      const commissionKobo = Math.round(fareKobo * 0.2);
+      const commissionKobo = Math.round(fareKobo * PLATFORM_COMMISSION_RATE);
       nextWalletBalance = walletBalanceKobo - commissionKobo;
       nextIsLocked = nextWalletBalance <= -(MAX_CASH_DEBT_LIMIT_KOBO || 500000);
     } else {
@@ -1814,6 +2226,24 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
         }
       : null;
 
+    const orderTotalKobo = activeOrder?.totalFareKobo || earningsEarned;
+    const isSimulatedPriceDemo = get().simulationMode;
+    const priceConfirmPayload = isSimulatedPriceDemo
+      ? {
+          cashKobo: 40000,
+          subsidyKobo: 10000,
+          totalKobo: 50000,
+          customerName: activeOrder?.stops[0]?.recipientName || 'Recipient',
+          tripId: activeOrder?.trackingCode || 'TRIP-884920',
+        }
+      : {
+          cashKobo: isCashOrder ? orderTotalKobo : 0,
+          subsidyKobo: isCashOrder ? 0 : earningsEarned,
+          totalKobo: orderTotalKobo,
+          customerName: activeOrder?.stops[0]?.recipientName || 'Recipient',
+          tripId: activeOrder?.trackingCode || '',
+        };
+
     set({
       tripPhase: 'idle',
       riderStatus: nextIsLocked ? 'offline' : 'available',
@@ -1825,14 +2255,117 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
       todayEarningsKobo: todayEarningsKobo + earningsEarned,
       deliveryHistory: historyRecord ? [historyRecord, ...deliveryHistory] : deliveryHistory,
       waitingSecondsLeft: 300,
-      tripPriceConfirmation: {
-        cashKobo: 40000,
-        subsidyKobo: 10000,
-        totalKobo: 50000,
-        customerName: activeOrder?.stops[0]?.recipientName || 'Ebi',
-        tripId: activeOrder?.trackingCode || 'TRIP-884920',
-      },
+      tripPriceConfirmation: priceConfirmPayload,
     });
+
+    if (!get().simulationMode && get().authToken) {
+      get().fetchShiftSummary().catch(() => {});
+    }
+  },
+
+  cancelCurrentTrip: async (reason: string, apiBaseUrl = '') => {
+    const { activeOrder, authToken, simulationMode, isDebtLocked } = get();
+    if (!activeOrder) return { success: false, error: 'No active order to cancel' };
+
+    const trimmedReason = reason.trim() || 'Cancelled by rider';
+    if (authToken && !simulationMode) {
+      if (trimmedReason.length < 3) {
+        return { success: false, error: 'Please provide a cancellation reason (min 3 characters)' };
+      }
+      set({ isSubmitting: true });
+      try {
+        const res = await fetch(
+          `${resolveApiBaseUrl(apiBaseUrl)}/api/v1/orders/${activeOrder._id}/cancel`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${authToken}`,
+            },
+            body: JSON.stringify({ reason: trimmedReason }),
+          }
+        );
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          set({ isSubmitting: false });
+          return { success: false, error: body.error || 'Failed to cancel active trip' };
+        }
+      } catch (err: any) {
+        set({ isSubmitting: false });
+        return { success: false, error: err?.message || 'Network error cancelling trip' };
+      }
+    }
+
+    backgroundLocationService.stopForegroundDeliveryTracking();
+    set({
+      tripPhase: 'idle',
+      riderStatus: isDebtLocked ? 'offline' : 'available',
+      activeOrder: null,
+      isSubmitting: false,
+      isProximityArrivalPromptOpen: false,
+      waitingSecondsLeft: 300,
+      isDestinationUpdated: false,
+      tripPriceConfirmation: null,
+    });
+    return { success: true };
+  },
+
+  recoverActiveOrder: async (apiBaseUrl = '') => {
+    const { authToken, simulationMode } = get();
+    const baseUrl = resolveApiBaseUrl(apiBaseUrl);
+    if (!authToken || simulationMode || !baseUrl) return;
+
+    try {
+      const res = await fetch(`${baseUrl}/api/v1/dispatch/active-order`, {
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (!res.ok) return;
+      const body = await res.json().catch(() => ({}));
+      const order = body?.order as ActiveOrderData | null | undefined;
+      if (!order) return;
+
+      const phaseMap: Record<string, TripPhase> = {
+        rider_assigned: 'arriving_pickup',
+        arrived_pickup: 'at_pickup',
+        in_transit: 'in_transit',
+        arrived_dropoff: 'at_dropoff',
+      };
+      const recoveredPhase: TripPhase = phaseMap[order.status] || 'arriving_pickup';
+
+      set({
+        activeOrder: order,
+        tripPhase: recoveredPhase,
+        riderStatus: 'busy',
+        incomingOffer: null,
+        offerSecondsLeft: 0,
+      });
+
+      backgroundLocationService.startForegroundDeliveryTracking({
+        orderId: order._id,
+        trackingCode: order.trackingCode,
+        authToken,
+        socket: sharedRiderSocket,
+        getSocket: () => sharedRiderSocket,
+        apiBaseUrl: baseUrl,
+        getBatteryLevel: () => get().batteryLevel,
+        getMinEmitIntervalMs: () => (get().isLowBatteryThrottled ? 15000 : 5000),
+        onLocation: (ping) => {
+          get().setCurrentLocation(
+            { lat: ping.lat, lng: ping.lng },
+            ping.bearing,
+            ping.speed,
+            ping.accuracy
+          );
+        },
+        onTransmissionResult: (result) => {
+          if (typeof result.queuedCount === 'number') {
+            set({ pendingOfflinePingsCount: result.queuedCount });
+          }
+        },
+      });
+    } catch {
+      // Ignore transient network errors on boot recovery
+    }
   },
 
   setSimulationMode: (enabled: boolean) => set({ simulationMode: enabled }),
@@ -1923,6 +2456,17 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
             Array.isArray(data.earningsPeriods) && data.earningsPeriods.length > 0
               ? data.earningsPeriods
               : state.liveEarningsPeriods,
+          liveDailyPeriods:
+            Array.isArray(data.dailyPeriods) && data.dailyPeriods.length > 0
+              ? data.dailyPeriods
+              : state.liveDailyPeriods,
+          liveMonthlyPeriods:
+            Array.isArray(data.monthlyPeriods) && data.monthlyPeriods.length > 0
+              ? data.monthlyPeriods
+              : state.liveMonthlyPeriods,
+          todayBreakdown: data.todayBreakdown || state.todayBreakdown,
+          balanceSummary: data.balanceSummary || state.balanceSummary,
+          recentPayouts: Array.isArray(data.recentPayouts) ? data.recentPayouts : state.recentPayouts,
           liveActivityWeeks:
             Array.isArray(data.activityWeeks) && data.activityWeeks.length > 0
               ? data.activityWeeks
@@ -1943,6 +2487,8 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
   hydrateRiderData: async (apiBaseUrl = '') => {
     const baseUrl = resolveApiBaseUrl(apiBaseUrl);
     await Promise.allSettled([
+      get().fetchRiderProfile(baseUrl),
+      get().recoverActiveOrder(baseUrl),
       get().fetchShiftSummary(baseUrl),
       get().fetchInboxNotifications(baseUrl),
       get().fetchScheduledOrders(baseUrl),
@@ -2180,11 +2726,24 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
   },
 
   requestInstantCashout: async (amountKobo, apiBaseUrl = '') => {
-    const { authToken, todayEarningsKobo, bankDetails } = get();
-    const cashoutAmount = amountKobo || todayEarningsKobo;
+    const { authToken, walletBalanceKobo, todayEarningsKobo, bankDetails, simulationMode, showToast } = get();
+    const cashoutAmount = amountKobo || (walletBalanceKobo > 0 ? walletBalanceKobo : todayEarningsKobo);
     const baseUrl = resolveApiBaseUrl(apiBaseUrl);
-    try {
-      if (authToken) {
+
+    if (!simulationMode || authToken) {
+      if (!authToken || !baseUrl) {
+        const msg = 'Sign in and connect to API server before requesting cashout';
+        showToast(msg);
+        return { success: false, message: msg };
+      }
+
+      if (!bankDetails?.accountNumber || !/^\d{10}$/.test(bankDetails.accountNumber)) {
+        const msg = 'Please add a valid 10-digit NUBAN bank account in Settings before cashout';
+        showToast(msg);
+        return { success: false, message: msg };
+      }
+
+      try {
         const res = await fetch(`${baseUrl}/api/v1/riders/cashout`, {
           method: 'POST',
           headers: {
@@ -2194,52 +2753,110 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
           body: JSON.stringify({
             amountKobo: cashoutAmount,
             bankCode: bankDetails.bankCode,
-            accountNumber: bankDetails.accountNumber || '0123456789',
+            accountNumber: bankDetails.accountNumber,
             accountName: bankDetails.accountName || get().riderName || 'Verified Rider',
           }),
         });
-        if (res.ok) {
-          set({ todayEarningsKobo: 0 });
-          return { success: true, message: 'Instant NIP payout transfer initiated successfully' };
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          const msg = data.error || `Cashout failed (${res.status})`;
+          playErrorChime();
+          showToast(msg);
+          return { success: false, message: msg };
         }
+
+        const nextBal = Math.max(0, walletBalanceKobo - cashoutAmount);
+        set({ walletBalanceKobo: nextBal });
+        get().fetchShiftSummary(baseUrl).catch(() => {});
+        playMissionAcceptChime();
+        const successMsg = data.message || 'Instant NIP payout transfer initiated successfully';
+        showToast(successMsg);
+        return { success: true, message: successMsg };
+      } catch (err: any) {
+        const msg = err?.message || 'Cashout network error';
+        playErrorChime();
+        showToast(msg);
+        return { success: false, message: msg };
       }
-      // Simulation / offline success fallback
-      set({ todayEarningsKobo: 0 });
-      return { success: true, message: 'Instant NIP payout transfer initiated successfully' };
-    } catch (err: any) {
-      return { success: false, message: err?.message || 'Cashout failed' };
+    }
+
+    // Simulation-only offline success fallback
+    const nextBal = Math.max(0, walletBalanceKobo - cashoutAmount);
+    set({ walletBalanceKobo: nextBal, todayEarningsKobo: Math.max(0, todayEarningsKobo - cashoutAmount) });
+    return { success: true, message: 'Instant NIP payout transfer initiated successfully' };
+  },
+
+  fetchOrderMessages: async (orderId, apiBaseUrl = '') => {
+    const { authToken, activeOrder, simulationMode } = get();
+    const targetId = orderId || activeOrder?._id;
+    const baseUrl = resolveApiBaseUrl(apiBaseUrl);
+    if (!authToken || simulationMode || !targetId) return;
+
+    try {
+      const res = await fetch(`${baseUrl}/api/v1/orders/${encodeURIComponent(targetId)}/messages`, {
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (!res.ok) return;
+      const data = await res.json().catch(() => ({}));
+      if (Array.isArray(data.messages)) {
+        const mapped = data.messages.map((m: any, idx: number) => ({
+          id: m._id || m.id || `msg-api-${idx}-${Date.now()}`,
+          sender: m.senderRole === 'rider' ? ('rider' as const) : ('customer' as const),
+          text: String(m.text || ''),
+          time: m.createdAt
+            ? new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+            : 'Now',
+        }));
+        set({ chatMessages: mapped });
+      }
+    } catch {
+      // Non-fatal offline guard
     }
   },
 
   sendChatMessage: async (text, apiBaseUrl = '') => {
-    const { activeOrder, authToken, chatMessages } = get();
+    const { activeOrder, authToken, chatMessages, showToast, simulationMode } = get();
+    const trimmed = text.trim();
+    if (!trimmed) return;
+
     const newMsg = {
-      id: 'm-' + Date.now(),
+      id: 'm-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
       sender: 'rider' as const,
-      text,
+      text: trimmed,
       time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
 
     set({ chatMessages: [...chatMessages, newMsg] });
 
-    if (authToken && activeOrder) {
+    if (authToken && activeOrder && !simulationMode) {
+      const baseUrl = resolveApiBaseUrl(apiBaseUrl);
       try {
-        await fetch(`${resolveApiBaseUrl(apiBaseUrl)}/api/v1/orders/${activeOrder._id}/messages`, {
+        const res = await fetch(`${baseUrl}/api/v1/orders/${encodeURIComponent(activeOrder._id)}/messages`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${authToken}`,
           },
-          body: JSON.stringify({ text, senderName: `${get().riderName || 'Courier'} (Rider)` }),
+          body: JSON.stringify({ text: trimmed, senderName: `${get().riderName || 'Courier'} (Rider)` }),
         });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          showToast(err.error || 'Could not send message to customer');
+        }
       } catch {
-        // Non-fatal
+        showToast('Network error sending message');
       }
     }
   },
 
   receiveChatMessage: (msg) => {
-    set({ chatMessages: [...get().chatMessages, msg] });
+    const current = get().chatMessages;
+    const isDuplicate = current.some(
+      (m) => m.id === msg.id || (m.sender === msg.sender && m.text === msg.text && m.time === msg.time)
+    );
+    if (!isDuplicate) {
+      set({ chatMessages: [...current, msg] });
+    }
   },
 
   triggerEmergencySos: async (apiBaseUrl = '') => {

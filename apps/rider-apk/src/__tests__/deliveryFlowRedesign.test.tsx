@@ -159,12 +159,12 @@ describe('Delivery Workflow Redesign (Video-Exact End-to-End Flow + Black & Atom
 
     const confirmModal = screen.getByTestId('confirm-price-modal');
     expect(confirmModal).toBeDefined();
-    expect(within(confirmModal).getByText('Confirm Price')).toBeDefined();
-    expect(within(confirmModal).getByText('Trip with compensation')).toBeDefined();
+    expect(within(confirmModal).getByText('Confirm Delivery Price')).toBeDefined();
+    expect(within(confirmModal).getByText('Cash collection delivery')).toBeDefined();
     expect(within(confirmModal).getByText('₦ 400.00')).toBeDefined();
     expect(within(confirmModal).getByText('Bayniks will compensate you')).toBeDefined();
 
-    // 5. Confirm Price -> Rate Passenger with conditional <4 star issue reasons
+    // 5. Confirm Delivery Price -> Rate Customer with conditional <4 star issue reasons
     fireEvent.click(screen.getByTestId('confirm-price-submit-btn'));
     const rateModal = screen.getByTestId('rate-passenger-modal');
     expect(rateModal).toBeDefined();
@@ -173,11 +173,11 @@ describe('Delivery Workflow Redesign (Video-Exact End-to-End Flow + Black & Atom
     fireEvent.click(within(rateModal).getByLabelText('3 Star'));
     const reasons = within(rateModal).getByTestId('low-rating-reasons');
     expect(reasons).toBeDefined();
-    expect(within(reasons).getByText('Passenger did not pay for the trip')).toBeDefined();
-    expect(within(reasons).getByText('Passenger was misbehaving')).toBeDefined();
-    expect(within(reasons).getByText('Passenger messed up my car')).toBeDefined();
+    expect(within(reasons).getByText('Customer did not pay for delivery')).toBeDefined();
+    expect(within(reasons).getByText('Customer was unreachable or rude')).toBeDefined();
+    expect(within(reasons).getByText('Parcel packaging damaged before handover')).toBeDefined();
 
-    fireEvent.click(within(reasons).getByText('Passenger was misbehaving'));
+    fireEvent.click(within(reasons).getByText('Customer was unreachable or rude'));
     await act(async () => {
       fireEvent.click(screen.getByTestId('rate-passenger-confirm-btn'));
     });

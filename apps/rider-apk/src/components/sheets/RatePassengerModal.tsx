@@ -9,9 +9,9 @@ export interface RatePassengerModalProps {
 }
 
 const LOW_RATING_REASONS = [
-  'Passenger did not pay for the trip',
-  'Passenger was misbehaving',
-  'Passenger messed up my car',
+  'Customer did not pay for delivery',
+  'Customer was unreachable or rude',
+  'Parcel packaging damaged before handover',
 ] as const;
 
 export const RatePassengerModal: React.FC<RatePassengerModalProps> = ({
@@ -39,7 +39,7 @@ export const RatePassengerModal: React.FC<RatePassengerModalProps> = ({
       <div className="px-6 pt-10 flex-1 overflow-y-auto">
         <div className="text-center">
           <h2 className="text-[19px] font-bold text-[#18181B] tracking-tight">
-            Rate passenger
+            Rate customer
           </h2>
           <p className="text-[12.5px] text-zinc-400 mt-1">{passengerName}</p>
         </div>

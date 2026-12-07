@@ -74,6 +74,15 @@ export class PaystackProvider {
     this.secretKey = secretKey;
   }
 
+  private hasLiveCredentials(): boolean {
+    const key = process.env.PAYSTACK_SECRET_KEY || this.secretKey;
+    return Boolean(
+      key &&
+        !key.startsWith('sk_test_dev') &&
+        (process.env.NODE_ENV !== 'test' || process.env.PAYSTACK_ALLOW_LIVE_IN_TEST === 'true')
+    );
+  }
+
   /**
    * Initializes a Paystack checkout transaction session.
    */
@@ -134,16 +143,145 @@ export class PaystackProvider {
   }
 
   /**
+   * Verifies a Paystack transaction status & metadata server-side.
+   */
+  async verifyTransaction(reference: string): Promise<{
+    verified: boolean;
+    reference: string;
+    amountKobo?: number;
+    metadata?: Record<string, unknown>;
+    simulated?: boolean;
+  }> {
+    const trimmedRef = reference.trim();
+    if (!trimmedRef) {
+      return { verified: false, reference: trimmedRef };
+    }
+
+    if (
+      process.env.PAYSTACK_SECRET_KEY &&
+      !process.env.PAYSTACK_SECRET_KEY.startsWith('sk_test_dev') &&
+      process.env.NODE_ENV !== 'test'
+    ) {
+      try {
+        const res = await fetch(
+          `https://api.paystack.co/transaction/verify/${encodeURIComponent(trimmedRef)}`,
+          {
+            headers: {
+              Authorization: `Bearer ${this.secretKey}`,
+            },
+          }
+        );
+        if (!res.ok) {
+          return { verified: false, reference: trimmedRef };
+        }
+        const body = (await res.json()) as {
+          status?: boolean;
+          data?: {
+            status?: string;
+            amount?: number;
+            reference?: string;
+            metadata?: Record<string, unknown>;
+          };
+        };
+        if (body.status && body.data?.status === 'success') {
+          return {
+            verified: true,
+            reference: body.data.reference || trimmedRef,
+            amountKobo: typeof body.data.amount === 'number' ? body.data.amount : undefined,
+            metadata: body.data.metadata,
+          };
+        }
+        return { verified: false, reference: trimmedRef };
+      } catch {
+        return { verified: false, reference: trimmedRef };
+      }
+    }
+
+    // Deterministic Simulation for Dev / Test Mode (never active when live Paystack key is set)
+    const isSimulatedRef = /^(PSK-ORD-|PSK-TOPUP-)/.test(trimmedRef);
+    return {
+      verified: isSimulatedRef,
+      reference: trimmedRef,
+      simulated: true,
+    };
+  }
+
+  /**
    * Provisions a Nigerian Dedicated Virtual Account (DVA) for a user.
    */
   async assignDedicatedVirtualAccount(
     userId: string,
     phone: string,
-    fullName: string
+    fullName: string,
+    email?: string
   ): Promise<DedicatedVirtualAccountResult> {
-    // Generate deterministic 10-digit NUBAN
     const digitsOnly = phone.replace(/\D/g, '');
-    const accountSuffix = digitsOnly.slice(-8) || userId.slice(-8);
+
+    if (this.hasLiveCredentials()) {
+      const nameParts = fullName.trim().split(/\s+/).filter(Boolean);
+      const firstName = nameParts[0] || 'Bayniks';
+      const lastName = nameParts.slice(1).join(' ') || 'Customer';
+      const resolvedEmail = email || `${digitsOnly || userId.slice(-8)}@bayniks.ng`;
+
+      try {
+        const custRes = await fetch('https://api.paystack.co/customer', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${this.secretKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            email: resolvedEmail,
+            first_name: firstName,
+            last_name: lastName,
+            phone,
+          }),
+        });
+
+        if (custRes.ok) {
+          const custBody = (await custRes.json()) as {
+            status?: boolean;
+            data?: { customer_code?: string };
+          };
+          const customerCode = custBody.data?.customer_code;
+          if (custBody.status && customerCode) {
+            const dvaRes = await fetch('https://api.paystack.co/dedicated_account', {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${this.secretKey}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                customer: customerCode,
+                preferred_bank: process.env.PAYSTACK_DVA_BANK || 'wema-bank',
+              }),
+            });
+
+            if (dvaRes.ok) {
+              const dvaBody = (await dvaRes.json()) as {
+                status?: boolean;
+                data?: {
+                  account_number?: string;
+                  bank?: { name?: string };
+                };
+              };
+              if (dvaBody.status && dvaBody.data?.account_number) {
+                return {
+                  accountNumber: dvaBody.data.account_number,
+                  bankName: dvaBody.data.bank?.name || 'Wema Bank',
+                };
+              }
+            }
+          }
+        }
+      } catch (err) {
+        console.warn('[PaystackProvider] Live DVA provisioning failed, falling back:', err);
+      }
+    }
+
+    // Generate deterministic 10-digit numeric NUBAN for dev / test mode
+    const rawNumeric = digitsOnly || userId.replace(/\D/g, '') || '10000000';
+    const accountSuffix = rawNumeric.slice(-8).padStart(8, '0');
     const accountNumber = `99${accountSuffix}`;
     const bankName = 'Wema Bank / Titan-Paystack';
 

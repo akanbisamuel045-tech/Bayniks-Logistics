@@ -92,7 +92,7 @@ export const DestinationModeSheet: React.FC<DestinationModeSheetProps> = ({
         <div className="p-4 border-b border-zinc-200 flex items-center justify-between">
           <div>
             <h3 className="text-base font-black text-zinc-900">
-              Trips towards destination
+              Deliveries towards destination
             </h3>
             <div className="text-xs text-zinc-500 font-semibold mt-0.5">
               2 of 2 remaining today • <span className="text-[#FF5722] underline cursor-pointer">Read more</span>

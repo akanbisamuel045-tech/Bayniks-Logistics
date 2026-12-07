@@ -12,6 +12,7 @@ import {
   DispatchOfferRespondSchema,
   ChatMessagePayloadSchema,
   RiderEmergencySosPayloadSchema,
+  RiderIncidentReportPayloadSchema,
   getRiderRoom,
   getCustomerRoom,
   getVendorRoom,
@@ -24,7 +25,7 @@ import {
 } from '@logistics/shared-types';
 import { DEFAULT_REDIS_URL, getRedisClient } from '../config/redis';
 import { authService, AccessTokenPayload } from '../services/auth.service';
-import { Order } from '../models';
+import { Order, RiderProfile } from '../models';
 import { telemetryService } from '../services/telemetry.service';
 import { dispatchService } from '../services/dispatch.service';
 
@@ -93,23 +94,58 @@ export function initSocketGateway(httpServer: http.Server): Server {
   });
 
   // Connection & Room Management
-  io.on('connection', async (socket: Socket<any, any, any, AuthenticatedSocketData>) => {
+  io.on('connection', (socket: Socket<any, any, any, AuthenticatedSocketData>) => {
     const { user, isGuest } = socket.data;
 
-    // Auto-join isolated private rooms for authenticated roles
+    // Auto-join isolated private rooms synchronously, then hydrate active order rooms asynchronously
+    // so socket.on(...) handlers are registered in the current synchronous tick (no race on 'connect').
     if (!isGuest && user) {
       if (user.role === 'rider') {
-        const room = getRiderRoom(user.id);
-        socket.join(room);
+        socket.join(getRiderRoom(user.id));
+        void Order.find({
+          riderId: user.id,
+          status: { $nin: ['delivered', 'cancelled'] },
+        })
+          .select('_id')
+          .lean()
+          .then((activeRiderOrders) => {
+            for (const o of activeRiderOrders) {
+              socket.join(getOrderRoom(o._id.toString()));
+            }
+          })
+          .catch(() => {});
       } else if (user.role === 'customer') {
-        const room = getCustomerRoom(user.id);
-        socket.join(room);
+        socket.join(getCustomerRoom(user.id));
+        void Order.find({
+          senderId: user.id,
+          status: { $nin: ['delivered', 'cancelled'] },
+        })
+          .select('_id')
+          .lean()
+          .then((activeCustomerOrders) => {
+            for (const o of activeCustomerOrders) {
+              socket.join(getOrderRoom(o._id.toString()));
+            }
+          })
+          .catch(() => {});
       } else if (user.role === 'vendor') {
-        const room = getVendorRoom(user.id);
-        socket.join(room);
+        socket.join(getVendorRoom(user.id));
+        void Order.find({
+          senderId: user.id,
+          status: { $nin: ['delivered', 'cancelled'] },
+        })
+          .select('trackingCode')
+          .lean()
+          .then((activeVendorOrders) => {
+            for (const o of activeVendorOrders) {
+              if (o.trackingCode) {
+                socket.join(getTrackingRoom(String(o.trackingCode).toUpperCase()));
+              }
+            }
+          })
+          .catch(() => {});
       } else if (user.role === 'admin' || user.role === 'fleet_owner') {
-        const room = getAdminFleetRoom();
-        socket.join(room);
+        socket.join(getAdminFleetRoom());
       }
     }
 
@@ -144,7 +180,30 @@ export function initSocketGateway(httpServer: http.Server): Server {
 
           callback?.({ ok: true, room });
 
-          // Send immediate initial status snapshot to the newly subscribed subscriber
+          let liveTelemetry = null;
+          if (order.riderId) {
+            liveTelemetry = await telemetryService.getRiderLiveTelemetry(order.riderId.toString());
+            if (!liveTelemetry) {
+              const riderProf = await RiderProfile.findOne({ userId: order.riderId })
+                .select('lastLocation lastSeenAt')
+                .lean();
+              if (riderProf?.lastLocation?.coordinates?.length === 2) {
+                const coords = fromGeoJsonPoint(riderProf.lastLocation as any);
+                liveTelemetry = {
+                  lat: coords.lat,
+                  lng: coords.lng,
+                  bearing: 0,
+                  speed: 0,
+                  accuracy: 15,
+                  updatedAt: riderProf.lastSeenAt
+                    ? new Date(riderProf.lastSeenAt).getTime()
+                    : Date.now(),
+                };
+              }
+            }
+          }
+
+          // Send immediate initial status + live telemetry snapshot to the subscriber
           socket.emit(SOCKET_EVENTS.TRACK_SNAPSHOT, {
             trackingCode: order.trackingCode,
             status: order.status,
@@ -165,6 +224,7 @@ export function initSocketGateway(httpServer: http.Server): Server {
               status: s.status,
             })),
             encodedRoutePolyline: order.encodedRoutePolyline,
+            telemetry: liveTelemetry,
           });
         } catch (error: any) {
           callback?.({
@@ -191,20 +251,36 @@ export function initSocketGateway(httpServer: http.Server): Server {
     // EVENT: room:join_private (Security Guard: Prevents cross-tenant room sniffing)
     socket.on(
       SOCKET_EVENTS.ROOM_JOIN_PRIVATE,
-      (rawPayload: { room?: string }, callback?: (res: { ok: boolean; code?: string; error?: string }) => void) => {
+      async (rawPayload: { room?: string }, callback?: (res: { ok: boolean; code?: string; error?: string }) => void) => {
         const targetRoom = rawPayload?.room;
         if (!targetRoom || isGuest || !user) {
           callback?.({ ok: false, code: 'FORBIDDEN_ROOM_ACCESS', error: 'Unauthenticated clients cannot join private rooms' });
           return;
         }
 
-        // Only allow a user to join their own room, or admins to join admin room
+        // Only allow a user to join their own room, authorized order room, or admins to join admin room
         const allowedRider = user.role === 'rider' && targetRoom === getRiderRoom(user.id);
         const allowedCustomer = user.role === 'customer' && targetRoom === getCustomerRoom(user.id);
         const allowedVendor = user.role === 'vendor' && targetRoom === getVendorRoom(user.id);
         const allowedAdmin = (user.role === 'admin' || user.role === 'fleet_owner') && targetRoom === getAdminFleetRoom();
 
-        if (allowedRider || allowedCustomer || allowedVendor || allowedAdmin) {
+        let allowedOrderRoom = false;
+        if (targetRoom.startsWith('order:')) {
+          const orderId = targetRoom.slice('order:'.length).trim();
+          if (mongoose.isValidObjectId(orderId)) {
+            const ord = await Order.findById(orderId).select('senderId riderId').lean();
+            if (
+              ord &&
+              (ord.senderId.toString() === user.id ||
+                (ord.riderId && ord.riderId.toString() === user.id) ||
+                user.role === 'admin')
+            ) {
+              allowedOrderRoom = true;
+            }
+          }
+        }
+
+        if (allowedRider || allowedCustomer || allowedVendor || allowedAdmin || allowedOrderRoom) {
           socket.join(targetRoom);
           callback?.({ ok: true });
         } else {
@@ -296,30 +372,44 @@ export function initSocketGateway(httpServer: http.Server): Server {
       }
     );
 
-    // EVENT: chat:send_message (Customer/Rider live message)
+    // EVENT: chat:send_message (Authenticated & BOLA-guarded Customer/Rider live message)
     socket.on(
       SOCKET_EVENTS.CHAT_SEND_MESSAGE,
       async (
         rawPayload: unknown,
-        callback?: (res: { ok: boolean; message?: any; error?: string }) => void
+        callback?: (res: { ok: boolean; message?: any; code?: string; error?: string }) => void
       ) => {
+        if (isGuest || !user) {
+          callback?.({ ok: false, code: 'UNAUTHORIZED', error: 'Authentication required to send chat messages' });
+          return;
+        }
+
         const parsed = ChatMessagePayloadSchema.safeParse(rawPayload);
         if (!parsed.success) {
-          callback?.({ ok: false, error: 'Invalid chat message payload' });
+          callback?.({ ok: false, code: 'INVALID_PAYLOAD', error: 'Invalid chat message payload' });
           return;
         }
 
         try {
-          const { orderId, senderRole, senderName, text } = parsed.data;
+          const { orderId, senderName, text } = parsed.data;
           const order = await Order.findById(orderId);
           if (!order) {
-            callback?.({ ok: false, error: 'Order not found' });
+            callback?.({ ok: false, code: 'ORDER_NOT_FOUND', error: 'Order not found' });
             return;
           }
 
+          const isSender = order.senderId.toString() === user.id;
+          const isAssignedRider = Boolean(order.riderId && order.riderId.toString() === user.id);
+          const isAdmin = user.role === 'admin';
+          if (!isSender && !isAssignedRider && !isAdmin) {
+            callback?.({ ok: false, code: 'FORBIDDEN', error: 'Unauthorized to send chat messages for this order' });
+            return;
+          }
+
+          const resolvedRole = isAssignedRider || user.role === 'rider' ? 'rider' : 'customer';
           const msg = {
-            senderId: user ? new mongoose.Types.ObjectId(user.id) : undefined,
-            senderRole,
+            senderId: new mongoose.Types.ObjectId(user.id),
+            senderRole: resolvedRole,
             senderName,
             text,
             createdAt: new Date(),
@@ -328,17 +418,23 @@ export function initSocketGateway(httpServer: http.Server): Server {
           order.messages.push(msg as any);
           await order.save();
 
+          const created = order.messages[order.messages.length - 1] as any;
           const broadcastPayload = {
-            _id: (order.messages[order.messages.length - 1] as any)?._id,
-            orderId,
-            senderRole,
+            _id: created?._id?.toString(),
+            orderId: order._id.toString(),
+            trackingCode: order.trackingCode,
+            senderRole: resolvedRole,
             senderName,
             text,
             createdAt: msg.createdAt,
           };
 
-          io.to(getOrderRoom(orderId)).emit(SOCKET_EVENTS.CHAT_MESSAGE_RECEIVED, broadcastPayload);
+          io.to(getOrderRoom(order._id.toString())).emit(SOCKET_EVENTS.CHAT_MESSAGE_RECEIVED, broadcastPayload);
           io.to(getTrackingRoom(order.trackingCode)).emit(SOCKET_EVENTS.CHAT_MESSAGE_RECEIVED, broadcastPayload);
+          io.to(getCustomerRoom(order.senderId.toString())).emit(SOCKET_EVENTS.CHAT_MESSAGE_RECEIVED, broadcastPayload);
+          if (order.riderId) {
+            io.to(getRiderRoom(order.riderId.toString())).emit(SOCKET_EVENTS.CHAT_MESSAGE_RECEIVED, broadcastPayload);
+          }
 
           callback?.({ ok: true, message: broadcastPayload });
         } catch (error: any) {
@@ -389,6 +485,56 @@ export function initSocketGateway(httpServer: http.Server): Server {
       }
     );
 
+    // EVENT: rider:incident_report (Real-time traffic / weather / breakdown incident log)
+    socket.on(
+      SOCKET_EVENTS.RIDER_INCIDENT_REPORT,
+      async (
+        rawPayload: unknown,
+        callback?: (res: { ok: boolean; incidentId?: string; error?: string }) => void
+      ) => {
+        if (isGuest || !user || user.role !== 'rider') {
+          callback?.({ ok: false, error: 'Only authenticated riders can report road incidents' });
+          return;
+        }
+
+        const parsed = RiderIncidentReportPayloadSchema.safeParse(rawPayload);
+        if (!parsed.success) {
+          callback?.({ ok: false, error: 'Invalid incident report payload' });
+          return;
+        }
+
+        try {
+          const incidentId = `INC-${Date.now().toString().slice(-6)}`;
+          const incidentDoc = {
+            riderId: new mongoose.Types.ObjectId(user.id),
+            incidentType: parsed.data.incidentType,
+            description: parsed.data.description,
+            loggedAt: new Date(),
+          };
+
+          if (parsed.data.orderId && mongoose.isValidObjectId(parsed.data.orderId)) {
+            await Order.findByIdAndUpdate(parsed.data.orderId, {
+              $push: { incidents: incidentDoc },
+            });
+          }
+
+          io.to(getAdminFleetRoom()).emit(SOCKET_EVENTS.RIDER_INCIDENT_REPORT, {
+            incidentId,
+            riderId: user.id,
+            incidentType: parsed.data.incidentType,
+            description: parsed.data.description,
+            lat: parsed.data.lat,
+            lng: parsed.data.lng,
+            orderId: parsed.data.orderId,
+            loggedAt: incidentDoc.loggedAt.toISOString(),
+          });
+          callback?.({ ok: true, incidentId });
+        } catch (error: any) {
+          callback?.({ ok: false, error: error?.message || 'Failed to submit incident report' });
+        }
+      }
+    );
+
     socket.on('disconnect', () => {
       // Auto cleans up socket rooms
     });
@@ -433,21 +579,57 @@ export function emitJobOfferToRider(riderUserId: string, payload: JobNewOffer): 
 }
 
 /**
- * Dispatches order lifecycle status changes to the customer.
+ * Dispatches order lifecycle status changes to the customer and vendor rooms.
  */
 export function emitOrderStatusToCustomer(customerUserId: string, payload: unknown): void {
   const io = getIO();
   io.to(getCustomerRoom(customerUserId)).emit(SOCKET_EVENTS.ORDER_STATUS_UPDATE, payload);
+  io.to(getVendorRoom(customerUserId)).emit(SOCKET_EVENTS.ORDER_STATUS_UPDATE, payload);
+  const trackingCode =
+    payload && typeof payload === 'object' && 'trackingCode' in payload
+      ? String((payload as { trackingCode?: unknown }).trackingCode || '').toUpperCase()
+      : '';
+  if (trackingCode) {
+    io.to(getTrackingRoom(trackingCode)).emit(SOCKET_EVENTS.ORDER_STATUS_UPDATE, payload);
+  }
 }
 
 /**
- * Broadcasts in-app chat message to order and tracking rooms.
+ * Broadcasts events directly to a merchant/vendor's private dashboard room (`vendor:<id>`).
  */
-export function emitChatMessageToOrder(orderId: string, trackingCode: string, payload: unknown): void {
+export function emitToVendorRoom(vendorUserId: string, event: string, payload: unknown): void {
+  const io = getIO();
+  io.to(getVendorRoom(vendorUserId)).emit(event, payload);
+}
+
+/**
+ * Dispatches order lifecycle status changes (such as cancellation) to the assigned rider.
+ */
+export function emitOrderStatusToRider(riderUserId: string, payload: unknown): void {
+  const io = getIO();
+  io.to(getRiderRoom(riderUserId)).emit(SOCKET_EVENTS.ORDER_STATUS_UPDATE, payload);
+}
+
+/**
+ * Broadcasts in-app chat message to order, tracking, customer, and assigned rider rooms.
+ */
+export function emitChatMessageToOrder(
+  orderId: string,
+  trackingCode: string,
+  payload: unknown,
+  customerUserId?: string,
+  riderUserId?: string
+): void {
   try {
     const io = getIO();
     io.to(getOrderRoom(orderId)).emit(SOCKET_EVENTS.CHAT_MESSAGE_RECEIVED, payload);
     io.to(getTrackingRoom(trackingCode)).emit(SOCKET_EVENTS.CHAT_MESSAGE_RECEIVED, payload);
+    if (customerUserId) {
+      io.to(getCustomerRoom(customerUserId)).emit(SOCKET_EVENTS.CHAT_MESSAGE_RECEIVED, payload);
+    }
+    if (riderUserId) {
+      io.to(getRiderRoom(riderUserId)).emit(SOCKET_EVENTS.CHAT_MESSAGE_RECEIVED, payload);
+    }
   } catch {
     // Non-fatal if gateway not active
   }

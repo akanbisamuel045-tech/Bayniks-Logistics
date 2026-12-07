@@ -74,7 +74,8 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
     advanceTripPhase,
     verifyPickupPin,
     verifyDeliveryPin,
-    completeCurrentTrip,
+    cancelCurrentTrip,
+    simulationMode,
     autoConfirm,
     preferredMapEngine,
     setPreferredMapEngine,
@@ -116,6 +117,10 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
   const [stopNewRequests, setStopNewRequests] = useState(false);
   const [autoConfirmProgress, setAutoConfirmProgress] = useState(100);
   const [recenterNonce, setRecenterNonce] = useState(0);
+  const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
+  const [cancelReason, setCancelReason] = useState('Vehicle mechanical issue');
+  const [cancelError, setCancelError] = useState<string | null>(null);
+  const [isCancelling, setIsCancelling] = useState(false);
 
   // Sync currentLocation with the rider's real device GPS location on mount and live movement
   useEffect(() => {
@@ -188,15 +193,25 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
       ? dropoffCoord
       : pickupCoord;
 
-  const pickupAddress = activeOrder?.pickup?.address || '78 Airport Road, Warri 330102';
+  const isPickupPhase = tripPhase === 'arriving_pickup' || tripPhase === 'at_pickup';
+  const pickupAddress =
+    activeOrder?.pickup?.address ||
+    (simulationMode ? '78 Airport Road, Ikeja, Lagos' : 'Pickup address');
   const pickupLandmark =
-    activeOrder?.pickup?.landmark || 'Beside Delta Mall, Effurun Roundabout, Warri, Nigeria';
-  const passengerName = activeOrder?.stops[0]?.recipientName || 'Ebi';
-  const passengerPhone = activeOrder?.stops[0]?.recipientPhone || '+234 803 444 5566';
+    activeOrder?.pickup?.landmark ||
+    (simulationMode ? 'Beside Computer Village Gate, Lagos' : '');
+  const senderName = activeOrder?.pickup?.contactName || 'Sender';
+  const senderPhone =
+    activeOrder?.pickup?.contactPhone || (simulationMode ? '+234 802 111 2233' : '');
+  const recipientName = activeOrder?.stops[0]?.recipientName || 'Recipient';
+  const recipientPhone =
+    activeOrder?.stops[0]?.recipientPhone || (simulationMode ? '+234 803 444 5566' : '');
+  const activeContactName = isPickupPhase ? senderName : recipientName;
+  const activeContactPhone = isPickupPhase ? senderPhone : recipientPhone;
   const dropoffAddress = isDestinationUpdated
-    ? 'NNPC Junior Staff Club, Warri, Nigeria'
+    ? 'Updated Drop-off Destination'
     : activeOrder?.stops[0]?.dropoffAddress ||
-      'Shoprite Delta Mall, Effurun Roundabout, Warri, Nigeria';
+      (simulationMode ? 'Victoria Island Towers, Adeola Odeku, Lagos' : 'Drop-off destination');
 
   // Live Auto-Confirm countdown timer for incoming offer (state tick only)
   useEffect(() => {
@@ -216,7 +231,7 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
   useEffect(() => {
     if (!incomingOffer || !autoConfirm || autoConfirmProgress > 0) return;
     acceptOffer(incomingOffer.orderId);
-    showToast('Request was auto-confirmed • Passenger is waiting for you to arrive.');
+    showToast('Request was auto-confirmed • Customer is waiting for parcel handover.');
   }, [autoConfirmProgress, incomingOffer, autoConfirm, acceptOffer, showToast]);
 
   // Live 5-minute waiting countdown while at pickup
@@ -243,7 +258,7 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
     toggleOnlineStatus();
     if (!isOnline) {
       playMissionAcceptChime();
-      showToast('You are now ONLINE. Scanning Warri dispatch corridor...');
+      showToast('You are now ONLINE. Scanning dispatch corridor...');
     } else {
       playKeypadChime();
       setDestinationModeAddress(null);
@@ -427,7 +442,7 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
             <div className="text-[12px] leading-tight">
               <div className="font-bold text-white">Request was auto-confirmed</div>
               <div className="text-[11px] text-zinc-300 mt-0.5">
-                Passenger is waiting for you to arrive.
+                Customer is waiting for pickup.
               </div>
             </div>
           </div>
@@ -534,8 +549,8 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
                       playKeypadChime();
                       setIsChatSheetOpen(true);
                     }}
-                    title="Chat with passenger"
-                    aria-label="Open passenger chat"
+                    title="Chat with customer"
+                    aria-label="Open customer chat"
                     data-testid="active-chat-fab"
                     className="w-11 h-11 rounded-full bg-[#FF5722] text-white shadow-lg flex items-center justify-center active:scale-95 transition-all cursor-pointer hover:bg-[#EA580C]"
                   >
@@ -656,7 +671,7 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
 
             <div className="flex items-center gap-2 pt-0.5">
               <span className="text-[12.5px] font-semibold text-white">
-                Base • {passengerName} 5.0 ★
+                Dispatch • {incomingOffer.stopsCount || 1} stop{(incomingOffer.stopsCount || 1) > 1 ? 's' : ''}
               </span>
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-[#18181B] text-white text-[12px] font-bold">
                 <Banknote size={13} className="text-[#FF5722]" />
@@ -747,14 +762,16 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
                 </div>
               </div>
 
-              {/* Address & Passenger Info Block */}
+              {/* Address & Contact Party Info Block (Sender at Pickup, Recipient at Drop-off) */}
               <div className="space-y-0.5">
                 {tripPhase === 'in_transit' || tripPhase === 'at_dropoff' ? (
                   <>
                     <h3 className="text-[15.5px] font-bold text-[#18181B] leading-snug">
                       {dropoffAddress.split(',')[0]}
                     </h3>
-                    <p className="text-[13px] text-zinc-500">{dropoffAddress}</p>
+                    <p className="text-[13px] text-zinc-500">
+                      {dropoffAddress} • Recipient: {recipientName}
+                    </p>
                   </>
                 ) : (
                   <>
@@ -762,7 +779,7 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
                       {pickupAddress.split(',')[0]}
                     </h3>
                     <p className="text-[13px] text-zinc-500">
-                      {pickupAddress} • {passengerName}
+                      {pickupAddress} • Sender: {senderName}
                     </p>
                   </>
                 )}
@@ -882,7 +899,7 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
                   className="bg-[#F4F4F5] hover:bg-zinc-200/70 border border-zinc-200/80 rounded-2xl p-2.5 flex flex-col justify-between cursor-pointer active:scale-[0.99] transition-all min-h-[74px]"
                 >
                   <span className="text-[10px] text-zinc-500 font-bold block truncate">
-                    Driver score
+                    Courier score
                   </span>
                   <div className="mt-1 flex items-center gap-1">
                     <span className="text-sm font-black text-[#18181B] font-mono tracking-tight">
@@ -1010,7 +1027,7 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
               >
                 <User size={18} className="text-[#18181B]" />
                 <span className="text-[14.5px] font-medium text-[#18181B]">
-                  Contact {passengerName}
+                  Contact {isPickupPhase ? `Sender (${senderName})` : `Recipient (${recipientName})`}
                 </span>
               </button>
 
@@ -1038,7 +1055,7 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
                 onClick={async () => {
                   const res = await shareLiveTripDetails({
                     trackingCode: activeOrder?.trackingCode || 'LGS-LIVE',
-                    recipientName: passengerName,
+                    recipientName: activeContactName,
                     pickupAddress,
                     dropoffAddress,
                   });
@@ -1076,16 +1093,17 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
               {(tripPhase === 'arriving_pickup' || tripPhase === 'at_pickup') && (
                 <button
                   type="button"
+                  data-testid="route-cancel-trip-btn"
                   onClick={() => {
                     setIsRouteDetailsOpen(false);
-                    completeCurrentTrip();
-                    showToast('Trip cancelled');
+                    setCancelError(null);
+                    setIsCancelModalOpen(true);
                   }}
                   className="w-full py-3.5 flex items-center gap-3.5 text-left hover:bg-zinc-50"
                 >
                   <X size={18} className="text-[#FF5722]" />
                   <span className="text-[14.5px] font-semibold text-[#FF5722]">
-                    Cancel trip
+                    Cancel delivery
                   </span>
                 </button>
               )}
@@ -1098,8 +1116,8 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
                   setStopNewRequests((prev) => !prev);
                   showToast(
                     !stopNewRequests
-                      ? 'New trip requests paused for this ride'
-                      : 'Incoming trip requests resumed'
+                      ? 'New delivery requests paused'
+                      : 'Incoming delivery requests resumed'
                   );
                 }}
                 className="px-5 py-2.5 rounded-full bg-zinc-100 hover:bg-zinc-200 text-[#18181B] text-[13.5px] font-semibold transition-colors"
@@ -1153,16 +1171,20 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
       <ContactOptionsSheet
         isOpen={isContactOptionsOpen}
         onClose={() => setIsContactOptionsOpen(false)}
-        passengerName={passengerName}
-        passengerPhone={passengerPhone}
+        passengerName={activeContactName}
+        passengerPhone={activeContactPhone}
         onSendMessage={() => setIsChatSheetOpen(true)}
         onCallInApp={() => {
-          void sendChatMessage(`📞 Masked VoIP call requested to ${passengerName}`);
-          showToast(`Connecting masked in-app VoIP audio to ${passengerName}...`);
+          void sendChatMessage(`📞 Masked VoIP call requested to ${activeContactName}`);
+          showToast(`Connecting masked in-app VoIP audio to ${activeContactName}...`);
           setIsChatSheetOpen(true);
         }}
         onCallPhone={() => {
-          const telUri = initiateNativePhoneCall(passengerPhone);
+          if (!activeContactPhone) {
+            showToast('Phone number unavailable for this contact');
+            return;
+          }
+          const telUri = initiateNativePhoneCall(activeContactPhone);
           showToast(`Opening native dialer: ${telUri.replace('tel:', '')}`);
         }}
       />
@@ -1204,7 +1226,7 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
         totalNaira={
           tripPriceConfirmation ? Math.floor(tripPriceConfirmation.totalKobo / 100) : 500
         }
-        passengerName={tripPriceConfirmation?.customerName || passengerName}
+        passengerName={tripPriceConfirmation?.customerName || recipientName}
         onConfirm={() => {
           setTripPriceConfirmation(null);
           setIsRatePassengerOpen(true);
@@ -1216,7 +1238,7 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
         isOpen={isPinVerifyOpen}
         mode={pinVerifyMode}
         stopSequenceNumber={1}
-        recipientName={pinVerifyMode === 'pickup' ? 'Sender' : passengerName}
+        recipientName={pinVerifyMode === 'pickup' ? senderName : recipientName}
         isSubmitting={isPinSubmitting}
         errorMessage={pinErrorMessage}
         onClearError={() => setPinErrorMessage(null)}
@@ -1265,12 +1287,115 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
       {/* Rate Passenger Full-Screen Modal */}
       <RatePassengerModal
         isOpen={isRatePassengerOpen}
-        passengerName={passengerName}
+        passengerName={recipientName}
         onConfirmRating={async (rating, comment) => {
           await ratePassenger(rating, comment);
           setIsRatePassengerOpen(false);
         }}
       />
+
+      {/* Cancel Active Trip Confirmation Modal */}
+      {isCancelModalOpen && (
+        <div
+          data-testid="cancel-trip-modal"
+          className="absolute inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+        >
+          <div className="w-full max-w-[390px] bg-white rounded-t-3xl sm:rounded-3xl p-5 space-y-4 text-[#18181B] shadow-2xl border border-zinc-200">
+            <div className="flex items-center justify-between">
+              <div>
+                <span className="text-[10px] font-black uppercase tracking-wider text-[#FF5722]">
+                  CANCEL DELIVERY REQUEST
+                </span>
+                <h3 className="text-base font-black text-[#18181B]">Confirm Delivery Cancellation</h3>
+              </div>
+              <button
+                type="button"
+                aria-label="Close cancel modal"
+                onClick={() => setIsCancelModalOpen(false)}
+                className="w-8 h-8 rounded-full bg-zinc-100 hover:bg-zinc-200 flex items-center justify-center"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <p className="text-xs text-zinc-600">
+              Cancelling returns this order to dispatch and releases your shift availability with zero earnings credited.
+            </p>
+
+            <div className="grid grid-cols-2 gap-2">
+              {[
+                'Vehicle mechanical issue',
+                'Sender unreachable',
+                'Package unsafe / oversized',
+                'Severe traffic gridlock',
+              ].map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => {
+                    setCancelReason(preset);
+                    setCancelError(null);
+                  }}
+                  className={`p-2 rounded-xl border text-left text-[11px] font-bold transition ${
+                    cancelReason === preset
+                      ? 'bg-orange-50 border-[#FF5722] text-[#18181B]'
+                      : 'bg-zinc-50 border-zinc-200 text-zinc-700'
+                  }`}
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+
+            <input
+              type="text"
+              value={cancelReason}
+              onChange={(e) => {
+                setCancelReason(e.target.value);
+                setCancelError(null);
+              }}
+              placeholder="Enter cancellation reason..."
+              data-testid="cancel-reason-input"
+              className="w-full px-3 py-2.5 rounded-xl border border-zinc-300 text-xs font-medium text-[#18181B]"
+            />
+
+            {cancelError && (
+              <p className="text-xs font-bold text-[#FF5722]">{cancelError}</p>
+            )}
+
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setIsCancelModalOpen(false)}
+                disabled={isCancelling}
+                className="py-3 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-[#18181B] text-xs font-bold"
+              >
+                Keep Delivery
+              </button>
+              <button
+                type="button"
+                disabled={isCancelling}
+                data-testid="confirm-cancel-trip-btn"
+                onClick={async () => {
+                  setIsCancelling(true);
+                  setCancelError(null);
+                  const res = await cancelCurrentTrip(cancelReason);
+                  setIsCancelling(false);
+                  if (res.success) {
+                    setIsCancelModalOpen(false);
+                    showToast('Delivery cancelled • Order returned to dispatch');
+                  } else {
+                    setCancelError(res.error || 'Could not cancel delivery');
+                  }
+                }}
+                className="py-3 rounded-xl bg-[#18181B] hover:bg-black text-white text-xs font-black disabled:opacity-50"
+              >
+                {isCancelling ? 'Cancelling...' : 'Confirm Cancel'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

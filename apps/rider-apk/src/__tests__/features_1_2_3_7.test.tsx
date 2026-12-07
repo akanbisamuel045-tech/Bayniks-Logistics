@@ -168,34 +168,34 @@ describe('Features 1, 2, 3 & 7 Comprehensive Test Suite', () => {
       expect(onCloseMock).toHaveBeenCalled();
     });
 
-    it('deducts 20% platform commission on physical cash collection atomically', async () => {
+    it('deducts 15% platform commission on physical cash collection atomically', async () => {
       const store = useRiderStore.getState();
       expect(store.walletBalanceKobo).toBe(0);
 
       // Collect ₦10,000 physical cash (1,000,000 kobo)
-      // 20% commission is ₦2,000 (200,000 kobo)
+      // 15% commission is ₦1,500 (150,000 kobo)
       await act(async () => {
         await store.recordCashCollection(1000000);
       });
 
-      expect(useRiderStore.getState().walletBalanceKobo).toBe(-200000);
+      expect(useRiderStore.getState().walletBalanceKobo).toBe(-150000);
       expect(useRiderStore.getState().isDebtLocked).toBe(false);
     });
 
     it('trips the circuit breaker and locks dispatch when debt reaches ₦5,000 (500,000 kobo)', async () => {
       const store = useRiderStore.getState();
 
-      // Cash collection 1: ₦15,000 -> 20% commission = ₦3,000 (-300,000 kobo)
+      // Cash collection 1: ₦20,000 -> 15% commission = ₦3,000 (-300,000 kobo)
       await act(async () => {
-        await store.recordCashCollection(1500000);
+        await store.recordCashCollection(2000000);
       });
       expect(useRiderStore.getState().walletBalanceKobo).toBe(-300000);
       expect(useRiderStore.getState().isDebtLocked).toBe(false);
 
-      // Cash collection 2: ₦12,000 -> 20% commission = ₦2,400 (-240,000 kobo)
+      // Cash collection 2: ₦16,000 -> 15% commission = ₦2,400 (-240,000 kobo)
       // Total balance = -540,000 kobo (Debt > ₦5,000 limit)
       await act(async () => {
-        await store.recordCashCollection(1200000);
+        await store.recordCashCollection(1600000);
       });
 
       expect(useRiderStore.getState().walletBalanceKobo).toBe(-540000);

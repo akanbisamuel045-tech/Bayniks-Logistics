@@ -132,9 +132,9 @@ describe('Stage 5: Geospatial Address Autocomplete & Dynamic Multi-Stop Fare Eng
       expect(data.estimatedDistanceKm).toBeGreaterThan(0);
       expect(data.estimatedDistanceKm).toBeLessThan(5);
 
-      // Bike minimum fare is ₦2,500 (250,000 kobo)
+      // Bike minimum fare is ₦1,800 (180,000 kobo)
       expect(data.totalFareKobo).toBeGreaterThanOrEqual(NIGERIAN_RATE_CARDS.bike.minimumFareKobo);
-      expect(data.totalFareKobo).toBe(250000);
+      expect(data.totalFareKobo).toBe(180000);
 
       // Verify polyline exists and decodes
       expect(typeof data.encodedPolyline).toBe('string');
@@ -293,9 +293,9 @@ describe('Stage 5: Geospatial Address Autocomplete & Dynamic Multi-Stop Fare Eng
           // platformCommissionKobo + riderEarningKobo === totalFareKobo
           expect(data.platformCommissionKobo + data.riderEarningKobo).toBe(data.totalFareKobo);
 
-          // 4. Commission is 20%
+          // 4. Commission is 15% (85% rider share)
           const commissionRatio = data.platformCommissionKobo / data.totalFareKobo;
-          expect(commissionRatio).toBeCloseTo(0.2, 2);
+          expect(commissionRatio).toBeCloseTo(0.15, 2);
         });
       }
     }

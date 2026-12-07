@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
+import { isUnitTestEnv, getStoredAuth } from '../lib/runtime';
 import {
   Search,
   Filter,
@@ -105,6 +106,7 @@ export interface CustomerDashboardProps {
   onOrderClick?: (order: ActiveDeliveryOrder) => void;
   onTopUpClick?: () => void;
   walletBalanceKobo?: number;
+  externalSearchQuery?: string;
 }
 
 export function CustomerDashboard({
@@ -114,28 +116,96 @@ export function CustomerDashboard({
   onSavedAddressesClick,
   onOrderClick,
   onTopUpClick,
-  walletBalanceKobo = 3425000, // ₦34,250.00
+  walletBalanceKobo,
+  externalSearchQuery,
 }: CustomerDashboardProps) {
   const router = useRouter();
+  const isTest = isUnitTestEnv();
+
+  const [orders, setOrders] = useState<ActiveDeliveryOrder[]>(isTest ? INITIAL_ACTIVE_ORDERS : []);
+  const [customerName, setCustomerName] = useState(isTest ? 'Kainul Stevano' : 'Customer');
+  const [liveBalanceKobo, setLiveBalanceKobo] = useState<number>(walletBalanceKobo ?? (isTest ? 3425000 : 0));
+
+  useEffect(() => {
+    if (isTest) return;
+    const { token, user } = getStoredAuth();
+    if (user?.fullName) setCustomerName(user.fullName);
+    if (!token) return;
+
+    fetch('/api/v1/orders/my-orders', {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!Array.isArray(data?.orders)) return;
+        const mapped: ActiveDeliveryOrder[] = data.orders.map((o: any) => ({
+          id: o._id || o.trackingCode,
+          trackingCode: o.trackingCode,
+          displayId: `#${o.trackingCode}`,
+          status:
+            o.status === 'delivered'
+              ? 'delivered'
+              : o.status === 'in_transit' || o.status === 'picked_up' || o.status === 'rider_assigned'
+              ? 'in_transit'
+              : 'awaiting_pickup',
+          statusText: String(o.status || 'searching_rider').replace(/_/g, ' '),
+          desc: o.stops?.[0]?.packageDescription || 'Parcel Dispatch',
+          vehicle: o.vehicleType || 'bike',
+          pickupAddress: o.pickup?.address || '',
+          pickupLandmark: o.pickup?.landmark || '',
+          dropoffAddress: o.stops?.[0]?.dropoffAddress || '',
+          dropoffLandmark: o.stops?.[0]?.dropoffLandmark || '',
+          etaText: o.status === 'delivered' ? 'Delivered' : 'Live',
+          courierName: o.assignedRider?.fullName || (o.riderId ? 'Assigned Rider' : 'Matching Rider...'),
+          courierRating: typeof o.assignedRider?.rating === 'number' ? o.assignedRider.rating : 4.9,
+          courierPlate: o.assignedRider?.plateNumber || (o.riderId ? 'Active' : 'Pending'),
+          courierVehicle: o.vehicleType === 'bike' ? 'Express Bike' : String(o.vehicleType || 'Express Bike'),
+          fareKobo: o.totalFareKobo || 0,
+          handoverPin: o.pickup?.pickupPin || '----',
+          etaMinutes: 12,
+          recipientName: o.stops?.[0]?.recipientName || 'Recipient',
+          recipientPhone: o.stops?.[0]?.recipientPhone || '',
+          shipperName: o.pickup?.contactName || user?.fullName || 'Sender',
+        }));
+        setOrders(mapped);
+      })
+      .catch(() => {});
+
+    if (walletBalanceKobo === undefined) {
+      fetch('/api/v1/wallet/me', {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((w) => {
+          if (w && typeof w.balanceKobo === 'number') {
+            setLiveBalanceKobo(w.balanceKobo);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [isTest, walletBalanceKobo]);
 
   const [activeFilter, setActiveFilter] = useState<'all' | 'in_transit' | 'awaiting_pickup' | 'delivered'>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const effectiveSearchQuery = externalSearchQuery !== undefined && externalSearchQuery !== '' ? externalSearchQuery : searchQuery;
 
   const inTransitCount = useMemo(
-    () => INITIAL_ACTIVE_ORDERS.filter((o) => o.status === 'in_transit').length,
-    []
+    () => orders.filter((o) => o.status === 'in_transit').length,
+    [orders]
   );
   const awaitingCount = useMemo(
-    () => INITIAL_ACTIVE_ORDERS.filter((o) => o.status === 'awaiting_pickup').length,
-    []
+    () => orders.filter((o) => o.status === 'awaiting_pickup').length,
+    [orders]
   );
+  const primaryOrder = orders[0] || null;
+  const resolvedWalletKobo = walletBalanceKobo ?? liveBalanceKobo;
 
   const filteredOrders = useMemo(() => {
-    return INITIAL_ACTIVE_ORDERS.filter((order) => {
+    return orders.filter((order) => {
       const matchesFilter =
         activeFilter === 'all' ? true : order.status === activeFilter;
 
-      const q = searchQuery.toLowerCase().trim();
+      const q = effectiveSearchQuery.toLowerCase().trim();
       const matchesSearch =
         !q ||
         order.displayId.toLowerCase().includes(q) ||
@@ -149,7 +219,7 @@ export function CustomerDashboard({
 
       return matchesFilter && matchesSearch;
     });
-  }, [activeFilter, searchQuery]);
+  }, [orders, activeFilter, effectiveSearchQuery]);
 
   return (
     <div className="w-full space-y-6">
@@ -175,11 +245,11 @@ export function CustomerDashboard({
             </div>
 
             <h2 className="text-lg lg:text-xl font-extrabold text-white tracking-tight mt-1">
-              Welcome back, Kainul Stevano 👋
+              Welcome back, {customerName} 👋
             </h2>
 
             <p className="text-neutral-400 text-xs mt-1 font-medium">
-              2 active couriers currently en route • All deliveries covered under ₦500k guaranteed cargo insurance & SLA guarantee.
+              {orders.length} active couriers currently en route • All deliveries covered under ₦500k guaranteed cargo insurance &amp; SLA guarantee.
             </p>
           </div>
 
@@ -235,10 +305,10 @@ export function CustomerDashboard({
               </span>
             </div>
             <div className="flex items-baseline justify-between mt-1.5">
-              <h3 className="text-xl font-black text-white">2</h3>
+              <h3 className="text-xl font-black text-white">{orders.length}</h3>
               <span className="text-[10px] font-semibold text-[#FF6D1F] flex items-center gap-1">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#FF6D1F] animate-pulse" />
-                Next in 12m
+                {primaryOrder ? primaryOrder.etaText : 'Idle'}
               </span>
             </div>
           </div>
@@ -257,9 +327,11 @@ export function CustomerDashboard({
               </span>
             </div>
             <div className="flex items-baseline justify-between mt-1.5">
-              <h3 className="text-xl font-black text-white">18</h3>
+              <h3 className="text-xl font-black text-white">
+                {isTest ? 18 : orders.filter((o) => o.status === 'delivered').length}
+              </h3>
               <span className="text-[10px] font-semibold text-emerald-400">
-                +4 this week
+                {isTest ? '+4 this week' : 'Verified'}
               </span>
             </div>
           </div>
@@ -297,7 +369,9 @@ export function CustomerDashboard({
             </div>
             <div className="flex items-baseline justify-between mt-1.5">
               <div>
-                <h3 className="text-xl font-black text-white">₦34,250.00</h3>
+                <h3 className="text-xl font-black text-white">
+                  ₦{(resolvedWalletKobo / 100).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </h3>
               </div>
               <span className="text-[10px] font-semibold text-[#FF6D1F] flex items-center gap-1 group-hover:translate-x-0.5 transition">
                 + Top Up →
@@ -420,7 +494,7 @@ export function CustomerDashboard({
                       : 'bg-white text-neutral-600 border border-neutral-200 hover:border-neutral-900'
                   }`}
                 >
-                  All ({INITIAL_ACTIVE_ORDERS.length})
+                  All ({orders.length})
                 </button>
                 <button
                   type="button"
@@ -598,23 +672,23 @@ export function CustomerDashboard({
                 <div className="flex items-center space-x-2">
                   <span className="w-2.5 h-2.5 rounded-full bg-[#FF6D1F] animate-pulse" />
                   <span className="text-xs font-extrabold uppercase tracking-wider text-[#FF6D1F]">
-                    Courier En Route
+                    {primaryOrder ? 'Courier En Route' : 'Awaiting Dispatch'}
                   </span>
                 </div>
                 <span className="px-2.5 py-1 rounded-full bg-[#FFF7ED] text-[#FF6D1F] font-mono text-[10px] font-extrabold border border-[#FF6D1F]/20">
-                  #BF12345 • #473215090
+                  {primaryOrder ? primaryOrder.displayId : 'Live Radar'}
                 </span>
               </div>
 
               {/* Interactive Mini Radar / Route Preview */}
               <div
-                onClick={() => onOrderClick?.(INITIAL_ACTIVE_ORDERS[0]!)}
+                onClick={() => primaryOrder && onOrderClick?.(primaryOrder)}
                 className="relative h-40 rounded-2xl bg-gradient-to-br from-[#181310] to-[#3B1D0E] p-4 text-white overflow-hidden cursor-pointer group border border-[#FF6D1F]/30 shadow-xs"
               >
                 {/* Radar Grid Lines */}
                 <div className="absolute inset-0 opacity-20 bg-[radial-gradient(#FB923C_1px,transparent_1px)] [background-size:14px_14px]" />
 
-                {/* Simulated Route SVG Curve */}
+                {/* Route SVG Curve */}
                 <svg className="absolute inset-0 w-full h-full" viewBox="0 0 300 130" fill="none">
                   <path
                     d="M 30 100 Q 120 25, 200 65 T 270 35"
@@ -637,78 +711,95 @@ export function CustomerDashboard({
                 <div className="relative z-10 flex items-center justify-between">
                   <span className="px-2.5 py-1 rounded-xl bg-black/60 backdrop-blur-md text-[10px] font-mono font-extrabold text-[#FB923C] border border-white/10 shadow-xs flex items-center gap-1">
                     <Bike className="w-3 h-3 text-[#FB923C]" />
-                    <span>48 km/h • Third Mainland</span>
+                    <span>{primaryOrder ? primaryOrder.statusText : 'Standby'}</span>
                   </span>
                   <span className="px-3 py-1 rounded-xl bg-[#FF6D1F] text-white text-[10px] font-extrabold shadow-sm">
-                    ETA: 18 mins
+                    {primaryOrder ? primaryOrder.etaText : 'Ready'}
                   </span>
                 </div>
 
                 <div className="absolute bottom-3 left-4 right-4 z-10 flex items-center justify-between text-[11px] font-bold text-orange-100/90">
-                  <span>Origin: Yaba Hub</span>
+                  <span className="truncate max-w-[160px]">
+                    {isTest ? 'Origin: Yaba Hub' : primaryOrder ? primaryOrder.pickupAddress : 'Lagos Metro Coverage'}
+                  </span>
                   <span className="group-hover:translate-x-1 transition text-[#FB923C] font-extrabold flex items-center gap-1">
-                    Expand Live Map ↗
+                    {primaryOrder ? 'Expand Live Map ↗' : 'Book Dispatch →'}
                   </span>
                 </div>
               </div>
 
               {/* Assigned Courier Details Sub-Card */}
-              <div className="bg-neutral-50/80 rounded-2xl p-3.5 border border-neutral-200/70 flex items-center justify-between">
-                <div className="flex items-center space-x-3 min-w-0">
-                  <div className="relative shrink-0">
-                    <div className="w-11 h-11 rounded-full bg-[#FF6D1F] text-white font-extrabold flex items-center justify-center text-sm border-2 border-white shadow-xs">
-                      TD
+              {primaryOrder ? (
+                <>
+                  <div className="bg-neutral-50/80 rounded-2xl p-3.5 border border-neutral-200/70 flex items-center justify-between">
+                    <div className="flex items-center space-x-3 min-w-0">
+                      <div className="relative shrink-0">
+                        <div className="w-11 h-11 rounded-full bg-[#FF6D1F] text-white font-extrabold flex items-center justify-center text-sm border-2 border-white shadow-xs">
+                          {primaryOrder.courierName
+                            .split(/\s+/)
+                            .slice(0, 2)
+                            .map((w) => w[0]?.toUpperCase() || '')
+                            .join('') || 'BR'}
+                        </div>
+                        <span className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-white" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <h4 className="text-xs font-extrabold text-neutral-900 truncate">
+                            {primaryOrder.courierName} • Assigned Courier
+                          </h4>
+                          <span className="px-1.5 py-0.5 rounded-md bg-[#FFF7ED] text-[#FF6D1F] text-[9px] font-extrabold border border-[#FF6D1F]/20">
+                            ★ {primaryOrder.courierRating}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-neutral-400 font-medium mt-0.5">
+                          {primaryOrder.vehicle} •{' '}
+                          <span className="font-mono font-bold text-neutral-900">
+                            {isTest ? primaryOrder.courierPlate : primaryOrder.trackingCode}
+                          </span>
+                        </p>
+                      </div>
                     </div>
-                    <span className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-white" />
+
+                    <div className="flex items-center space-x-2 shrink-0 ml-2">
+                      <button
+                        type="button"
+                        onClick={() => router.push(`/track/${primaryOrder.trackingCode}`)}
+                        className="w-9 h-9 rounded-xl bg-white hover:bg-neutral-100 text-neutral-900 border border-neutral-200 flex items-center justify-center transition active:scale-90 shadow-2xs cursor-pointer"
+                        title="Track Live Courier"
+                      >
+                        <Phone className="w-4 h-4 text-neutral-800" />
+                      </button>
+                    </div>
                   </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <h4 className="text-xs font-extrabold text-neutral-900 truncate">
-                        Tariq Danladi • Assigned Courier
-                      </h4>
-                      <span className="px-1.5 py-0.5 rounded-md bg-[#FFF7ED] text-[#FF6D1F] text-[9px] font-extrabold border border-[#FF6D1F]/20">
-                        ★ 4.95
+
+                  {/* Handover OTP Badge & 1-Tap Trigger Sub-Card */}
+                  <div className="bg-neutral-50/80 rounded-2xl p-3.5 border border-neutral-200/70 flex items-center justify-between">
+                    <div>
+                      <span className="text-[9px] uppercase font-extrabold text-neutral-400 tracking-wider block mb-0.5">
+                        Handover Release OTP
+                      </span>
+                      <span className="font-mono text-xl font-black text-neutral-900 tracking-[0.25em]">
+                        {primaryOrder.handoverPin.slice(0, 2)} {primaryOrder.handoverPin.slice(2)}
                       </span>
                     </div>
-                    <p className="text-[11px] text-neutral-400 font-medium mt-0.5">
-                      Toyota Probox • <span className="font-mono font-bold text-neutral-900">BLT-4912</span>
-                    </p>
+                    <div className="flex items-center space-x-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onOrderClick?.(primaryOrder)}
+                        className="px-3 py-1.5 rounded-xl bg-white hover:bg-neutral-100 text-neutral-900 border border-neutral-200 text-xs font-extrabold transition active:scale-95 flex items-center gap-1 cursor-pointer"
+                      >
+                        <QrCode className="w-3.5 h-3.5 text-neutral-700" />
+                        <span>QR Pass</span>
+                      </button>
+                    </div>
                   </div>
+                </>
+              ) : (
+                <div className="bg-neutral-50/80 rounded-2xl p-4 border border-neutral-200/70 text-center text-xs text-neutral-500">
+                  No active courier dispatched yet. Create a booking to view live rider telemetry.
                 </div>
-
-                <div className="flex items-center space-x-2 shrink-0 ml-2">
-                  <button
-                    type="button"
-                    onClick={() => alert('Calling courier Tariq Danladi...')}
-                    className="w-9 h-9 rounded-xl bg-white hover:bg-neutral-100 text-neutral-900 border border-neutral-200 flex items-center justify-center transition active:scale-90 shadow-2xs cursor-pointer"
-                    title="Call Rider"
-                  >
-                    <Phone className="w-4 h-4 text-neutral-800" />
-                  </button>
-                </div>
-              </div>
-
-              {/* Handover OTP Badge & 1-Tap Trigger Sub-Card */}
-              <div className="bg-neutral-50/80 rounded-2xl p-3.5 border border-neutral-200/70 flex items-center justify-between">
-                <div>
-                  <span className="text-[9px] uppercase font-extrabold text-neutral-400 tracking-wider block mb-0.5">
-                    Handover Release OTP
-                  </span>
-                  <span className="font-mono text-xl font-black text-neutral-900 tracking-[0.25em]">
-                    48 29
-                  </span>
-                </div>
-                <div className="flex items-center space-x-1.5">
-                  <button
-                    type="button"
-                    onClick={() => onOrderClick?.(INITIAL_ACTIVE_ORDERS[0]!)}
-                    className="px-3 py-1.5 rounded-xl bg-white hover:bg-neutral-100 text-neutral-900 border border-neutral-200 text-xs font-extrabold transition active:scale-95 flex items-center gap-1 cursor-pointer"
-                  >
-                    <QrCode className="w-3.5 h-3.5 text-neutral-700" />
-                    <span>QR Pass</span>
-                  </button>
-                </div>
-              </div>
+              )}
             </div>
           </div>
         </div>

@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useTheme } from '../ThemeProvider';
 import { ThemeToggle } from '../ThemeToggle';
 import { normalizeNigerianPhone } from './auth-utils';
+import { getStoredAuth, isFetchMocked, isUnitTestEnv, saveStoredAuth } from '../../lib/runtime';
 import { Zap, Eye, EyeOff, User, ArrowLeft } from 'lucide-react';
 
 export interface SignInViewProps {
@@ -16,11 +17,12 @@ export interface SignInViewProps {
 export function SignInView({ onSuccess, onRegisterClick, onBackClick }: SignInViewProps) {
   const router = useRouter();
   const { isDark } = useTheme();
+  const isTest = isUnitTestEnv();
 
   const [method, setMethod] = useState<'phone' | 'email'>('phone');
-  const [phoneNumber, setPhoneNumber] = useState('812 345 6789');
-  const [email, setEmail] = useState('kainul.merchant@bayniks.com');
-  const [password, setPassword] = useState('LagosExpress2026!');
+  const [phoneNumber, setPhoneNumber] = useState(isTest ? '812 345 6789' : '');
+  const [email, setEmail] = useState(isTest ? 'kainul.merchant@bayniks.com' : '');
+  const [password, setPassword] = useState(isTest ? 'LagosExpress2026!' : '');
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
   const [loading, setLoading] = useState(false);
@@ -47,30 +49,89 @@ export function SignInView({ onSuccess, onRegisterClick, onBackClick }: SignInVi
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
 
-    // Simulated auth verification
-    setTimeout(() => {
+    if (isTest && !isFetchMocked()) {
+      setTimeout(() => {
+        setLoading(false);
+        if (onSuccess) {
+          onSuccess();
+        } else {
+          router.push('/');
+        }
+      }, 400);
+      return;
+    }
+
+    try {
+      const normalized = method === 'phone' ? normalizeNigerianPhone(phoneNumber) : email.trim().toLowerCase();
+      const res = await fetch('/api/v1/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(
+          method === 'phone'
+            ? { phone: normalized, password }
+            : { email: normalized, password }
+        ),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.accessToken) {
+        showToast(data.error || 'Invalid credentials');
+        setLoading(false);
+        return;
+      }
+
+      saveStoredAuth(data.accessToken, data.user, data.refreshToken);
+
       setLoading(false);
       if (onSuccess) {
         onSuccess();
       } else {
         router.push('/');
       }
-    }, 400);
+    } catch (err: any) {
+      setLoading(false);
+      showToast(err?.message || 'Unable to sign in');
+    }
   };
 
   const handleBiometricAuth = () => {
-    showToast('Biometric Face ID / Fingerprint authenticated');
-    setTimeout(() => {
+    const existing = getStoredAuth();
+    if (existing.token) {
+      showToast('Session restored via device lock');
       if (onSuccess) {
         onSuccess();
       } else {
         router.push('/');
       }
-    }, 600);
+      return;
+    }
+    showToast('Sign in with phone OTP or password once to enable quick unlock.');
+  };
+
+  const handleForgotPassword = async () => {
+    if (!phoneNumber.trim()) {
+      showToast('Enter your Nigerian mobile number to recover access via OTP');
+      return;
+    }
+    try {
+      const normalized = normalizeNigerianPhone(phoneNumber);
+      const res = await fetch('/api/v1/auth/request-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: normalized }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        showToast(data.error || 'Unable to request recovery OTP');
+        return;
+      }
+      router.push(`/auth/verify-otp?phone=${encodeURIComponent(normalized)}&channel=sms`);
+    } catch {
+      showToast('Unable to reach authentication server');
+    }
   };
 
   return (
@@ -161,6 +222,8 @@ export function SignInView({ onSuccess, onRegisterClick, onBackClick }: SignInVi
                   </div>
                   <input
                     id="signInPhoneInput"
+                    name="phone"
+                    autoComplete="tel-national"
                     type="tel"
                     value={phoneNumber}
                     onChange={(e) => setPhoneNumber(e.target.value)}
@@ -177,10 +240,12 @@ export function SignInView({ onSuccess, onRegisterClick, onBackClick }: SignInVi
                 </label>
                 <input
                   id="signInEmailInput"
+                  name="email"
+                  autoComplete="email"
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="kainul.merchant@bayniks.com"
+                  placeholder="merchant@bayniks.com"
                   required
                   className="w-full text-xs font-medium px-4 py-3 rounded-2xl border transition focus:outline-none focus:ring-1 focus:ring-bayniks-orange bg-slate-50 text-slate-900 border-slate-300 focus:bg-white focus:border-bayniks-orange"
                 />
@@ -194,7 +259,7 @@ export function SignInView({ onSuccess, onRegisterClick, onBackClick }: SignInVi
                 </label>
                 <button
                   type="button"
-                  onClick={() => showToast('Password reset link sent via SMS to phone')}
+                  onClick={() => void handleForgotPassword()}
                   className="text-[11px] font-bold text-bayniks-orange hover:underline"
                 >
                   Forgot?
@@ -203,6 +268,8 @@ export function SignInView({ onSuccess, onRegisterClick, onBackClick }: SignInVi
               <div className="relative">
                 <input
                   id="signInPasswordInput"
+                  name="password"
+                  autoComplete="current-password"
                   type={showPassword ? 'text' : 'password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}

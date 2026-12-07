@@ -13,9 +13,12 @@ export function MobileToast({ message: propMessage }: MobileToastProps) {
   return (
     <div
       id="mobileToast"
-      className={`mobile-toast ${isVisible ? 'visible' : ''}`}
+      className={`mobile-toast !top-16 ${
+        isVisible ? 'visible opacity-100 pointer-events-auto' : 'opacity-0 invisible pointer-events-none'
+      }`}
       role="status"
       aria-live="polite"
+      aria-hidden={!isVisible}
       data-testid="mobile-toast"
     >
       <span className="w-2 h-2 rounded-full bg-[#FF6D1F] shrink-0" aria-hidden="true" />

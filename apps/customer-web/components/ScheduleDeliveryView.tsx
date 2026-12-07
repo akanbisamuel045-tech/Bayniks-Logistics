@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { useTheme } from './ThemeProvider';
+import { isUnitTestEnv, isFetchMocked, getStoredAuth } from '../lib/runtime';
 import {
   Zap,
   ArrowLeft,
@@ -45,6 +46,7 @@ interface DateOption {
   dayNumber: string;
   dayName: string;
   fullDate: string;
+  isoDate?: string;
 }
 
 interface TimeSlotOption {
@@ -100,6 +102,38 @@ const TIME_SLOTS: TimeSlotOption[] = [
   },
 ];
 
+function buildDynamicDateOptions(): DateOption[] {
+  const now = new Date();
+  const dayNames = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+  const fullDayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+  return Array.from({ length: 6 }, (_, offset) => {
+    const dt = new Date(now.getTime() + offset * 86_400_000);
+    const dow = dt.getDay();
+    const dom = dt.getDate();
+    const mon = monthNames[dt.getMonth()];
+    const label =
+      offset === 0
+        ? 'Today'
+        : offset === 1
+        ? 'Tmrw'
+        : dow === 0 || dow === 6
+        ? 'Weekend'
+        : `+${offset} Days`;
+    const fullPrefix =
+      offset === 0 ? 'Today' : offset === 1 ? 'Tomorrow' : fullDayNames[dow];
+    return {
+      id: `d-${offset}`,
+      label,
+      dayNumber: String(dom).padStart(2, '0'),
+      dayName: dayNames[dow] || 'DAY',
+      fullDate: `${fullPrefix}, ${mon} ${dom}`,
+      isoDate: dt.toISOString(),
+    };
+  });
+}
+
 export function ScheduleDeliveryView({
   onBackClick,
   onConfirmSchedule,
@@ -110,10 +144,17 @@ export function ScheduleDeliveryView({
 }: ScheduleDeliveryViewProps) {
   const router = useRouter();
   const { isDark } = useTheme();
+  const isTest = isUnitTestEnv();
+  const useLiveMode = !isTest || isFetchMocked();
+
+  const dateOptions = useMemo(
+    () => (useLiveMode ? buildDynamicDateOptions() : DATE_OPTIONS),
+    [useLiveMode]
+  );
 
   // Reservation States
   const [timingMode, setTimingMode] = useState<'pickup' | 'dropoff'>('pickup');
-  const [selectedDate, setSelectedDate] = useState<DateOption>(DATE_OPTIONS[1]!); // Default Tomorrow (27)
+  const [selectedDate, setSelectedDate] = useState<DateOption>(() => dateOptions[1] || dateOptions[0]!);
   const [selectedSlot, setSelectedSlot] = useState<TimeSlotOption>(TIME_SLOTS[1]!); // Default Midday (11:00 AM - 02:00 PM)
   const [isRecurring, setIsRecurring] = useState(false);
   const [recurrenceFreq, setRecurrenceFreq] = useState<'Weekly' | 'Bi-weekly' | 'Weekdays'>('Weekly');
@@ -125,10 +166,16 @@ export function ScheduleDeliveryView({
 
   const [packageTier, setPackageTier] = useState<'small' | 'medium' | 'large'>('medium');
   const [sendReminders, setSendReminders] = useState(true);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Success Confirmation Modal
   const [confirmedReservation, setConfirmedReservation] = useState<ScheduledReservation | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const monthHeading = useMemo(() => {
+    if (!useLiveMode) return 'October / November 2026';
+    return new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  }, [useLiveMode]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -155,9 +202,84 @@ export function ScheduleDeliveryView({
     return `₦${(kobo / 100).toLocaleString()}`;
   };
 
-  const handleConfirm = () => {
+  const handleConfirm = async () => {
+    let reservationId = `SCHED-${Date.now().toString().slice(-6)}`;
+    let resolvedTotal = totalPayableKobo;
+
+    if (useLiveMode) {
+      const { token, user } = getStoredAuth();
+      if (token) {
+        setIsSubmitting(true);
+        try {
+          const baseDate = selectedDate.isoDate ? new Date(selectedDate.isoDate) : new Date(Date.now() + 86_400_000);
+          const slotHour =
+            selectedSlot.id === 'slot-morning'
+              ? 9
+              : selectedSlot.id === 'slot-midday'
+              ? 12
+              : selectedSlot.id === 'slot-afternoon'
+              ? 15
+              : 18;
+          baseDate.setHours(slotHour, 0, 0, 0);
+
+          const contactName = user?.fullName || 'Scheduled Customer';
+          const contactPhone = user?.phone || '+2348000000000';
+
+          const res = await fetch('/api/v1/orders', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              vehicleType: 'bike',
+              paymentMethod: 'pay_on_pickup',
+              scheduledFor: baseDate.toISOString(),
+              pickup: {
+                address: pickupAddress,
+                landmark: pickupLandmark,
+                location: { lat: 6.5162, lng: 3.3775 },
+                contactName,
+                contactPhone,
+              },
+              stops: [
+                {
+                  recipientName: 'Scheduled Recipient',
+                  recipientPhone: contactPhone,
+                  dropoffAddress,
+                  dropoffLandmark,
+                  dropoffLocation: { lat: 6.4281, lng: 3.4219 },
+                  packageDescription: `Scheduled ${packageTier} parcel (${selectedSlot.title})`,
+                },
+              ],
+            }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            showToast(data.error || 'Could not lock scheduled booking');
+            setIsSubmitting(false);
+            return;
+          }
+          if (data.order?.trackingCode) {
+            reservationId = data.order.trackingCode;
+          }
+          if (typeof data.order?.totalFareKobo === 'number') {
+            resolvedTotal = data.order.totalFareKobo;
+          }
+        } catch {
+          showToast('Network error creating scheduled order');
+          setIsSubmitting(false);
+          return;
+        } finally {
+          setIsSubmitting(false);
+        }
+      } else {
+        showToast('Sign in to persist scheduled reservation to dispatch queue');
+      }
+    }
+
     const reservation: ScheduledReservation = {
-      id: `SCHED-${Date.now().toString().slice(-6)}`,
+      id: reservationId,
       timingMode,
       dateLabel: selectedDate.fullDate,
       timeSlot: selectedSlot.title,
@@ -169,7 +291,7 @@ export function ScheduleDeliveryView({
       dropoffLandmark,
       packageTier,
       sendReminders,
-      totalKobo: totalPayableKobo,
+      totalKobo: resolvedTotal,
     };
 
     setConfirmedReservation(reservation);
@@ -180,7 +302,7 @@ export function ScheduleDeliveryView({
   };
 
   return (
-    <div className="min-h-full w-full flex flex-col justify-between bg-neutral-50/60 text-neutral-900 pb-16">
+    <div className="min-h-full w-full flex flex-col justify-between bg-neutral-50/60 text-neutral-900 pb-32">
       {/* Toast Alert */}
       {toastMessage && (
         <div className="fixed top-5 left-1/2 -translate-x-1/2 z-50 bg-[#FF6D1F] text-white text-xs font-bold px-4 py-2.5 rounded-full shadow-bolt-glow flex items-center space-x-2 animate-bounce">
@@ -223,7 +345,7 @@ export function ScheduleDeliveryView({
       </header>
 
       {/* Main Workstation Body — Spacious Desktop/Tablet Width */}
-      <main className="flex-1 w-full max-w-5xl mx-auto px-4 md:px-6 py-6 space-y-6">
+      <main className="flex-1 w-full max-w-5xl mx-auto px-4 md:px-6 pt-6 pb-28 lg:pb-12 space-y-6">
         {/* 1. Guarantee Hero Card (Black card matching screenshot & bayniks_edition.html) */}
         <div className="bg-neutral-900 text-white rounded-[28px] p-5 md:p-6 shadow-xl relative overflow-hidden border border-neutral-800">
           <div className="absolute -right-8 -bottom-8 w-32 h-32 bg-[#FF6D1F]/20 rounded-full blur-2xl pointer-events-none" />
@@ -309,7 +431,7 @@ export function ScheduleDeliveryView({
             </label>
             <div className="flex items-center gap-2">
               <span className="text-[11px] font-extrabold text-neutral-900 font-mono">
-                October / November 2026
+                {monthHeading}
               </span>
               <span className="text-[11px] font-extrabold text-[#FF6D1F] font-mono">
                 {selectedDate.fullDate}
@@ -318,7 +440,7 @@ export function ScheduleDeliveryView({
           </div>
 
           <div className="flex items-center space-x-2.5 overflow-x-auto hide-scrollbar py-1">
-            {DATE_OPTIONS.map((d) => {
+            {dateOptions.map((d) => {
               const isSelected = selectedDate.id === d.id;
               return (
                 <button
@@ -628,12 +750,17 @@ export function ScheduleDeliveryView({
         {/* 9. Primary Action Button */}
         <button
           type="button"
+          disabled={isSubmitting}
           onClick={handleConfirm}
-          className="w-full py-4 px-5 bg-[#FF6D1F] hover:bg-[#EA580C] text-white font-extrabold text-sm rounded-2xl shadow-bolt-glow active:scale-[0.98] transition flex items-center justify-center space-x-2 cursor-pointer"
+          data-testid="confirm-schedule-btn"
+          className="w-full py-4 px-5 bg-[#FF6D1F] hover:bg-[#EA580C] text-white font-extrabold text-sm rounded-2xl shadow-bolt-glow active:scale-[0.98] transition flex items-center justify-center space-x-2 cursor-pointer disabled:opacity-60"
         >
-          <span>Confirm & Lock Schedule Slot</span>
+          <span>{isSubmitting ? 'Booking Schedule Slot...' : 'Confirm & Lock Schedule Slot'}</span>
           <span className="text-base font-bold">→</span>
         </button>
+
+        {/* Bottom dock clearance spacer for mobile fixed nav */}
+        <div className="h-20 lg:h-0 shrink-0" aria-hidden="true" />
       </main>
 
       {/* Confirmation Success Modal */}

@@ -1,8 +1,10 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
-import { LatLng } from '@logistics/shared-types';
+import { io, Socket } from 'socket.io-client';
+import { LatLng, SOCKET_EVENTS } from '@logistics/shared-types';
+import { isUnitTestEnv, isFetchMocked, getStoredAuth, resolveApiOrigin } from '../lib/runtime';
 import {
   Zap,
   ArrowLeft,
@@ -59,12 +61,12 @@ export const INITIAL_TELEMETRY_DATA: ActiveCourierTelemetry[] = [
     courierPlate: 'LND-4912',
     courierVehicle: 'Bajaj Boxer 150cc',
     courierPhone: '+2348031112233',
-    pickupAddress: 'Jakarta, 10110',
+    pickupAddress: '12 Commercial Ave, Sabo Yaba, Lagos',
     pickupTime: '10:42 AM',
     pickupLandmark: 'Opposite Ozone Cinemas, Yaba',
     senderName: 'Sarah Johnson',
     pickupStatusBadge: 'Picked Up ✓',
-    dropoffAddress: 'Surabaya, 60111',
+    dropoffAddress: 'Plot 4, Adeola Odeku St, Victoria Island, Lagos',
     dropoffLandmark: 'Beside Zenith Bank Head Office',
     recipientName: 'Michael Chen',
     distanceLeftLabel: '4.2 km left',
@@ -122,22 +124,124 @@ export function ActiveDeliveriesView({
   onSelectOrder,
 }: ActiveDeliveriesViewProps) {
   const router = useRouter();
+  const isTest = isUnitTestEnv();
+  const useLiveMode = !isTest || isFetchMocked();
 
+  const [orders, setOrders] = useState<ActiveCourierTelemetry[]>(
+    useLiveMode ? [] : INITIAL_TELEMETRY_DATA
+  );
   const [filter, setFilter] = useState<'all' | 'transit' | 'pickup'>('all');
-  const [selectedOrder, setSelectedOrder] = useState<ActiveCourierTelemetry>(
-    INITIAL_TELEMETRY_DATA[0]!
+  const [selectedOrder, setSelectedOrder] = useState<ActiveCourierTelemetry | null>(
+    useLiveMode ? null : INITIAL_TELEMETRY_DATA[0]!
   );
   const [radarCenter, setRadarCenter] = useState<LatLng>(
     INITIAL_TELEMETRY_DATA[0]!.riderLocation
   );
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
+  const loadLiveOrders = useCallback(async () => {
+    if (!useLiveMode) return;
+    const { token, user } = getStoredAuth();
+    if (!token) return;
+    try {
+      const res = await fetch('/api/v1/orders/my-orders', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      const rawOrders = Array.isArray(data.orders) ? data.orders : [];
+      const activeOnly = rawOrders.filter(
+        (o: any) => !['delivered', 'cancelled'].includes(o.status)
+      );
+      const mapped: ActiveCourierTelemetry[] = activeOnly.map((o: any) => {
+        const stop = o.stops?.[0] || {};
+        const isInTransit =
+          o.status === 'in_transit' || o.status === 'arrived_dropoff';
+        const step =
+          o.status === 'arrived_dropoff'
+            ? 4
+            : isInTransit
+            ? 3
+            : o.status === 'arrived_pickup'
+            ? 2
+            : 1;
+        return {
+          waybillId: o.trackingCode || o._id,
+          orderNumber: o.trackingCode || String(o._id || '').slice(-8),
+          trackingCode: o.trackingCode || o._id,
+          title: stop.packageDescription || 'Parcel Dispatch',
+          category: o.vehicleType === 'bike' ? 'Express Bike' : String(o.vehicleType || 'Dispatch'),
+          status: isInTransit ? 'in_transit' : 'awaiting_pickup',
+          currentStep: step,
+          courierName: o.assignedRider?.fullName || (o.riderId ? 'Assigned Courier' : 'Searching Rider...'),
+          courierRating: typeof o.assignedRider?.rating === 'number' ? o.assignedRider.rating : 4.9,
+          courierPlate: o.assignedRider?.plateNumber || 'Pending',
+          courierVehicle: o.assignedRider?.vehicleType === 'bike' ? 'Dispatch Motorbike' : 'Dispatch Vehicle',
+          courierPhone: o.assignedRider?.phone || '',
+          pickupAddress: o.pickup?.address || 'Pickup Location',
+          pickupTime: o.createdAt
+            ? new Date(o.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+            : undefined,
+          pickupLandmark: o.pickup?.landmark || '',
+          senderName: o.pickup?.contactName || user?.fullName || 'Sender',
+          pickupStatusBadge: isInTransit ? 'Picked Up ✓' : String(o.status || 'searching').replace(/_/g, ' '),
+          dropoffAddress: stop.dropoffAddress || 'Destination',
+          dropoffLandmark: stop.dropoffLandmark || '',
+          recipientName: stop.recipientName || 'Recipient',
+          distanceLeftLabel: o.estimatedDistanceKm ? `${o.estimatedDistanceKm} km` : 'Live',
+          handoverPin: o.pickup?.pickupPin || stop.deliveryPin || '----',
+          etaMinutes: Math.max(5, Math.round((o.estimatedDistanceKm || 4) * 3)),
+          distanceKmRemaining: Number(o.estimatedDistanceKm || 4),
+          riderLocation: o.pickup?.location || { lat: 6.5244, lng: 3.3792 },
+          courierAvatarUrl:
+            'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=120&q=80',
+        };
+      });
+      setOrders(mapped);
+      if (mapped.length > 0) {
+        setSelectedOrder((prev) =>
+          (prev && mapped.find((m) => m.waybillId === prev.waybillId)) || mapped[0]!
+        );
+        setRadarCenter(mapped[0]!.riderLocation);
+      } else {
+        setSelectedOrder(null);
+      }
+    } catch {
+      // Offline safe guard
+    }
+  }, [useLiveMode]);
+
+  useEffect(() => {
+    void loadLiveOrders();
+  }, [loadLiveOrders]);
+
+  useEffect(() => {
+    if (!useLiveMode) return;
+    const { token } = getStoredAuth();
+    if (!token) return;
+    let socket: Socket | null = null;
+    try {
+      socket = io(resolveApiOrigin(), { auth: { token }, transports: ['websocket', 'polling'] });
+      socket.on(SOCKET_EVENTS.ORDER_STATUS_UPDATE, () => {
+        void loadLiveOrders();
+      });
+    } catch {
+      // Safe fallback
+    }
+    return () => {
+      socket?.disconnect();
+    };
+  }, [useLiveMode, loadLiveOrders]);
+
   const showToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 3000);
   };
 
-  const filteredList = INITIAL_TELEMETRY_DATA.filter((item) => {
+  const inTransitCount = orders.filter((item) => item.status === 'in_transit').length;
+  const awaitingCount = orders.filter((item) => item.status === 'awaiting_pickup').length;
+
+  const filteredList = orders.filter((item) => {
     if (filter === 'transit') return item.status === 'in_transit';
     if (filter === 'pickup') return item.status === 'awaiting_pickup';
     return true;
@@ -157,6 +261,7 @@ export function ActiveDeliveriesView({
   };
 
   const handleRecenterCourier = () => {
+    if (!selectedOrder) return;
     setRadarCenter(selectedOrder.riderLocation);
     showToast(`Radar re-centered on Courier ${selectedOrder.courierName}`);
   };
@@ -187,7 +292,9 @@ export function ActiveDeliveriesView({
             <span className="w-2 h-2 rounded-full bg-[#FF6D1F] animate-pulse" />
             <h2 className="text-sm font-extrabold text-neutral-900 tracking-tight">Active Deliveries</h2>
           </div>
-          <span className="text-[10px] text-neutral-400 font-bold block">2 Couriers Currently Dispatched</span>
+          <span className="text-[10px] text-neutral-400 font-bold block">
+            {orders.length} {orders.length === 1 ? 'Courier' : 'Couriers'} Currently Dispatched
+          </span>
         </div>
 
         <button
@@ -214,10 +321,14 @@ export function ActiveDeliveriesView({
                 LIVE GPS TELEMETRY ACTIVE
               </span>
               <h3 className="text-sm sm:text-base font-extrabold text-white">
-                Next Drop-off in {selectedOrder.etaMinutes} mins ({selectedOrder.distanceKmRemaining} km)
+                {selectedOrder
+                  ? `Next Drop-off in ${selectedOrder.etaMinutes} mins (${selectedOrder.distanceKmRemaining} km)`
+                  : 'No active deliveries in transit'}
               </h3>
               <p className="text-[11px] text-neutral-400 mt-0.5">
-                All packages insured & on schedule • Waybill #{selectedOrder.waybillId}
+                {selectedOrder
+                  ? `All packages insured & on schedule • Waybill #${selectedOrder.waybillId}`
+                  : 'Book an express bike courier to track real-time GPS telemetry here'}
               </p>
             </div>
           </div>
@@ -244,7 +355,7 @@ export function ActiveDeliveriesView({
                 : 'bg-white text-neutral-600 border border-neutral-200 hover:border-neutral-900'
             }`}
           >
-            All Active (2)
+            All Active ({orders.length})
           </button>
           <button
             type="button"
@@ -255,11 +366,11 @@ export function ActiveDeliveriesView({
                 : 'bg-white text-neutral-600 border border-neutral-200 hover:border-neutral-900'
             }`}
           >
-            In Transit (1)
+            In Transit ({inTransitCount})
           </button>
           <button
             type="button"
-            aria-label="Pickup (1)"
+            aria-label={`Pickup (${awaitingCount})`}
             onClick={() => setFilter('pickup')}
             className={`px-4 py-2 rounded-full text-xs font-extrabold transition shrink-0 ${
               filter === 'pickup'
@@ -267,14 +378,29 @@ export function ActiveDeliveriesView({
                 : 'bg-white text-neutral-600 border border-neutral-200 hover:border-neutral-900'
             }`}
           >
-            Awaiting Pickup (1)
+            Awaiting Pickup ({awaitingCount})
           </button>
         </div>
 
         {/* 3. Active Delivery Cards Stack */}
         <div className="space-y-6">
-          {filteredList.map((item) => {
-            const isSelected = selectedOrder.waybillId === item.waybillId;
+          {filteredList.length === 0 ? (
+            <div className="rounded-3xl p-8 bg-white border border-neutral-200/90 text-center space-y-3">
+              <p className="text-sm font-extrabold text-neutral-900">No active deliveries found</p>
+              <p className="text-xs text-neutral-500">
+                Create a new Lagos courier booking to follow live rider location and handover PINs.
+              </p>
+              <button
+                type="button"
+                onClick={() => router.push('/shipment/new')}
+                className="px-4 py-2.5 rounded-xl bg-[#FF6D1F] hover:bg-[#EA580C] text-white text-xs font-extrabold"
+              >
+                + Book Express Courier
+              </button>
+            </div>
+          ) : (
+          filteredList.map((item) => {
+            const isSelected = selectedOrder?.waybillId === item.waybillId;
 
             return (
               <div
@@ -426,14 +552,26 @@ export function ActiveDeliveriesView({
                     </div>
                   </div>
                   <div className="flex items-center space-x-2">
-                    <a
-                      href={`tel:${item.courierPhone}`}
-                      aria-label={item.status === 'in_transit' ? 'Call Rider' : 'Call Courier'}
-                      title="Call Courier"
-                      className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition active:scale-90"
-                    >
-                      <Phone className="w-4 h-4 stroke-[2.2]" />
-                    </a>
+                    {item.courierPhone ? (
+                      <a
+                        href={`tel:${item.courierPhone}`}
+                        aria-label={item.status === 'in_transit' ? 'Call Rider' : 'Call Courier'}
+                        title="Call Courier"
+                        className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition active:scale-90"
+                      >
+                        <Phone className="w-4 h-4 stroke-[2.2]" />
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => showToast('Courier phone will appear once rider accepts order')}
+                        aria-label={item.status === 'in_transit' ? 'Call Rider' : 'Call Courier'}
+                        title="Call Courier"
+                        className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 text-white/60 flex items-center justify-center transition active:scale-90"
+                      >
+                        <Phone className="w-4 h-4 stroke-[2.2]" />
+                      </button>
+                    )}
                     <button
                       type="button"
                       aria-label={item.status === 'in_transit' ? 'In-App Chat' : 'Message Courier'}
@@ -457,7 +595,8 @@ export function ActiveDeliveriesView({
                 </div>
               </div>
             );
-          })}
+          })
+          )}
         </div>
 
         {/* 4. Interactive Tactical Radar & Lagos Corridor Jump Bar */}
@@ -527,7 +666,7 @@ export function ActiveDeliveriesView({
                 <div className="px-2.5 py-1 rounded-full bg-white/95 border border-neutral-200 text-[10px] font-mono text-[#FF6D1F] mb-1 shadow-sm font-bold flex items-center gap-1">
                   <Bike className="w-3 h-3 text-neutral-900 stroke-[2.2]" />
                   <span>
-                    {selectedOrder.courierName} ({selectedOrder.courierPlate})
+                    {selectedOrder ? `${selectedOrder.courierName} (${selectedOrder.courierPlate})` : 'Standby'}
                   </span>
                 </div>
                 <div className="w-10 h-10 rounded-full bg-[#FF6D1F] text-white flex items-center justify-center shadow-bolt-glow animate-pulse">

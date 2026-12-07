@@ -4,10 +4,10 @@ import { WalletLedgerView } from '../../components/WalletLedgerView';
 
 export const metadata: Metadata = {
   title: 'Delivery Wallet & Linked Payment Cards — Bayniks Express Logistics',
-  description: 'Manage delivery escrow balance in Integer Kobo with Paystack and Monnify virtual accounts.',
+  description: 'Manage delivery escrow balance in Integer Kobo with Paystack virtual accounts and bank payouts.',
 };
 
 export default function WalletPage() {
-  return <WalletLedgerView initialTab="wallet" />;
+  return <WalletLedgerView initialTab="wallet" showPayoutCard />;
 }
 

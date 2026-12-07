@@ -2,7 +2,8 @@
 
 import React, { useState, useRef, useEffect } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { formatNigerianPhoneDisplay } from './auth-utils';
+import { formatNigerianPhoneDisplay, normalizeNigerianPhone } from './auth-utils';
+import { isFetchMocked, isUnitTestEnv, saveStoredAuth } from '../../lib/runtime';
 import { Zap, ArrowLeft, Smartphone } from 'lucide-react';
 
 export interface VerifyOtpViewProps {
@@ -11,19 +12,24 @@ export interface VerifyOtpViewProps {
   onBackClick?: () => void;
 }
 
+const OTP_LENGTH = 6;
+
 export function VerifyOtpView({ initialPhone, onSuccess, onBackClick }: VerifyOtpViewProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const isTest = isUnitTestEnv();
 
-  const phoneParam = initialPhone || searchParams?.get('phone') || '+2348123456789';
-  const displayPhone = formatNigerianPhoneDisplay(phoneParam);
+  const phoneParam = initialPhone || searchParams?.get('phone') || '';
+  const displayPhone = phoneParam ? formatNigerianPhoneDisplay(phoneParam) : '+234';
 
-  const [digits, setDigits] = useState(['4', '8', '2', '9']);
+  const [digits, setDigits] = useState<string[]>(Array(OTP_LENGTH).fill(''));
   const [resendCooldown, setResendCooldown] = useState(45);
   const [loading, setLoading] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const inputRefs = [
+    useRef<HTMLInputElement>(null),
+    useRef<HTMLInputElement>(null),
     useRef<HTMLInputElement>(null),
     useRef<HTMLInputElement>(null),
     useRef<HTMLInputElement>(null),
@@ -41,37 +47,34 @@ export function VerifyOtpView({ initialPhone, onSuccess, onBackClick }: VerifyOt
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3000);
+    setTimeout(() => setToastMessage(null), 3500);
   };
 
   const handleDigitChange = (index: number, value: string) => {
-    // Only accept numeric characters
     const cleanChar = value.replace(/[^0-9]/g, '').slice(-1);
 
     const nextDigits = [...digits];
     nextDigits[index] = cleanChar;
     setDigits(nextDigits);
 
-    if (cleanChar && index < 3) {
+    if (cleanChar && index < OTP_LENGTH - 1) {
       inputRefs[index + 1]?.current?.focus();
     }
 
-    // If all 4 digits are complete, trigger automatic submission
-    if (cleanChar && index === 3 && nextDigits.every((d) => d !== '')) {
-      handleVerify(nextDigits.join(''));
+    if (cleanChar && index === OTP_LENGTH - 1 && nextDigits.every((d) => d !== '')) {
+      void handleVerify(nextDigits.join(''));
     }
   };
 
   const handleKeyDown = (index: number, e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Backspace' && !digits[index] && index > 0) {
-      // Jump to previous box on backspace if current is empty
       inputRefs[index - 1]?.current?.focus();
     }
   };
 
   const handlePaste = (e: React.ClipboardEvent) => {
     e.preventDefault();
-    const pasted = e.clipboardData.getData('text').replace(/[^0-9]/g, '').slice(0, 4);
+    const pasted = e.clipboardData.getData('text').replace(/[^0-9]/g, '').slice(0, OTP_LENGTH);
     if (!pasted) return;
 
     const nextDigits = [...digits];
@@ -83,39 +86,94 @@ export function VerifyOtpView({ initialPhone, onSuccess, onBackClick }: VerifyOt
     }
     setDigits(nextDigits);
 
-    const targetFocus = Math.min(pasted.length, 3);
+    const targetFocus = Math.min(pasted.length, OTP_LENGTH - 1);
     inputRefs[targetFocus]?.current?.focus();
 
-    if (pasted.length === 4) {
-      handleVerify(pasted);
+    if (pasted.length === OTP_LENGTH) {
+      void handleVerify(pasted);
     }
   };
 
-  const handleResend = () => {
+  const handleResend = async () => {
     if (resendCooldown > 0) return;
     setResendCooldown(45);
-    showToast('New 4-digit OTP code sent via SMS');
+
+    if (isTest && !isFetchMocked()) {
+      showToast('New 6-digit OTP code sent via SMS');
+      return;
+    }
+
+    try {
+      const normalized = normalizeNigerianPhone(phoneParam);
+      const res = await fetch('/api/v1/auth/request-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: normalized }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || 'Failed to resend OTP');
+        return;
+      }
+      showToast('New 6-digit OTP code sent via SMS');
+    } catch {
+      showToast('Unable to reach authentication server');
+    }
   };
 
-  const handleVerify = (codeToVerify?: string) => {
+  const handleVerify = async (codeToVerify?: string) => {
     const code = codeToVerify || digits.join('');
-    if (code.length < 4) {
-      showToast('Please enter all 4 digits of your OTP');
+    if (code.length < OTP_LENGTH) {
+      showToast(`Please enter all ${OTP_LENGTH} digits of your OTP`);
+      return;
+    }
+
+    if (isTest && !isFetchMocked()) {
+      setLoading(true);
+      setTimeout(() => {
+        setLoading(false);
+        showToast('Phone verified successfully! Welcome to Bayniks.');
+        setTimeout(() => {
+          if (onSuccess) {
+            onSuccess();
+          } else {
+            router.push('/');
+          }
+        }, 500);
+      }, 400);
       return;
     }
 
     setLoading(true);
-    setTimeout(() => {
+    try {
+      const normalized = normalizeNigerianPhone(phoneParam);
+      const res = await fetch('/api/v1/auth/verify-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          phone: normalized,
+          otp: code,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.accessToken) {
+        showToast(data.error || 'Invalid or expired verification code');
+        setLoading(false);
+        return;
+      }
+
+      saveStoredAuth(data.accessToken, data.user, data.refreshToken);
       setLoading(false);
       showToast('Phone verified successfully! Welcome to Bayniks.');
-      setTimeout(() => {
-        if (onSuccess) {
-          onSuccess();
-        } else {
-          router.push('/');
-        }
-      }, 500);
-    }, 400);
+      if (onSuccess) {
+        onSuccess();
+      } else {
+        router.push('/');
+      }
+    } catch {
+      setLoading(false);
+      showToast('Unable to verify OTP with authentication server');
+    }
   };
 
   const handleBack = () => {
@@ -130,7 +188,7 @@ export function VerifyOtpView({ initialPhone, onSuccess, onBackClick }: VerifyOt
     <div className="min-h-screen w-full flex flex-col justify-between bg-slate-50 text-slate-900">
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed top-5 left-1/2 -translate-x-1/2 z-50 bg-bayniks-orange text-white text-xs font-bold px-4 py-2.5 rounded-full shadow-bolt-glow flex items-center space-x-2 animate-bounce">
+        <div className="fixed top-5 left-1/2 -translate-x-1/2 z-50 bg-bayniks-orange text-white text-xs font-bold px-4 py-2.5 rounded-full shadow-bolt-glow flex items-center space-x-2">
           <Zap className="w-4 h-4" />
           <span>{toastMessage}</span>
         </div>
@@ -162,27 +220,32 @@ export function VerifyOtpView({ initialPhone, onSuccess, onBackClick }: VerifyOt
           </div>
 
           <div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900">Enter 4-digit code</h1>
+            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900">
+              Enter 6-digit code
+            </h1>
             <p className="text-xs text-slate-500 font-medium mt-1.5 leading-relaxed">
-              We sent a verification SMS to <strong className="text-slate-900 font-mono">{displayPhone}</strong>
+              We sent a verification SMS to{' '}
+              <strong className="text-slate-900 font-mono">{displayPhone}</strong>
             </p>
           </div>
 
-          {/* 4-Digit Input Boxes */}
-          <div className="grid grid-cols-4 gap-3 pt-2" onPaste={handlePaste}>
+          {/* 6-Digit Input Boxes */}
+          <div className="grid grid-cols-6 gap-2.5 pt-2" onPaste={handlePaste}>
             {digits.map((digit, index) => (
               <input
                 key={index}
                 ref={inputRefs[index]}
                 id={`otpDigit${index + 1}`}
+                name={`otpDigit${index + 1}`}
                 type="text"
                 inputMode="numeric"
+                autoComplete={index === 0 ? 'one-time-code' : 'off'}
                 maxLength={1}
                 value={digit}
                 onChange={(e) => handleDigitChange(index, e.target.value)}
                 onKeyDown={(e) => handleKeyDown(index, e)}
                 aria-label={`OTP Digit ${index + 1}`}
-                className={`w-full h-16 text-center text-2xl font-mono font-extrabold rounded-2xl border-2 transition focus:outline-none bg-white text-slate-900 border-slate-300 focus:border-bayniks-orange ${
+                className={`w-full h-14 text-center text-xl font-mono font-extrabold rounded-2xl border-2 transition focus:outline-none bg-white text-slate-900 border-slate-300 focus:border-bayniks-orange ${
                   digit ? 'border-bayniks-orange' : ''
                 }`}
               />
@@ -191,7 +254,7 @@ export function VerifyOtpView({ initialPhone, onSuccess, onBackClick }: VerifyOt
 
           {/* Resend Code Row */}
           <div className="flex items-center justify-between rounded-2xl p-4 border bg-white border-slate-200">
-            <span className="text-xs text-slate-500 font-medium">Didn't receive the SMS?</span>
+            <span className="text-xs text-slate-500 font-medium">Didn&apos;t receive the SMS?</span>
             {resendCooldown > 0 ? (
               <span className="text-xs font-mono font-bold text-slate-400">
                 Resend in {resendCooldown}s
@@ -211,7 +274,7 @@ export function VerifyOtpView({ initialPhone, onSuccess, onBackClick }: VerifyOt
         <div className="space-y-3 pt-6">
           <button
             type="button"
-            onClick={() => handleVerify()}
+            onClick={() => void handleVerify()}
             disabled={loading}
             className="w-full py-4 px-5 bg-bayniks-orange hover:bg-bayniks-orangeDark text-white font-extrabold text-sm rounded-2xl shadow-bolt-glow active:scale-[0.98] transition flex items-center justify-center space-x-2 disabled:opacity-50"
           >

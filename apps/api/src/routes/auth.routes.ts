@@ -205,6 +205,7 @@ authRouter.post('/verify-otp', async (req: Request, res: Response, next: NextFun
         id: user._id,
         fullName: user.fullName,
         phone: user.phone,
+        email: user.email,
         role: user.role,
         isVerified: true,
       },
@@ -220,33 +221,41 @@ authRouter.post('/verify-otp', async (req: Request, res: Response, next: NextFun
 
 /**
  * POST /api/v1/auth/login
- * Validates credentials and returns JWT access and refresh tokens.
+ * Validates phone or email + password and returns JWT access and refresh tokens.
  */
 authRouter.post('/login', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const { phone, password } = req.body;
-    if (!phone || !password) {
-      res.status(400).json({ error: 'phone and password are required' });
+    const { phone, email, password } = req.body;
+    const rawEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+    const rawPhone = typeof phone === 'string' ? phone.trim() : '';
+
+    if ((!rawPhone && !rawEmail) || !password) {
+      res.status(400).json({ error: 'phone or email and password are required' });
       return;
     }
 
-    let normalizedPhone: string;
-    try {
-      normalizedPhone = normalizeNigerianPhone(phone);
-    } catch (err: any) {
-      res.status(400).json({ error: err.message });
-      return;
+    let user = null;
+    if (rawEmail && (!rawPhone || rawPhone.includes('@'))) {
+      user = await User.findOne({ email: rawEmail });
+    } else {
+      let normalizedPhone: string;
+      try {
+        normalizedPhone = normalizeNigerianPhone(rawPhone);
+      } catch (err: any) {
+        res.status(400).json({ error: err.message });
+        return;
+      }
+      user = await User.findOne({ phone: normalizedPhone });
     }
 
-    const user = await User.findOne({ phone: normalizedPhone });
     if (!user) {
-      res.status(401).json({ error: 'Invalid phone or password' });
+      res.status(401).json({ error: 'Invalid credentials' });
       return;
     }
 
     const isMatch = await authService.comparePassword(password, user.passwordHash);
     if (!isMatch) {
-      res.status(401).json({ error: 'Invalid phone or password' });
+      res.status(401).json({ error: 'Invalid credentials' });
       return;
     }
 
@@ -263,6 +272,7 @@ authRouter.post('/login', async (req: Request, res: Response, next: NextFunction
         id: user._id,
         fullName: user.fullName,
         phone: user.phone,
+        email: user.email,
         role: user.role,
         isVerified: user.isVerified,
       },
@@ -324,6 +334,79 @@ authRouter.get('/me', requireAuth, async (req: Request, res: Response, next: Nex
     res.status(200).json({
       user,
       wallet,
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/**
+ * PATCH /api/v1/auth/me
+ * Protected: Updates safe customer/user profile fields (fullName, email, businessName, preferences) without privilege escalation.
+ */
+authRouter.patch('/me', requireAuth, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const update: Record<string, unknown> = {};
+
+    if (typeof req.body?.fullName === 'string') {
+      const trimmed = req.body.fullName.trim();
+      if (trimmed.length < 2 || trimmed.length > 100) {
+        res.status(400).json({ error: 'Full name must be between 2 and 100 characters' });
+        return;
+      }
+      update.fullName = trimmed;
+    }
+
+    if (typeof req.body?.email === 'string') {
+      const normalizedEmail = req.body.email.trim().toLowerCase();
+      if (normalizedEmail) {
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+          res.status(400).json({ error: 'Invalid email address format' });
+          return;
+        }
+        const existingEmailUser = await User.findOne({
+          email: normalizedEmail,
+          _id: { $ne: req.user!.id },
+        })
+          .select('_id')
+          .lean();
+        if (existingEmailUser) {
+          res.status(409).json({ error: 'Email address is already linked to another account' });
+          return;
+        }
+        update.email = normalizedEmail;
+      }
+    }
+
+    if (typeof req.body?.businessName === 'string') {
+      update.businessName = req.body.businessName.trim().slice(0, 120);
+    }
+
+    if (typeof req.body?.avatarUrl === 'string') {
+      update.avatarUrl = req.body.avatarUrl.trim().slice(0, 500);
+    }
+
+    if (
+      typeof req.body?.defaultNotificationPref === 'string' &&
+      ['sms_whatsapp', 'push_only', 'all'].includes(req.body.defaultNotificationPref)
+    ) {
+      update.defaultNotificationPref = req.body.defaultNotificationPref;
+    }
+
+    const updatedUser = await User.findByIdAndUpdate(
+      req.user!.id,
+      { $set: update },
+      { new: true }
+    ).select('-passwordHash');
+
+    if (!updatedUser) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+
+    res.status(200).json({
+      message: 'Profile updated successfully',
+      user: updatedUser,
     });
   } catch (error) {
     next(error);

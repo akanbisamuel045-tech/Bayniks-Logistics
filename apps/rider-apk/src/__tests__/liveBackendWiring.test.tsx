@@ -379,5 +379,109 @@ describe('Feature 2: Live Backend API & Real-Time Wiring', () => {
       expect(content).not.toMatch(forbiddenTailwind);
     }
   });
+
+  it('extracts top-level accessToken/refreshToken on rider login/OTP and blocks offline/client Termii bypasses', async () => {
+    useRiderStore.setState({
+      isLoggedIn: false,
+      authToken: null,
+      refreshToken: null,
+      simulationMode: false,
+    });
+
+    const fetchMock = vi.fn(async (url: string) => {
+      if (String(url).includes('termii.com')) {
+        throw new Error('Must never call Termii from client');
+      }
+      if (String(url).endsWith('/api/v1/auth/login')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            accessToken: 'real-jwt-access-token',
+            refreshToken: 'real-jwt-refresh-token',
+            user: {
+              id: 'rider-real-1',
+              fullName: 'Chidi Okonkwo',
+              phone: '+2348031112233',
+              role: 'rider',
+              isVerified: true,
+            },
+          }),
+        } as any;
+      }
+      if (String(url).endsWith('/api/v1/auth/verify-otp')) {
+        return {
+          ok: false,
+          status: 400,
+          json: async () => ({ error: 'Invalid or expired OTP code' }),
+        } as any;
+      }
+      if (String(url).endsWith('/api/v1/auth/request-otp')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ message: 'OTP sent' }),
+        } as any;
+      }
+      return { ok: true, status: 200, json: async () => ({}) } as any;
+    });
+    global.fetch = fetchMock as any;
+
+    const loginRes = await useRiderStore
+      .getState()
+      .loginRider('08031112233', 'Secret123!', 'http://localhost:4000');
+    expect(loginRes.success).toBe(true);
+    expect(useRiderStore.getState().authToken).toBe('real-jwt-access-token');
+    expect(useRiderStore.getState().refreshToken).toBe('real-jwt-refresh-token');
+
+    useRiderStore.setState({ isLoggedIn: false, authToken: null, refreshToken: null });
+    const badOtpRes = await useRiderStore
+      .getState()
+      .verifyRiderOtp('08031112233', '999999', 'http://localhost:4000');
+    expect(badOtpRes.success).toBe(false);
+    expect(useRiderStore.getState().isLoggedIn).toBe(false);
+    expect(useRiderStore.getState().authToken).toBeNull();
+
+    const otpReqRes = await useRiderStore
+      .getState()
+      .requestRiderOtp('08031112233', 'sms', 'http://localhost:4000');
+    expect(otpReqRes.success).toBe(true);
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes('termii.com'))).toBe(false);
+  });
+
+  it('rejects toggleOnlineStatus on 401/network failure in live mode, attaches socket/apiBaseUrl on acceptOffer, and sends idle heartbeat', async () => {
+    const fakeSocket: any = {
+      connected: true,
+      emit: vi.fn((_evt: string, _payload: any, cb?: any) => cb?.({ ok: true, accepted: true })),
+    };
+    useRiderStore.getState().setActiveSocket(fakeSocket);
+    useRiderStore.setState({
+      authToken: 'live-token-r2',
+      simulationMode: false,
+      riderStatus: 'offline',
+      activeOrder: null,
+      tripPhase: 'idle',
+      isDebtLocked: false,
+    });
+
+    // 1. Failed / 401 availability update must NOT toggle riderStatus to available
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 401,
+      json: async () => ({ error: 'Invalid or expired access token' }),
+    }) as any;
+
+    await useRiderStore.getState().toggleOnlineStatus();
+    expect(useRiderStore.getState().riderStatus).toBe('offline');
+
+    // 2. Idle heartbeat emits rider:location_ping without orderId over live socket
+    useRiderStore.setState({ riderStatus: 'available', activeOrder: null });
+    await useRiderStore.getState().emitIdleHeartbeatPing('http://localhost:4000');
+    expect(fakeSocket.emit).toHaveBeenCalledWith(
+      'rider:location_ping',
+      expect.not.objectContaining({ orderId: expect.any(String) }),
+      expect.any(Function)
+    );
+  });
 });
 

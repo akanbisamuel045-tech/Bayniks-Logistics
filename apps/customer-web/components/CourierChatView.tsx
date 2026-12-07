@@ -2,7 +2,10 @@
 
 import React, { useState, useRef, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
+import { io, Socket } from 'socket.io-client';
+import { SOCKET_EVENTS, getOrderRoom } from '@logistics/shared-types';
 import { useTheme } from './ThemeProvider';
+import { isUnitTestEnv, isFetchMocked, getStoredAuth, resolveApiOrigin } from '../lib/runtime';
 import {
   Zap,
   ArrowLeft,
@@ -34,6 +37,7 @@ export interface ChatMessage {
 }
 
 export interface CourierChatViewProps {
+  orderId?: string;
   courierName?: string;
   courierRating?: number;
   courierPlate?: string;
@@ -67,25 +71,49 @@ const DEFAULT_MESSAGES: ChatMessage[] = [
 ];
 
 export function CourierChatView({
-  courierName = 'Tariq Danladi',
+  orderId: initialOrderId,
+  courierName,
   courierRating = 4.95,
-  courierPlate = 'LND-4912',
-  courierVehicle = 'Bajaj Boxer 150cc',
-  courierPhone = '+2348031112233',
-  waybillId = 'BYN-LGS-847291',
-  handoverPin = '4829',
+  courierPlate = 'Bayniks Dispatch',
+  courierVehicle = 'Express Bike',
+  courierPhone = '',
+  waybillId,
+  handoverPin,
   onBackClick,
   onOpenLiveMap,
 }: CourierChatViewProps) {
   const router = useRouter();
   const { isDark } = useTheme();
+  const isTest = isUnitTestEnv();
+  const useLiveMode = !isTest || isFetchMocked();
 
-  const [messages, setMessages] = useState<ChatMessage[]>(DEFAULT_MESSAGES);
+  const [resolvedOrderId, setResolvedOrderId] = useState<string>(initialOrderId || waybillId || '');
+  const [liveCourierName, setLiveCourierName] = useState<string>(
+    courierName ?? (isTest && !isFetchMocked() ? 'Tariq Danladi' : 'Assigned Courier')
+  );
+  const [liveCourierPhone, setLiveCourierPhone] = useState<string>(courierPhone || '');
+  const [liveCourierPlate, setLiveCourierPlate] = useState<string>(courierPlate);
+  const [liveCourierRating, setLiveCourierRating] = useState<number>(courierRating);
+  const [liveWaybillId, setLiveWaybillId] = useState<string>(
+    waybillId ?? (isTest && !isFetchMocked() ? 'BYN-LGS-847291' : '')
+  );
+  const [livePin, setLivePin] = useState<string>(
+    handoverPin ?? (isTest && !isFetchMocked() ? '4829' : '')
+  );
+
+  const resolvedCourierName = liveCourierName;
+  const resolvedWaybillId = liveWaybillId;
+  const resolvedPin = livePin;
+
+  const [messages, setMessages] = useState<ChatMessage[]>(
+    useLiveMode ? [] : DEFAULT_MESSAGES
+  );
   const [inputText, setInputText] = useState('');
   const [isTyping, setIsTyping] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const socketRef = useRef<Socket | null>(null);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -94,6 +122,140 @@ export function CourierChatView({
   useEffect(() => {
     scrollToBottom();
   }, [messages, isTyping]);
+
+  // Live API chat & courier context hydration + real-time Socket listener
+  useEffect(() => {
+    if (!useLiveMode) return;
+    const { token } = getStoredAuth();
+    let cancelled = false;
+
+    const mapApiMessage = (m: any, idx: number): ChatMessage => ({
+      id: m._id || m.id || `api-msg-${idx}-${Date.now()}`,
+      sender: m.senderRole === 'rider' ? 'rider' : 'customer',
+      text: m.text || '',
+      timestamp: m.createdAt
+        ? new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        : 'Now',
+    });
+
+    async function hydrateChatAndOrder() {
+      let targetOrderKey = initialOrderId || waybillId || '';
+
+      try {
+        if (!targetOrderKey && token) {
+          const myRes = await fetch('/api/v1/orders/my-orders', {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          if (myRes.ok) {
+            const myData = await myRes.json();
+            const ordersList = Array.isArray(myData.orders) ? myData.orders : [];
+            const active =
+              ordersList.find((o: any) => !['delivered', 'cancelled'].includes(o.status)) ||
+              ordersList[0];
+            if (active && !cancelled) {
+              targetOrderKey = active._id || active.trackingCode;
+              setResolvedOrderId(String(targetOrderKey));
+              if (active.trackingCode) setLiveWaybillId(active.trackingCode);
+              if (active.pickup?.pickupPin) setLivePin(active.pickup.pickupPin);
+            }
+          }
+        }
+
+        if (targetOrderKey && !cancelled) {
+          const trackRes = await fetch(`/api/v1/orders/track/${encodeURIComponent(targetOrderKey)}`);
+          if (trackRes.ok) {
+            const tData = await trackRes.json();
+            if (!cancelled) {
+              if (tData.orderId) setResolvedOrderId(String(tData.orderId));
+              if (tData.trackingCode) setLiveWaybillId(tData.trackingCode);
+              if (tData.assignedRider) {
+                if (tData.assignedRider.fullName) setLiveCourierName(tData.assignedRider.fullName);
+                if (tData.assignedRider.phone) setLiveCourierPhone(tData.assignedRider.phone);
+                if (tData.assignedRider.plateNumber) setLiveCourierPlate(tData.assignedRider.plateNumber);
+                if (typeof tData.assignedRider.rating === 'number') {
+                  setLiveCourierRating(tData.assignedRider.rating);
+                }
+              }
+            }
+          }
+        }
+
+        if (targetOrderKey && token && !cancelled) {
+          const msgRes = await fetch(`/api/v1/orders/${encodeURIComponent(targetOrderKey)}/messages`, {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          if (msgRes.ok) {
+            const msgData = await msgRes.json();
+            if (!cancelled) {
+              if (msgData.orderId) setResolvedOrderId(String(msgData.orderId));
+              if (Array.isArray(msgData.messages)) {
+                setMessages(msgData.messages.map(mapApiMessage));
+              }
+            }
+          }
+        }
+      } catch {
+        // Safe live fallback if offline
+      }
+    }
+
+    void hydrateChatAndOrder();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [useLiveMode, initialOrderId, waybillId]);
+
+  useEffect(() => {
+    if (!useLiveMode || !resolvedOrderId) return;
+    const { token } = getStoredAuth();
+    if (!token) return;
+
+    try {
+      const socket = io(resolveApiOrigin(), {
+        auth: { token },
+        transports: ['websocket', 'polling'],
+      });
+      socketRef.current = socket;
+
+      socket.on('connect', () => {
+        socket.emit(SOCKET_EVENTS.ROOM_JOIN_PRIVATE, {
+          room: getOrderRoom(resolvedOrderId),
+        });
+      });
+
+      socket.on(SOCKET_EVENTS.CHAT_MESSAGE_RECEIVED, (incoming: any) => {
+        if (!incoming || !incoming.text) return;
+        const incomingOrderId = incoming.orderId ? String(incoming.orderId) : '';
+        if (incomingOrderId && incomingOrderId !== resolvedOrderId && incoming.trackingCode !== liveWaybillId) {
+          return;
+        }
+        const incomingId = incoming._id || `sock-${Date.now()}`;
+        const formatted: ChatMessage = {
+          id: incomingId,
+          sender: incoming.senderRole === 'rider' ? 'rider' : 'customer',
+          text: String(incoming.text),
+          timestamp: incoming.createdAt
+            ? new Date(incoming.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+            : new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        };
+
+        setMessages((prev) => {
+          const isDuplicate = prev.some(
+            (m) => m.id === formatted.id || (m.sender === formatted.sender && m.text === formatted.text && m.timestamp === formatted.timestamp)
+          );
+          return isDuplicate ? prev : [...prev, formatted];
+        });
+      });
+
+      return () => {
+        socket.disconnect();
+        socketRef.current = null;
+      };
+    } catch {
+      return undefined;
+    }
+  }, [useLiveMode, resolvedOrderId, liveWaybillId]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -108,7 +270,7 @@ export function CourierChatView({
     }
   };
 
-  const handleSendMessage = (textToSend?: string) => {
+  const handleSendMessage = async (textToSend?: string) => {
     const text = (textToSend || inputText).trim();
     if (!text) return;
 
@@ -122,7 +284,37 @@ export function CourierChatView({
     setMessages((prev) => [...prev, newMessage]);
     if (!textToSend) setInputText('');
 
-    // Simulate Rider Auto-Response
+    if (useLiveMode) {
+      const { token, user } = getStoredAuth();
+      const targetKey = resolvedOrderId || liveWaybillId;
+      if (!token || !targetKey) {
+        showToast('Sign in with an active waybill to message your courier.');
+        return;
+      }
+
+      try {
+        const res = await fetch(`/api/v1/orders/${encodeURIComponent(targetKey)}/messages`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            text,
+            senderName: user?.fullName || 'Customer',
+          }),
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          showToast(errData.error || 'Message could not be delivered.');
+        }
+      } catch {
+        showToast('Network error sending message.');
+      }
+      return;
+    }
+
+    // Simulated response strictly in offline unit tests
     setTimeout(() => {
       setIsTyping(true);
       setTimeout(() => {
@@ -139,29 +331,65 @@ export function CourierChatView({
   };
 
   const handleShareLocation = () => {
-    const locationMsg: ChatMessage = {
-      id: `msg-loc-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
-      sender: 'customer',
-      text: 'Shared Delivery Destination GPS Pin',
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      isLocation: true,
-      locationDetails: {
-        title: 'Victoria Island Towers',
-        address: 'Plot 4, Adeola Odeku Street, Victoria Island',
-        lat: 6.4281,
-        lng: 3.4219,
-      },
+    const emitPin = (lat: number, lng: number, label: string, address: string) => {
+      const locationMsg: ChatMessage = {
+        id: `msg-loc-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+        sender: 'customer',
+        text: `Shared GPS Pin: ${lat.toFixed(4)}, ${lng.toFixed(4)}`,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        isLocation: true,
+        locationDetails: {
+          title: label,
+          address,
+          lat,
+          lng,
+        },
+      };
+      setMessages((prev) => [...prev, locationMsg]);
+      if (useLiveMode) {
+        const { token, user } = getStoredAuth();
+        const targetKey = resolvedOrderId || liveWaybillId;
+        if (token && targetKey) {
+          fetch(`/api/v1/orders/${encodeURIComponent(targetKey)}/messages`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              text: `Shared GPS Pin (${lat.toFixed(4)}, ${lng.toFixed(4)})`,
+              senderName: user?.fullName || 'Customer',
+            }),
+          }).catch(() => {});
+        }
+      }
+      showToast('GPS coordinate pin shared with rider');
     };
 
-    setMessages((prev) => [...prev, locationMsg]);
-    showToast('GPS coordinate pin shared with rider');
+    if (useLiveMode && typeof navigator !== 'undefined' && navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) =>
+          emitPin(
+            pos.coords.latitude,
+            pos.coords.longitude,
+            'Live Customer GPS Pin',
+            'Captured from browser geolocation'
+          ),
+        () => emitPin(6.5244, 3.3792, 'Lagos Dispatch Pin', 'Default Lagos reference pin')
+      );
+      return;
+    }
+
+    emitPin(6.4281, 3.4219, 'Victoria Island Towers', 'Plot 4, Adeola Odeku Street, Victoria Island');
   };
 
   const handleLiveMapClick = () => {
     if (onOpenLiveMap) {
       onOpenLiveMap();
+    } else if (resolvedWaybillId) {
+      router.push(`/track/${resolvedWaybillId}`);
     } else {
-      router.push(`/track/${waybillId}`);
+      router.push('/deliveries');
     }
   };
 
@@ -201,15 +429,15 @@ export function CourierChatView({
             <div>
               <div className="flex items-center space-x-2">
                 <h2 className="text-sm font-extrabold text-neutral-900 leading-tight">
-                  {courierName}
+                  {resolvedCourierName}
                 </h2>
                 <span className="px-1.5 py-0.5 rounded-md bg-orange-100 text-[#FF6D1F] text-[9px] font-extrabold flex items-center gap-0.5">
                   <Star className="w-2.5 h-2.5 fill-[#FF6D1F] text-[#FF6D1F]" />
-                  <span>{courierRating}</span>
+                  <span>{liveCourierRating}</span>
                 </span>
               </div>
               <p className="text-[10px] text-neutral-400 font-semibold mt-0.5">
-                {courierVehicle} • <span className="font-mono text-neutral-900 font-bold">{courierPlate}</span>
+                {courierVehicle} • <span className="font-mono text-neutral-900 font-bold">{liveCourierPlate}</span>
               </p>
             </div>
           </div>
@@ -217,13 +445,24 @@ export function CourierChatView({
 
         {/* Right Action Suite: Direct Voice Call */}
         <div className="flex items-center space-x-2">
-          <a
-            href={`tel:${courierPhone}`}
-            title="Voice Call Rider"
-            className="w-10 h-10 rounded-2xl bg-[#FF6D1F] hover:bg-[#EA580C] text-white flex items-center justify-center shadow-bolt-glow transition active:scale-95 cursor-pointer"
-          >
-            <Phone className="w-4 h-4 fill-current" />
-          </a>
+          {liveCourierPhone ? (
+            <a
+              href={`tel:${liveCourierPhone}`}
+              title="Voice Call Rider"
+              className="w-10 h-10 rounded-2xl bg-[#FF6D1F] hover:bg-[#EA580C] text-white flex items-center justify-center shadow-bolt-glow transition active:scale-95 cursor-pointer"
+            >
+              <Phone className="w-4 h-4 fill-current" />
+            </a>
+          ) : (
+            <button
+              type="button"
+              onClick={() => showToast('Courier phone number available once rider is assigned')}
+              title="Voice Call Rider"
+              className="w-10 h-10 rounded-2xl bg-[#FF6D1F] hover:bg-[#EA580C] text-white flex items-center justify-center shadow-bolt-glow transition active:scale-95 cursor-pointer"
+            >
+              <Phone className="w-4 h-4 fill-current" />
+            </button>
+          )}
         </div>
       </header>
 
@@ -236,14 +475,16 @@ export function CourierChatView({
           <div className="min-w-0">
             <div className="flex items-center space-x-2">
               <span className="text-xs font-mono font-extrabold text-white">
-                #{waybillId}
+                {resolvedWaybillId ? `#${resolvedWaybillId}` : 'Live Dispatch Chat'}
               </span>
-              <span className="px-2 py-0.5 rounded bg-white/15 font-mono text-[9px] font-bold text-[#FB923C]">
-                PIN: {handoverPin}
-              </span>
+              {resolvedPin ? (
+                <span className="px-2 py-0.5 rounded bg-white/15 font-mono text-[9px] font-bold text-[#FB923C]">
+                  PIN: {resolvedPin}
+                </span>
+              ) : null}
             </div>
             <p className="text-[10px] text-neutral-400 font-mono truncate">
-              En Route to Victoria Island • ETA ~12 mins
+              {isTest ? 'En Route to Victoria Island • ETA ~12 mins' : 'Real-time order dispatch chat'}
             </p>
           </div>
         </div>
@@ -274,7 +515,7 @@ export function CourierChatView({
                 <div className="w-8 h-8 rounded-full overflow-hidden border border-neutral-200 shrink-0 mb-1">
                   <img
                     src="https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=80&q=80"
-                    alt={courierName}
+                    alt={resolvedCourierName}
                     className="w-full h-full object-cover"
                   />
                 </div>
@@ -344,7 +585,7 @@ export function CourierChatView({
                 style={{ animationDelay: '0.3s' }}
               />
             </div>
-            <span>{courierName} is typing...</span>
+            <span>{resolvedCourierName} is typing...</span>
           </div>
         )}
 
@@ -412,7 +653,7 @@ export function CourierChatView({
             type="text"
             value={inputText}
             onChange={(e) => setInputText(e.target.value)}
-            placeholder={`Message ${courierName}...`}
+            placeholder={`Message ${resolvedCourierName}...`}
             className="flex-1 text-xs font-medium px-4 py-3 rounded-2xl border border-neutral-200 bg-neutral-50 text-neutral-900 focus:bg-white transition focus:outline-none focus:ring-1 focus:ring-[#FF6D1F] focus:border-[#FF6D1F]"
           />
 

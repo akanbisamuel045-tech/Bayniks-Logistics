@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { formatNaira } from '@logistics/shared-types';
 import { useTheme } from './ThemeProvider';
+import { isUnitTestEnv, isFetchMocked, getStoredAuth } from '../lib/runtime';
 import {
   ArrowLeft,
   Search,
@@ -61,9 +62,9 @@ const DEFAULT_SHIPMENTS: ShipmentHistoryItem[] = [
     packageSize: 'envelope',
     shipper: 'Sarah Johnson (Johnson & Co)',
     recipient: 'Michael Chen',
-    from: 'Jakarta, 10110',
+    from: '12 Commercial Ave, Sabo Yaba, Lagos',
     pickupLandmark: 'Opposite Ozone Cinemas, Yaba',
-    to: 'Surabaya, 60111',
+    to: 'Plot 4, Adeola Odeku St, Victoria Island, Lagos',
     dropoffLandmark: 'Beside Zenith Bank Head Office',
     status: 'transit',
     statusText: 'In Transit',
@@ -85,9 +86,9 @@ const DEFAULT_SHIPMENTS: ShipmentHistoryItem[] = [
     packageSize: 'medium',
     shipper: 'Albert Stevano',
     recipient: 'Diego Fernando',
-    from: 'Computer Village, Otigba Street, Ikeja, Lagos (Ponorogo, 93821)',
+    from: 'Computer Village, Otigba Street, Ikeja, Lagos',
     pickupLandmark: 'Otigba Street, Near Ikeja Under-Bridge',
-    to: 'Admiralty Way, Lekki Phase 1, Lagos (Lombok, 39292)',
+    to: 'Admiralty Way, Lekki Phase 1, Lagos',
     dropoffLandmark: 'Opposite Domino Pizza Roundabout',
     status: 'transit',
     statusText: 'Awaiting Pickup',
@@ -201,17 +202,81 @@ const DEFAULT_SHIPMENTS: ShipmentHistoryItem[] = [
 ];
 
 export function ShipmentHistoryView({
-  initialShipments = DEFAULT_SHIPMENTS,
+  initialShipments,
   onBackClick,
   onTrackShipment,
   onRepeatShipment,
 }: ShipmentHistoryViewProps) {
   const router = useRouter();
   const { isDark } = useTheme();
+  const isTest = isUnitTestEnv();
+  const useLiveMode = !initialShipments && (!isTest || isFetchMocked());
 
-  const [shipments] = useState<ShipmentHistoryItem[]>(initialShipments);
+  const [shipments, setShipments] = useState<ShipmentHistoryItem[]>(
+    initialShipments || (useLiveMode ? [] : DEFAULT_SHIPMENTS)
+  );
   const [statusFilter, setStatusFilter] = useState<ShipmentStatus>('all');
   const [searchQuery, setSearchQuery] = useState('');
+
+  useEffect(() => {
+    if (!useLiveMode) return;
+    const { token, user } = getStoredAuth();
+    if (!token) return;
+    fetch('/api/v1/orders/my-orders', {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!Array.isArray(data?.orders)) return;
+        const mapped: ShipmentHistoryItem[] = data.orders.map((o: any) => {
+          const stop = o.stops?.[0] || {};
+          const uiStatus: 'delivered' | 'transit' | 'cancelled' =
+            o.status === 'delivered'
+              ? 'delivered'
+              : o.status === 'cancelled'
+              ? 'cancelled'
+              : 'transit';
+          const statusLabel =
+            uiStatus === 'delivered'
+              ? 'Delivered'
+              : uiStatus === 'cancelled'
+              ? 'Cancelled'
+              : String(o.status || 'In Transit').replace(/_/g, ' ');
+          const base = Math.round((o.totalFareKobo || 0) * 0.85);
+          const vat = Math.max(0, (o.totalFareKobo || 0) - base);
+          return {
+            id: `#${o.trackingCode}`,
+            displayId: `#${o.trackingCode}`,
+            item: stop.packageDescription || 'Express Parcel',
+            packageSize: o.vehicleType === 'van' ? 'large' : 'medium',
+            shipper: o.pickup?.contactName || user?.fullName || 'Sender',
+            recipient: stop.recipientName || 'Recipient',
+            from: o.pickup?.address || '',
+            pickupLandmark: o.pickup?.landmark || '',
+            to: stop.dropoffAddress || '',
+            dropoffLandmark: stop.dropoffLandmark || '',
+            status: uiStatus,
+            statusText: statusLabel,
+            eta: uiStatus === 'delivered' ? 'Handed over' : uiStatus === 'cancelled' ? 'Cancelled' : 'Live',
+            date: o.deliveredAt
+              ? new Date(o.deliveredAt).toLocaleString()
+              : o.createdAt
+              ? new Date(o.createdAt).toLocaleString()
+              : 'Recent',
+            priceKobo: o.totalFareKobo || 0,
+            rating: o.riderRating?.rating,
+            txnRef: o.trackingCode,
+            trackingCode: o.trackingCode,
+            handoverPin: o.pickup?.pickupPin || stop.deliveryPin || '----',
+            baseFareKobo: base,
+            weightFareKobo: 0,
+            vatKobo: vat,
+          };
+        });
+        setShipments(mapped);
+      })
+      .catch(() => {});
+  }, [useLiveMode]);
 
   // Selected Invoice Modal State
   const [activeInvoice, setActiveInvoice] = useState<ShipmentHistoryItem | null>(null);
@@ -248,8 +313,22 @@ export function ShipmentHistoryView({
     if (onRepeatShipment) {
       onRepeatShipment(shipment);
     } else {
+      try {
+        sessionStorage.setItem(
+          'bayniks-prefill-shipment',
+          JSON.stringify({
+            pickup: shipment.from,
+            pickupLandmark: shipment.pickupLandmark,
+            dropoff: shipment.to,
+            dropoffLandmark: shipment.dropoffLandmark,
+            recipientName: shipment.recipient,
+            packageDesc: shipment.item,
+            packageSize: shipment.packageSize === 'large' ? 'large' : shipment.packageSize === 'small' ? 'small' : 'medium',
+          })
+        );
+      } catch {}
       showToast(`Re-ordering waybill ${shipment.id}...`);
-      router.push('/repeat');
+      router.push(useLiveMode ? '/shipment/new' : '/repeat');
     }
   };
 

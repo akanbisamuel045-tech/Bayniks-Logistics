@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { compressPodPhotoUnder300KB, CompressedPhotoResult } from '../services/imageCompressor.service';
 import { captureNativeCameraPhoto } from '../services/nativeDevice.service';
@@ -33,6 +33,7 @@ export const PinVerificationModal: React.FC<PinVerificationModalProps> = ({
   const [compressedPhoto, setCompressedPhoto] = useState<CompressedPhotoResult | null>(null);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [isCompressing, setIsCompressing] = useState(false);
+  const podFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Reset PIN digits, photo, and error messages whenever modal opens or mode changes
   useEffect(() => {
@@ -93,10 +94,12 @@ export const PinVerificationModal: React.FC<PinVerificationModalProps> = ({
     }
   };
 
-  const handleNativeCameraLabelClick = async (e: React.MouseEvent<HTMLLabelElement>) => {
-    if (!Capacitor.isNativePlatform()) return;
-    e.preventDefault();
+  const handleNativeCameraButtonClick = async () => {
     if (isCompressing || isSubmitting) return;
+    if (!Capacitor.isNativePlatform()) {
+      podFileInputRef.current?.click();
+      return;
+    }
     setIsCompressing(true);
     setPhotoError(null);
     try {
@@ -212,11 +215,9 @@ export const PinVerificationModal: React.FC<PinVerificationModalProps> = ({
                 </button>
               </div>
             ) : (
-              <label
-                onClick={handleNativeCameraLabelClick}
-                className="border-2 border-dashed border-zinc-300 hover:border-[#FF5722] rounded-xl p-4 flex flex-col items-center justify-center gap-1.5 cursor-pointer bg-white transition-colors"
-              >
+              <div>
                 <input
+                  ref={podFileInputRef}
                   type="file"
                   accept="image/*"
                   capture="environment"
@@ -225,14 +226,22 @@ export const PinVerificationModal: React.FC<PinVerificationModalProps> = ({
                   disabled={isCompressing || isSubmitting}
                   data-testid="pod-photo-input"
                 />
-                <Camera className="w-7 h-7 text-[#FF5722]" />
-                <span className="text-xs font-bold text-[#18181B] uppercase">
-                  {isCompressing ? 'Compressing Image (<300KB)...' : 'Snap or Upload Package Photo'}
-                </span>
-                <span className="text-[10px] text-zinc-500">
-                  Optimized for fast 3G upload (Max 1024px, JPEG)
-                </span>
-              </label>
+                <button
+                  type="button"
+                  onClick={handleNativeCameraButtonClick}
+                  disabled={isCompressing || isSubmitting}
+                  data-testid="pod-photo-upload-btn"
+                  className="w-full border-2 border-dashed border-zinc-300 hover:border-[#FF5722] rounded-xl p-4 flex flex-col items-center justify-center gap-1.5 cursor-pointer bg-white transition-colors"
+                >
+                  <Camera className="w-7 h-7 text-[#FF5722]" />
+                  <span className="text-xs font-bold text-[#18181B] uppercase">
+                    {isCompressing ? 'Compressing Image (<300KB)...' : 'Snap or Upload Package Photo'}
+                  </span>
+                  <span className="text-[10px] text-zinc-500">
+                    Optimized for fast 3G upload (Max 1024px, JPEG)
+                  </span>
+                </button>
+              </div>
             )}
           </div>
         )}

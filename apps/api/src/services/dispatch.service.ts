@@ -17,11 +17,20 @@ import {
   emitJobOfferToRider,
   emitToTrackingRoom,
   emitOrderStatusToCustomer,
+  emitOrderStatusToRider,
+  emitToAdminFleet,
 } from '../socket/socket.gateway';
+import { SOCKET_EVENTS } from '@logistics/shared-types';
 import { walletService } from './wallet.service';
 import { telemetryService } from './telemetry.service';
 import { notificationService } from './notification.service';
 import { payoutService } from './payout.service';
+import {
+  scheduleOfferTimeoutJob,
+  cancelOfferTimeoutJob,
+  cancelAllOfferTimeoutJobs,
+  registerCascadeDispatchHandler,
+} from '../queues/dispatch.queue';
 
 export class DispatchError extends Error {
   public statusCode: number;
@@ -36,8 +45,6 @@ export class DispatchError extends Error {
 }
 
 export class DispatchService {
-  private activeTimers = new Map<string, NodeJS.Timeout>();
-
   /**
    * Finds nearest available dispatch riders within a given radius.
    * Primary Fast Path: Redis GEOSEARCH on `riders:available:locations`.
@@ -230,8 +237,8 @@ export class DispatchService {
       }
     }
 
-    // Schedule 30-second offer timeout
-    this.scheduleOfferTimeout(orderId, selectedRiderIds, 30000);
+    // Schedule durable 30-second BullMQ offer timeout before returning match confirmation
+    await this.scheduleOfferTimeout(orderId, selectedRiderIds, 30000);
 
     return {
       matched: true,
@@ -313,8 +320,8 @@ export class DispatchService {
       await session.endSession();
     }
 
-    // Clear active timeout handle
-    this.clearOrderTimer(orderId);
+    // Clear active BullMQ timeout job
+    await this.clearOrderTimer(orderId);
 
     // 2. Post-Transaction State Updates (Redis)
     await redis.zrem('riders:available:locations', riderUserId);
@@ -384,7 +391,7 @@ export class DispatchService {
 
         if (remainingRiders.length === 0) {
           // All offered riders have declined -> clear timer and re-dispatch next wave immediately
-          this.clearOrderTimer(orderId);
+          await this.clearOrderTimer(orderId);
           await this.dispatchOrderToNearestRiders(orderId);
         } else {
           await redis.set(
@@ -439,48 +446,26 @@ export class DispatchService {
   }
 
   /**
-   * Schedules a 30-second offer timeout. If the order is unassigned when the timer triggers,
-   * the offered riders are marked as timed-out and the next closest riders are searched.
+   * Schedules a durable 30-second BullMQ delayed `job-offer-timeout`. If the order is unassigned
+   * when the job runs, offered riders are marked timed-out and the next closest wave is dispatched.
    */
-  private scheduleOfferTimeout(orderId: string, offeredRiders: string[], timeoutMs: number): void {
-    this.clearOrderTimer(orderId);
-
-    const timer = setTimeout(async () => {
-      try {
-        const order = await Order.findById(orderId);
-        if (order && order.status === 'searching_rider' && !order.riderId) {
-          const redis = getRedisClient();
-          if (offeredRiders.length > 0) {
-            await redis.sadd(`dispatch:declined:${orderId}`, ...offeredRiders);
-          }
-          await this.dispatchOrderToNearestRiders(orderId);
-        }
-      } catch {
-        // Ignore timeout background error
-      } finally {
-        this.activeTimers.delete(orderId);
-      }
-    }, timeoutMs);
-
-    timer.unref(); // Ensures timer does not block node process or test runner from exiting
-    this.activeTimers.set(orderId, timer);
+  private async scheduleOfferTimeout(
+    orderId: string,
+    offeredRiders: string[],
+    timeoutMs: number
+  ): Promise<void> {
+    await scheduleOfferTimeoutJob(orderId, offeredRiders, timeoutMs).catch(() => {});
   }
 
-  private clearOrderTimer(orderId: string): void {
-    if (this.activeTimers.has(orderId)) {
-      clearTimeout(this.activeTimers.get(orderId)!);
-      this.activeTimers.delete(orderId);
-    }
+  private async clearOrderTimer(orderId: string): Promise<void> {
+    await cancelOfferTimeoutJob(orderId).catch(() => {});
   }
 
   /**
-   * Clears all active timers during test teardown.
+   * Clears all pending offer timeout handles during test teardown.
    */
   public clearAllTimers(): void {
-    for (const [orderId, timer] of this.activeTimers.entries()) {
-      clearTimeout(timer);
-    }
-    this.activeTimers.clear();
+    void cancelAllOfferTimeoutJobs().catch(() => {});
   }
 
   /**
@@ -497,6 +482,136 @@ export class DispatchService {
     }
 
     return this.sanitizeOrderForRider(order);
+  }
+
+  /**
+   * Cancels an order with strict role/phase authorization, atomic wallet escrow refund (if paid),
+   * rider profile/Redis availability release, and live Socket.io broadcasts.
+   */
+  async cancelOrder(params: {
+    orderIdOrCode: string;
+    actorUserId: string;
+    actorRole: string;
+    reason?: string;
+  }): Promise<{ alreadyCancelled?: boolean; order: IOrder }> {
+    const { orderIdOrCode, actorUserId, actorRole, reason } = params;
+    const order = await Order.findOne({
+      $or: [
+        ...(mongoose.isValidObjectId(orderIdOrCode) ? [{ _id: orderIdOrCode }] : []),
+        { trackingCode: orderIdOrCode.toUpperCase() },
+      ],
+    });
+
+    if (!order) {
+      throw new DispatchError('Order not found', 404, 'ORDER_NOT_FOUND');
+    }
+
+    const isAdmin = actorRole === 'admin' || actorRole === 'fleet_owner';
+    const isSender = order.senderId.toString() === actorUserId;
+    const isAssignedRider = Boolean(order.riderId && order.riderId.toString() === actorUserId);
+
+    if (!isSender && !isAssignedRider && !isAdmin) {
+      throw new DispatchError('Unauthorized to cancel this order', 403, 'FORBIDDEN');
+    }
+
+    if (order.status === 'delivered') {
+      throw new DispatchError('Delivered orders cannot be cancelled', 400, 'ALREADY_DELIVERED');
+    }
+
+    if (order.status === 'cancelled') {
+      return { alreadyCancelled: true, order };
+    }
+
+    if (isSender && !isAdmin) {
+      const cancellableBySender = ['pending', 'searching_rider', 'rider_assigned', 'arrived_pickup'];
+      if (!cancellableBySender.includes(order.status)) {
+        throw new DispatchError(
+          'Order is already in transit and cannot be cancelled by sender without courier/admin confirmation',
+          409,
+          'CANNOT_CANCEL_IN_TRANSIT'
+        );
+      }
+    }
+
+    const trimmedReason = typeof reason === 'string' ? reason.trim() : '';
+    if (isAssignedRider && !isAdmin && trimmedReason.length < 3) {
+      throw new DispatchError(
+        'Cancellation reason (min 3 characters) is required for assigned rider',
+        400,
+        'CANCEL_REASON_REQUIRED'
+      );
+    }
+
+    const orderId = order._id.toString();
+    const assignedRiderId = order.riderId ? order.riderId.toString() : null;
+    this.clearOrderTimer(orderId);
+
+    const cancelledBy: 'sender' | 'rider' | 'admin' = isAdmin
+      ? 'admin'
+      : isAssignedRider
+      ? 'rider'
+      : 'sender';
+    const finalReason =
+      trimmedReason || (cancelledBy === 'sender' ? 'Cancelled by sender' : 'Cancelled by admin');
+
+    let updatedOrder: IOrder;
+    if (order.paymentStatus === 'paid') {
+      const refundResult = await walletService.refundOrderEscrowToSender({ orderId: order._id });
+      refundResult.order.cancelledAt = new Date();
+      refundResult.order.cancelledBy = cancelledBy;
+      refundResult.order.cancellationReason = finalReason;
+      await refundResult.order.save();
+      updatedOrder = refundResult.order;
+    } else {
+      order.status = 'cancelled';
+      order.cancelledAt = new Date();
+      order.cancelledBy = cancelledBy;
+      order.cancellationReason = finalReason;
+      await order.save();
+      updatedOrder = order;
+    }
+
+    // Release assigned rider back to available pool and restore Redis GEO membership
+    if (assignedRiderId) {
+      const releasedProfile = await RiderProfile.findOneAndUpdate(
+        { userId: new mongoose.Types.ObjectId(assignedRiderId) },
+        { $set: { status: 'available' } },
+        { new: true }
+      ).lean();
+
+      try {
+        const redis = getRedisClient();
+        if (releasedProfile?.lastLocation?.coordinates?.length === 2) {
+          const [lng, lat] = releasedProfile.lastLocation.coordinates;
+          await redis.geoadd('riders:available:locations', lng, lat, assignedRiderId);
+        }
+      } catch {
+        // Non-fatal Redis GEO sync error
+      }
+    }
+
+    const updatePayload = {
+      orderId,
+      trackingCode: updatedOrder.trackingCode,
+      status: 'cancelled',
+      paymentStatus: updatedOrder.paymentStatus,
+      riderId: assignedRiderId || undefined,
+      cancelledBy,
+      reason: finalReason,
+      updatedAt: Date.now(),
+    };
+
+    try {
+      emitOrderStatusToCustomer(updatedOrder.senderId.toString(), updatePayload);
+      emitToAdminFleet(SOCKET_EVENTS.ORDER_STATUS_UPDATE, updatePayload);
+      if (assignedRiderId) {
+        emitOrderStatusToRider(assignedRiderId, updatePayload);
+      }
+    } catch {
+      // Gateway may not be initialized in standalone HTTP test runs
+    }
+
+    return { order: updatedOrder };
   }
 
   /**
@@ -990,6 +1105,9 @@ let dispatchServiceInstance: DispatchService | null = null;
 export function getDispatchService(): DispatchService {
   if (!dispatchServiceInstance) {
     dispatchServiceInstance = new DispatchService();
+    registerCascadeDispatchHandler((orderId) =>
+      dispatchServiceInstance!.dispatchOrderToNearestRiders(orderId)
+    );
   }
   return dispatchServiceInstance;
 }

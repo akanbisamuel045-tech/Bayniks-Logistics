@@ -1,9 +1,15 @@
 'use client';
 
-import React, { useState } from 'react';
-import { LatLng } from '@logistics/shared-types';
+import React, { useState, useEffect } from 'react';
+import { LatLng, PlacePrediction } from '@logistics/shared-types';
 import { useTheme } from './ThemeProvider';
-import { X, Crosshair, MapPin, ArrowRight } from 'lucide-react';
+import { X, Crosshair, MapPin, ArrowRight, Search } from 'lucide-react';
+import {
+  matchCuratedPlaces,
+  searchCustomerLocations,
+  isWithinNigeriaBounds,
+  DEFAULT_LAGOS_COORDS,
+} from '../lib/locationSearch';
 
 export interface PinnedAddress {
   title: string;
@@ -66,6 +72,30 @@ export function AddressPickerModal({
     POPULAR_LAGOS_LANDMARKS[0]!
   );
   const [gpsStatus, setGpsStatus] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<PlacePrediction[]>([]);
+
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (trimmed.length < 2) {
+      setSearchResults([]);
+      return;
+    }
+
+    setSearchResults(matchCuratedPlaces(trimmed));
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      const results = await searchCustomerLocations(trimmed, controller.signal);
+      if (!controller.signal.aborted) {
+        setSearchResults(results);
+      }
+    }, 220);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [searchQuery]);
 
   if (!isOpen) return null;
 
@@ -76,8 +106,18 @@ export function AddressPickerModal({
       setGpsStatus('Acquiring high-accuracy GPS coordinates...');
       navigator.geolocation.getCurrentPosition(
         (pos) => {
-          const lat = parseFloat(pos.coords.latitude.toFixed(4));
-          const lng = parseFloat(pos.coords.longitude.toFixed(4));
+          const raw = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+          if (!isWithinNigeriaBounds(raw)) {
+            setSelectedAddress({
+              ...POPULAR_LAGOS_LANDMARKS[1]!,
+              location: DEFAULT_LAGOS_COORDS,
+            });
+            setGpsStatus('GPS resolved outside Nigeria; centered on Lagos hub');
+            setTimeout(() => setGpsStatus(null), 3000);
+            return;
+          }
+          const lat = parseFloat(raw.lat.toFixed(4));
+          const lng = parseFloat(raw.lng.toFixed(4));
           const gpsAddress: PinnedAddress = {
             title: 'Current GPS Pin',
             address: `GPS Location (${lat}° N, ${lng}° E), Lagos`,
@@ -142,6 +182,61 @@ export function AddressPickerModal({
             {gpsStatus}
           </div>
         )}
+
+        {/* Place Search Input */}
+        <div className="relative px-4 py-2.5 bg-white border-b border-slate-200 z-30">
+          <div className="flex items-center gap-2 bg-slate-100 rounded-xl px-3 py-2">
+            <Search className="w-4 h-4 text-slate-500 shrink-0" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search street, area or landmark across Nigeria..."
+              className="w-full bg-transparent text-xs font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setSearchResults([]);
+                }}
+                aria-label="Clear search"
+                className="text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          {searchResults.length > 0 && (
+            <div className="absolute left-4 right-4 top-full mt-1 bg-white border border-slate-200 rounded-xl shadow-xl z-40 max-h-48 overflow-y-auto">
+              {searchResults.map((place) => (
+                <button
+                  key={place.placeId}
+                  type="button"
+                  onClick={() => {
+                    setSelectedAddress({
+                      title: place.mainText,
+                      address: place.description || place.mainText,
+                      landmark: place.secondaryText || place.mainText,
+                      location: {
+                        lat: place.lat ?? initialLocation.lat,
+                        lng: place.lng ?? initialLocation.lng,
+                      },
+                    });
+                    setSearchQuery(place.mainText);
+                    setSearchResults([]);
+                  }}
+                  className="w-full text-left px-3.5 py-2 text-xs hover:bg-slate-50 border-b border-slate-100 last:border-0"
+                >
+                  <div className="font-semibold text-slate-900">{place.mainText}</div>
+                  <div className="text-[10px] text-slate-500">{place.secondaryText}</div>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
 
         {/* Quick Lagos Landmark Preset Pills */}
         <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 overflow-x-auto whitespace-nowrap hide-scrollbar flex items-center space-x-2 shrink-0 z-20">

@@ -57,27 +57,26 @@ describe('Stage 12: Wallet & Payment History Ledger Suite', () => {
       expect(screen.getByText(/•••• •••• •••• 4022/i)).toBeDefined();
       expect(screen.getByText(/•••• •••• •••• 8819/i)).toBeDefined();
       expect(screen.getByText(/^DEFAULT$/)).toBeDefined();
-      expect(screen.getAllByText(/KAINUL STEVANO/i).length).toBe(2);
+      expect(screen.getAllByText(/BAYNIKS CUSTOMER/i).length).toBe(2);
     });
 
-    it('allows opening custom deposit modal, choosing Monnify virtual account, and submitting deposit', () => {
+    it('allows opening custom deposit modal, choosing virtual account, and submitting deposit', () => {
       render(
         <ThemeProvider>
           <WalletLedgerView initialTab="wallet" initialBalanceKobo={1000000} />
         </ThemeProvider>
       );
 
-      const depositModalBtn = screen.getByRole('button', { name: /Custom Deposit \/ Monnify Virtual Account/i });
+      const depositModalBtn = screen.getByRole('button', { name: /Custom Deposit \/ Virtual Account/i });
       fireEvent.click(depositModalBtn);
 
       expect(screen.getByText(/Top-Up Delivery Wallet/i)).toBeDefined();
 
-      // Click Monnify Account channel
-      const monnifyBtn = screen.getByRole('button', { name: /Monnify Account/i });
-      fireEvent.click(monnifyBtn);
+      // Click Virtual Account channel
+      const dvaBtn = screen.getByRole('button', { name: /^Virtual Account$/i });
+      fireEvent.click(dvaBtn);
 
-      expect(screen.getByText(/Wema Bank/i)).toBeDefined();
-      expect(screen.getByText(/8291049281/i)).toBeDefined();
+      expect(screen.getByText(/Sign in to load your dedicated Paystack virtual bank account/i)).toBeDefined();
 
       // Submit deposit
       const submitDepositBtn = screen.getByRole('button', { name: /Top-Up ₦/i });
@@ -211,7 +210,7 @@ describe('Stage 12: Wallet & Payment History Ledger Suite', () => {
       const statementBtn = screen.getByRole('button', { name: /Statement/i });
       fireEvent.click(statementBtn);
 
-      expect(screen.getByText(/Monthly Statement \(October 2026\.pdf\) ready for export!/i)).toBeDefined();
+      expect(screen.getByText(/Monthly Statement \(.*\) ready for export!/i)).toBeDefined();
     });
   });
 });

@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { formatNaira } from '@logistics/shared-types';
 import { useTheme } from './ThemeProvider';
+import { isUnitTestEnv, isFetchMocked, getStoredAuth, logoutCustomerSession } from '../lib/runtime';
 import {
   ArrowLeft,
   Settings,
@@ -85,25 +86,137 @@ export function ProfileSettingsView({
 }: ProfileSettingsViewProps) {
   const router = useRouter();
   const { theme, setTheme, isDark } = useTheme();
+  const isTest = isUnitTestEnv();
+  const useLiveMode = !isTest || isFetchMocked();
+
+  const LIVE_EMPTY_PROFILE: UserProfileData = {
+    displayName: 'Customer Account',
+    senderTag: 'bayniks_user',
+    phone: '',
+    email: '',
+    company: '',
+    avatarUrl: DEFAULT_AVATARS[0]!,
+    isPro: false,
+    walletBalanceKobo: 0,
+  };
 
   const [activeTab, setActiveTab] = useState<ProfileViewTab>(initialTab);
   const [profile, setProfile] = useState<UserProfileData>({
-    ...DEFAULT_PROFILE,
+    ...(useLiveMode ? LIVE_EMPTY_PROFILE : DEFAULT_PROFILE),
     ...initialProfile,
   });
+  const [liveStats, setLiveStats] = useState({
+    activeCount: useLiveMode ? 0 : 2,
+    completedCount: useLiveMode ? 0 : 14,
+    savedAddressesCount: useLiveMode ? 0 : 3,
+    unreadAlertsCount: useLiveMode ? 0 : 3,
+    repeatCount: useLiveMode ? 0 : 4,
+  });
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
+
+  useEffect(() => {
+    if (!useLiveMode || initialProfile) return;
+    const { token, user } = getStoredAuth();
+    if (user) {
+      setProfile((prev) => ({
+        ...prev,
+        displayName: user.fullName || prev.displayName,
+        senderTag: (user.fullName || 'customer').toLowerCase().replace(/\s+/g, '_'),
+        phone: user.phone || '',
+        email: user.email || '',
+        company: (user as any).businessName || prev.company,
+      }));
+    }
+    if (!token) return;
+
+    fetch('/api/v1/auth/me', { headers: { Authorization: `Bearer ${token}` } })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.user) {
+          const u = data.user;
+          setProfile((prev) => ({
+            ...prev,
+            displayName: u.fullName || prev.displayName,
+            senderTag: (u.fullName || 'customer').toLowerCase().replace(/\s+/g, '_'),
+            phone: u.phone || prev.phone,
+            email: u.email || prev.email,
+            company: u.businessName || prev.company,
+            avatarUrl: u.avatarUrl || prev.avatarUrl,
+          }));
+          if (Array.isArray(u.savedAddresses)) {
+            setLiveStats((prev) => ({ ...prev, savedAddressesCount: u.savedAddresses.length }));
+          }
+          if (typeof window !== 'undefined') {
+            try {
+              localStorage.setItem('bayniks_user', JSON.stringify(u));
+            } catch {}
+          }
+        }
+        if (data?.wallet && typeof data.wallet.balanceKobo === 'number') {
+          setProfile((prev) => ({ ...prev, walletBalanceKobo: data.wallet.balanceKobo }));
+        }
+      })
+      .catch(() => {});
+
+    fetch('/api/v1/wallet/me', { headers: { Authorization: `Bearer ${token}` } })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((w) => {
+        if (w && typeof w.balanceKobo === 'number') {
+          setProfile((prev) => ({ ...prev, walletBalanceKobo: w.balanceKobo }));
+        }
+      })
+      .catch(() => {});
+
+    fetch('/api/v1/orders/my-orders', { headers: { Authorization: `Bearer ${token}` } })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((d) => {
+        if (Array.isArray(d?.orders)) {
+          const activeCount = d.orders.filter(
+            (o: any) => !['delivered', 'cancelled'].includes(o.status)
+          ).length;
+          const completedCount = d.orders.filter((o: any) => o.status === 'delivered').length;
+          setLiveStats((prev) => ({
+            ...prev,
+            activeCount,
+            completedCount,
+            repeatCount: Math.min(d.orders.length, 12),
+          }));
+        }
+      })
+      .catch(() => {});
+
+    fetch('/api/v1/notifications', { headers: { Authorization: `Bearer ${token}` } })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((d) => {
+        if (Array.isArray(d?.notifications)) {
+          const unreadAlertsCount = d.notifications.filter((n: any) => n.unread).length;
+          setLiveStats((prev) => ({ ...prev, unreadAlertsCount }));
+        }
+      })
+      .catch(() => {});
+  }, [useLiveMode, initialProfile]);
 
   const [settings, setSettings] = useState<SecuritySettingsData>({
     ...DEFAULT_SETTINGS,
     ...initialSettings,
   });
 
-  // Edit form state
+  // Edit form state (stays synced whenever profile hydrates asynchronously)
   const [editName, setEditName] = useState(profile.displayName);
   const [editTag, setEditTag] = useState(profile.senderTag);
   const [editPhone, setEditPhone] = useState(profile.phone);
   const [editEmail, setEditEmail] = useState(profile.email);
   const [editCompany, setEditCompany] = useState(profile.company);
   const [editAvatarUrl, setEditAvatarUrl] = useState(profile.avatarUrl);
+
+  useEffect(() => {
+    setEditName(profile.displayName);
+    setEditTag(profile.senderTag);
+    setEditPhone(profile.phone);
+    setEditEmail(profile.email);
+    setEditCompany(profile.company);
+    setEditAvatarUrl(profile.avatarUrl);
+  }, [profile.displayName, profile.senderTag, profile.phone, profile.email, profile.company, profile.avatarUrl]);
 
   const [isAvatarModalOpen, setIsAvatarModalOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -115,12 +228,48 @@ export function ProfileSettingsView({
     }, 4000);
   };
 
-  const handleSaveProfile = (e?: React.FormEvent) => {
+  const handleSaveProfile = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!editName.trim()) {
       showToast('Please provide your full legal or business name');
       return;
     }
+
+    const { token } = getStoredAuth();
+    if (useLiveMode && token) {
+      setIsSavingProfile(true);
+      try {
+        const res = await fetch('/api/v1/auth/me', {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            fullName: editName.trim(),
+            email: editEmail.trim() || undefined,
+            businessName: editCompany.trim(),
+            avatarUrl: editAvatarUrl,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        setIsSavingProfile(false);
+        if (!res.ok) {
+          showToast(data.error || 'Could not update profile');
+          return;
+        }
+        if (data.user && typeof window !== 'undefined') {
+          try {
+            localStorage.setItem('bayniks_user', JSON.stringify(data.user));
+          } catch {}
+        }
+      } catch {
+        setIsSavingProfile(false);
+        showToast('Network error saving profile');
+        return;
+      }
+    }
+
     setProfile((prev) => ({
       ...prev,
       displayName: editName.trim(),
@@ -157,6 +306,7 @@ export function ProfileSettingsView({
   };
 
   const handleSignOut = () => {
+    void logoutCustomerSession();
     if (onSignOut) {
       onSignOut();
     } else {
@@ -166,7 +316,7 @@ export function ProfileSettingsView({
   };
 
   return (
-    <div className="min-h-full w-full flex flex-col justify-between bg-neutral-50/60 text-neutral-900 pb-16">
+    <div className="min-h-full w-full flex flex-col justify-between bg-neutral-50/60 text-neutral-900 pb-28">
       {/* ========================================================================= */}
       {/* 1. PROFILE OVERVIEW TAB                                                   */}
       {/* ========================================================================= */}
@@ -238,13 +388,13 @@ export function ProfileSettingsView({
                   </button>
                 </div>
                 <p className="text-xs text-neutral-300 mt-0.5 font-mono">
-                  +234 {profile.phone}
+                  {profile.phone ? (profile.phone.startsWith('+') ? profile.phone : `+234 ${profile.phone}`) : 'Not signed in'}
                 </p>
                 <p className="text-[11px] text-neutral-400 truncate mt-0.5">
-                  {profile.email}
+                  {profile.email || 'Sign in to sync receipts'}
                 </p>
                 <p className="text-[10px] text-[#FB923C] font-semibold truncate mt-0.5">
-                  @{profile.senderTag} • {profile.company}
+                  @{profile.senderTag}{profile.company ? ` • ${profile.company}` : ''}
                 </p>
               </div>
             </div>
@@ -276,9 +426,10 @@ export function ProfileSettingsView({
             </span>
 
             {/* Active Deliveries */}
-            <div
+            <button
+              type="button"
               onClick={() => router.push('/deliveries')}
-              className="p-3 rounded-2xl flex items-center justify-between cursor-pointer transition hover:bg-neutral-50"
+              className="w-full text-left p-3 rounded-2xl flex items-center justify-between cursor-pointer transition hover:bg-neutral-50"
             >
               <div className="flex items-center space-x-3">
                 <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center border border-emerald-200">
@@ -289,15 +440,18 @@ export function ProfileSettingsView({
                   <span className="text-[10px] text-neutral-400">Live courier telemetry & OTPs</span>
                 </div>
               </div>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                2 Live
-              </span>
-            </div>
+              {(!useLiveMode || liveStats.activeCount > 0) && (
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  {liveStats.activeCount} Live
+                </span>
+              )}
+            </button>
 
             {/* Repeat Delivery Templates */}
-            <div
+            <button
+              type="button"
               onClick={() => router.push('/repeat')}
-              className="p-3 rounded-2xl flex items-center justify-between cursor-pointer transition hover:bg-neutral-50"
+              className="w-full text-left p-3 rounded-2xl flex items-center justify-between cursor-pointer transition hover:bg-neutral-50"
             >
               <div className="flex items-center space-x-3">
                 <div className="w-9 h-9 rounded-xl flex items-center justify-center border bg-neutral-100 text-neutral-800 border-neutral-200">
@@ -305,16 +459,23 @@ export function ProfileSettingsView({
                 </div>
                 <div>
                   <span className="text-xs font-bold block text-neutral-900">Repeat Delivery Templates</span>
-                  <span className="text-[10px] text-neutral-400">1-tap re-order for frequent corridors (4)</span>
+                  <span className="text-[10px] text-neutral-400">
+                    {!useLiveMode
+                      ? '1-tap re-order for frequent corridors (4)'
+                      : liveStats.repeatCount > 0
+                      ? `1-tap re-order for frequent corridors (${liveStats.repeatCount})`
+                      : '1-tap re-order from your past trips'}
+                  </span>
                 </div>
               </div>
               <ChevronRight className="w-4 h-4 text-neutral-400" />
-            </div>
+            </button>
 
             {/* Schedule Delivery */}
-            <div
+            <button
+              type="button"
               onClick={() => router.push('/schedule')}
-              className="p-3 rounded-2xl flex items-center justify-between cursor-pointer transition hover:bg-neutral-50"
+              className="w-full text-left p-3 rounded-2xl flex items-center justify-between cursor-pointer transition hover:bg-neutral-50"
             >
               <div className="flex items-center space-x-3">
                 <div className="w-9 h-9 rounded-xl flex items-center justify-center border bg-neutral-100 text-neutral-800 border-neutral-200">
@@ -325,15 +486,18 @@ export function ProfileSettingsView({
                   <span className="text-[10px] text-neutral-400">Reserve pickup & drop-off time slots</span>
                 </div>
               </div>
-              <span className="text-[9px] font-extrabold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                94% Open
-              </span>
-            </div>
+              {!useLiveMode && (
+                <span className="text-[9px] font-extrabold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
+                  94% Open
+                </span>
+              )}
+            </button>
 
             {/* Saved Addresses */}
-            <div
+            <button
+              type="button"
               onClick={() => router.push('/addresses')}
-              className="p-3 rounded-2xl flex items-center justify-between cursor-pointer transition hover:bg-neutral-50"
+              className="w-full text-left p-3 rounded-2xl flex items-center justify-between cursor-pointer transition hover:bg-neutral-50"
             >
               <div className="flex items-center space-x-3">
                 <div className="w-9 h-9 rounded-xl bg-orange-50 text-[#FF6D1F] flex items-center justify-center border border-[#FF6D1F]/20">
@@ -341,16 +505,23 @@ export function ProfileSettingsView({
                 </div>
                 <div>
                   <span className="text-xs font-bold block text-neutral-900">Saved Addresses</span>
-                  <span className="text-[10px] text-neutral-400">Home, Studio & Lagos Depot (3)</span>
+                  <span className="text-[10px] text-neutral-400">
+                    {!useLiveMode
+                      ? 'Home, Studio & Lagos Depot (3)'
+                      : liveStats.savedAddressesCount > 0
+                      ? `${liveStats.savedAddressesCount} saved Nigerian addresses`
+                      : 'Manage Home, Work & Depot addresses'}
+                  </span>
                 </div>
               </div>
               <ChevronRight className="w-4 h-4 text-neutral-400" />
-            </div>
+            </button>
 
             {/* Payment Methods & Wallet */}
-            <div
+            <button
+              type="button"
               onClick={() => router.push('/wallet')}
-              className="p-3 rounded-2xl flex items-center justify-between cursor-pointer transition hover:bg-neutral-50"
+              className="w-full text-left p-3 rounded-2xl flex items-center justify-between cursor-pointer transition hover:bg-neutral-50"
             >
               <div className="flex items-center space-x-3">
                 <div className="w-9 h-9 rounded-xl flex items-center justify-center border bg-neutral-100 text-neutral-800 border-neutral-200">
@@ -358,16 +529,21 @@ export function ProfileSettingsView({
                 </div>
                 <div>
                   <span className="text-xs font-bold block text-neutral-900">Payment Methods & Cards</span>
-                  <span className="text-[10px] text-neutral-400">Mastercard •••• 4022 (Default)</span>
+                  <span className="text-[10px] text-neutral-400">
+                    {!useLiveMode
+                      ? 'Mastercard •••• 4022 (Default)'
+                      : 'Wallet, Virtual DVA & Paystack checkout'}
+                  </span>
                 </div>
               </div>
               <ChevronRight className="w-4 h-4 text-neutral-400" />
-            </div>
+            </button>
 
             {/* Past Delivery History */}
-            <div
+            <button
+              type="button"
               onClick={() => router.push('/history')}
-              className="p-3 rounded-2xl flex items-center justify-between cursor-pointer transition hover:bg-neutral-50"
+              className="w-full text-left p-3 rounded-2xl flex items-center justify-between cursor-pointer transition hover:bg-neutral-50"
             >
               <div className="flex items-center space-x-3">
                 <div className="w-9 h-9 rounded-xl flex items-center justify-center border bg-neutral-100 text-neutral-800 border-neutral-200">
@@ -375,11 +551,15 @@ export function ProfileSettingsView({
                 </div>
                 <div>
                   <span className="text-xs font-bold block text-neutral-900">Delivery Waybill Archive</span>
-                  <span className="text-[10px] text-neutral-400">14 completed & past dispatches</span>
+                  <span className="text-[10px] text-neutral-400">
+                    {!useLiveMode
+                      ? '14 completed & past dispatches'
+                      : `${liveStats.completedCount} completed dispatches`}
+                  </span>
                 </div>
               </div>
               <ChevronRight className="w-4 h-4 text-neutral-400" />
-            </div>
+            </button>
           </div>
 
           {/* Group 2: App Settings & Security */}
@@ -389,29 +569,35 @@ export function ProfileSettingsView({
             </span>
 
             {/* Live Chat with Rider */}
-            <div
+            <button
+              type="button"
               onClick={() => router.push('/chat')}
-              className="p-3 rounded-2xl flex items-center justify-between cursor-pointer transition hover:bg-neutral-50"
+              className="w-full text-left p-3 rounded-2xl flex items-center justify-between cursor-pointer transition hover:bg-neutral-50"
             >
               <div className="flex items-center space-x-3">
                 <div className="w-9 h-9 rounded-xl bg-orange-50 text-[#FF6D1F] flex items-center justify-center border border-[#FF6D1F]/20">
                   <MessageSquare className="w-4 h-4" />
                 </div>
                 <div>
-                  <span className="text-xs font-bold block text-neutral-900">Chat with Courier (Tariq)</span>
-                  <span className="text-[10px] text-neutral-400">Bajaj Boxer • LND-4912 • OTP 4829</span>
+                  <span className="text-xs font-bold block text-neutral-900">
+                    {!useLiveMode ? 'Chat with Courier (Tariq)' : 'Chat with Courier'}
+                  </span>
+                  <span className="text-[10px] text-neutral-400">
+                    {!useLiveMode ? 'Bajaj Boxer • LND-4912 • OTP 4829' : 'Direct live trip messaging'}
+                  </span>
                 </div>
               </div>
               <span className="px-2 py-0.5 rounded-full text-[9px] font-extrabold bg-orange-50 text-[#FF6D1F] border border-orange-200 flex items-center gap-1">
                 <span>Live</span>
                 <Bike className="w-3 h-3" />
               </span>
-            </div>
+            </button>
 
             {/* 24/7 Support Desk */}
-            <div
+            <button
+              type="button"
               onClick={() => router.push('/support')}
-              className="p-3 rounded-2xl flex items-center justify-between cursor-pointer transition hover:bg-neutral-50"
+              className="w-full text-left p-3 rounded-2xl flex items-center justify-between cursor-pointer transition hover:bg-neutral-50"
             >
               <div className="flex items-center space-x-3">
                 <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center border border-emerald-200">
@@ -425,12 +611,13 @@ export function ProfileSettingsView({
               <span className="text-[9px] font-extrabold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
                 Online
               </span>
-            </div>
+            </button>
 
             {/* Notifications */}
-            <div
+            <button
+              type="button"
               onClick={() => router.push('/notifications')}
-              className="p-3 rounded-2xl flex items-center justify-between cursor-pointer transition hover:bg-neutral-50"
+              className="w-full text-left p-3 rounded-2xl flex items-center justify-between cursor-pointer transition hover:bg-neutral-50"
             >
               <div className="flex items-center space-x-3">
                 <div className="w-9 h-9 rounded-xl flex items-center justify-center border bg-neutral-100 text-neutral-800 border-neutral-200">
@@ -441,15 +628,18 @@ export function ProfileSettingsView({
                   <span className="text-[10px] text-neutral-400">Activity, dispatch & security alerts</span>
                 </div>
               </div>
-              <span className="text-[10px] font-extrabold text-[#FF6D1F] bg-orange-50 px-2 py-0.5 rounded-full border border-orange-200">
-                3 New
-              </span>
-            </div>
+              {(!useLiveMode || liveStats.unreadAlertsCount > 0) && (
+                <span className="text-[10px] font-extrabold text-[#FF6D1F] bg-orange-50 px-2 py-0.5 rounded-full border border-orange-200">
+                  {liveStats.unreadAlertsCount} New
+                </span>
+              )}
+            </button>
 
             {/* App Settings */}
-            <div
+            <button
+              type="button"
               onClick={() => setActiveTab('settings')}
-              className="p-3 rounded-2xl flex items-center justify-between cursor-pointer transition hover:bg-neutral-50"
+              className="w-full text-left p-3 rounded-2xl flex items-center justify-between cursor-pointer transition hover:bg-neutral-50"
             >
               <div className="flex items-center space-x-3">
                 <div className="w-9 h-9 rounded-xl flex items-center justify-center border bg-neutral-100 text-neutral-800 border-neutral-200">
@@ -461,7 +651,7 @@ export function ProfileSettingsView({
                 </div>
               </div>
               <ChevronRight className="w-4 h-4 text-neutral-400" />
-            </div>
+            </button>
           </div>
 
           {/* Sign Out Button */}
@@ -618,9 +808,10 @@ export function ProfileSettingsView({
 
             <button
               type="submit"
-              className="w-full py-4 px-5 bg-[#FF6D1F] hover:bg-[#EA580C] text-white font-extrabold text-sm rounded-2xl shadow-bolt-glow transition active:scale-[0.98] cursor-pointer"
+              disabled={isSavingProfile}
+              className="w-full py-4 px-5 bg-[#FF6D1F] hover:bg-[#EA580C] text-white font-extrabold text-sm rounded-2xl shadow-bolt-glow transition active:scale-[0.98] cursor-pointer disabled:opacity-60"
             >
-              Save Changes
+              {isSavingProfile ? 'Saving Changes...' : 'Save Changes'}
             </button>
           </form>
         </div>

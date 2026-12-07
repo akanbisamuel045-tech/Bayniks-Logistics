@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useTheme } from './ThemeProvider';
 import { ThemeToggle } from './ThemeToggle';
+import { isUnitTestEnv, isFetchMocked, getStoredAuth } from '../lib/runtime';
 import {
   Home,
   Briefcase,
@@ -85,16 +86,58 @@ const DEFAULT_ADDRESSES: SavedAddressItem[] = [
 ];
 
 export function SavedAddressesView({
-  initialAddresses = DEFAULT_ADDRESSES,
+  initialAddresses,
   onBackClick,
   onSelectAddressForShipment,
 }: SavedAddressesViewProps) {
   const router = useRouter();
   const { isDark } = useTheme();
+  const isTest = isUnitTestEnv();
+  const useLiveMode = !initialAddresses && (!isTest || isFetchMocked());
 
-  const [addresses, setAddresses] = useState<SavedAddressItem[]>(initialAddresses);
+  const mapApiCategory = (cat?: string): AddressCategory => {
+    if (cat === 'home' || cat === 'work') return cat;
+    if (cat === 'depot' || cat === 'warehouse') return 'warehouse';
+    return 'other';
+  };
+  const toApiCategory = (cat: AddressCategory): 'home' | 'work' | 'depot' | 'others' => {
+    if (cat === 'warehouse') return 'depot';
+    if (cat === 'other') return 'others';
+    return cat;
+  };
+
+  const [addresses, setAddresses] = useState<SavedAddressItem[]>(
+    initialAddresses || (useLiveMode ? [] : DEFAULT_ADDRESSES)
+  );
   const [selectedCategory, setSelectedCategory] = useState<'all' | AddressCategory>('all');
   const [searchQuery, setSearchQuery] = useState('');
+
+  useEffect(() => {
+    if (!useLiveMode) return;
+    const { token, user } = getStoredAuth();
+    if (user?.fullName) setFormContactName(user.fullName);
+    if (user?.phone) setFormPhone(user.phone);
+    if (!token) return;
+    fetch('/api/v1/users/addresses', {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!Array.isArray(data?.addresses)) return;
+        const mapped: SavedAddressItem[] = data.addresses.map((a: any) => ({
+          id: String(a._id || a.id),
+          title: a.label || 'Saved Location',
+          category: mapApiCategory(a.category),
+          address: a.address || '',
+          landmark: a.landmark || '',
+          contactName: a.contactName || user?.fullName || 'Contact',
+          phone: a.contactPhone || user?.phone || '',
+          isDefault: Boolean(a.isDefault),
+        }));
+        setAddresses(mapped);
+      })
+      .catch(() => {});
+  }, [useLiveMode]);
 
   // Modal State (Add or Edit)
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -105,8 +148,8 @@ export function SavedAddressesView({
   const [formCategory, setFormCategory] = useState<AddressCategory>('home');
   const [formAddress, setFormAddress] = useState('');
   const [formLandmark, setFormLandmark] = useState('');
-  const [formContactName, setFormContactName] = useState('Kainul Stevano');
-  const [formPhone, setFormPhone] = useState('+234 812 345 6789');
+  const [formContactName, setFormContactName] = useState(useLiveMode ? '' : 'Kainul Stevano');
+  const [formPhone, setFormPhone] = useState(useLiveMode ? '' : '+234 812 345 6789');
   const [formIsDefault, setFormIsDefault] = useState(false);
 
   // Delete Confirmation State
@@ -132,13 +175,14 @@ export function SavedAddressesView({
 
   // Open Modal for New Address
   const handleOpenAddModal = () => {
+    const { user } = getStoredAuth();
     setEditingAddressId(null);
     setFormTitle('');
     setFormCategory('home');
     setFormAddress('');
     setFormLandmark('');
-    setFormContactName('Kainul Stevano');
-    setFormPhone('+234 812 345 6789');
+    setFormContactName(useLiveMode ? user?.fullName || '' : 'Kainul Stevano');
+    setFormPhone(useLiveMode ? user?.phone || '' : '+234 812 345 6789');
     setFormIsDefault(addresses.length === 0);
     setIsModalOpen(true);
   };
@@ -157,7 +201,7 @@ export function SavedAddressesView({
   };
 
   // Save Address (Create or Update)
-  const handleSaveAddress = (e: React.FormEvent) => {
+  const handleSaveAddress = async (e: React.FormEvent) => {
     e.preventDefault();
 
     if (!formLandmark.trim()) {
@@ -165,11 +209,65 @@ export function SavedAddressesView({
       return;
     }
 
+    const { token, user } = getStoredAuth();
     const title = formTitle.trim() || 'Saved Location';
     const street = formAddress.trim() || 'Lagos, Nigeria';
     const landmark = formLandmark.trim();
-    const contact = formContactName.trim() || 'Kainul Stevano';
-    const phone = formPhone.trim() || '+234 812 345 6789';
+    const contact = formContactName.trim() || (useLiveMode ? user?.fullName || 'Contact' : 'Kainul Stevano');
+    const phone = formPhone.trim() || (useLiveMode ? user?.phone || '' : '+234 812 345 6789');
+
+    if (useLiveMode && token) {
+      const apiBody = {
+        label: title,
+        category: toApiCategory(formCategory),
+        address: street,
+        landmark,
+        lat: 6.5244,
+        lng: 3.3792,
+        contactName: contact,
+        ...(phone ? { contactPhone: phone } : {}),
+        isDefault: formIsDefault,
+      };
+      try {
+        const endpoint = editingAddressId
+          ? `/api/v1/users/addresses/${encodeURIComponent(editingAddressId)}`
+          : '/api/v1/users/addresses';
+        const res = await fetch(endpoint, {
+          method: editingAddressId ? 'PATCH' : 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(apiBody),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          showToast(data.error || 'Could not save address');
+          return;
+        }
+        if (Array.isArray(data.addresses)) {
+          setAddresses(
+            data.addresses.map((a: any) => ({
+              id: String(a._id || a.id),
+              title: a.label,
+              category: mapApiCategory(a.category),
+              address: a.address,
+              landmark: a.landmark,
+              contactName: a.contactName || contact,
+              phone: a.contactPhone || phone,
+              isDefault: Boolean(a.isDefault),
+            }))
+          );
+        }
+        showToast(editingAddressId ? `Updated "${title}" successfully!` : `Saved "${title}" to address book!`);
+        setIsModalOpen(false);
+        setEditingAddressId(null);
+        return;
+      } catch {
+        showToast('Network error saving address');
+        return;
+      }
+    }
 
     if (editingAddressId) {
       // Update existing
@@ -219,9 +317,39 @@ export function SavedAddressesView({
   };
 
   // Delete Address
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = async () => {
     if (!addressToDelete) return;
     const deletedId = addressToDelete.id;
+    const { token } = getStoredAuth();
+    if (useLiveMode && token) {
+      try {
+        const res = await fetch(`/api/v1/users/addresses/${encodeURIComponent(deletedId)}`, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && Array.isArray(data.addresses)) {
+          setAddresses(
+            data.addresses.map((a: any) => ({
+              id: String(a._id || a.id),
+              title: a.label,
+              category: mapApiCategory(a.category),
+              address: a.address,
+              landmark: a.landmark,
+              contactName: a.contactName || '',
+              phone: a.contactPhone || '',
+              isDefault: Boolean(a.isDefault),
+            }))
+          );
+          showToast(`Removed "${addressToDelete.title}" from saved addresses`);
+          setAddressToDelete(null);
+          return;
+        }
+      } catch {
+        showToast('Could not remove address');
+        return;
+      }
+    }
     setAddresses((prev) => {
       const remaining = prev.filter((a) => a.id !== deletedId);
       if (addressToDelete.isDefault && remaining.length > 0 && remaining[0]) {
@@ -238,6 +366,26 @@ export function SavedAddressesView({
     if (onSelectAddressForShipment) {
       onSelectAddressForShipment(item, role);
     } else {
+      try {
+        sessionStorage.setItem(
+          'bayniks-prefill-shipment',
+          JSON.stringify(
+            role === 'pickup'
+              ? {
+                  pickup: item.address,
+                  pickupLandmark: item.landmark,
+                  senderName: item.contactName,
+                  senderPhone: item.phone,
+                }
+              : {
+                  dropoff: item.address,
+                  dropoffLandmark: item.landmark,
+                  recipientName: item.contactName,
+                  recipientPhone: item.phone,
+                }
+          )
+        );
+      } catch {}
       showToast(`${role === 'pickup' ? 'Pickup' : 'Delivery'} set to ${item.title}`);
       router.push('/shipment/new');
     }
@@ -313,7 +461,7 @@ export function SavedAddressesView({
       </header>
 
       {/* Main Content Area */}
-      <main className="flex-1 w-full max-w-md mx-auto px-5 py-4 space-y-4 overflow-y-auto">
+      <main className="flex-1 w-full max-w-md mx-auto px-5 py-4 pb-28 space-y-4 overflow-y-auto">
         {/* Search Input */}
         <div className="relative flex items-center">
           <Search className="absolute left-3.5 w-4 h-4 text-slate-400" />

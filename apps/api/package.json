@@ -18,6 +18,7 @@
     "@logistics/shared-types": "*",
     "@socket.io/redis-adapter": "^8.3.0",
     "bcryptjs": "^2.4.3",
+    "bullmq": "^6.7.13",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",

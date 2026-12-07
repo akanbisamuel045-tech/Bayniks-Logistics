@@ -349,6 +349,11 @@ riderRouter.get(
         days: Array<{ day: string; tripsCompleted: number; tripsTotal: number; hoursLabel: string; hoursMinutes: number }>;
       }> = [];
 
+      const fmtMD = (d: Date) =>
+        `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      const fmtDM = (d: Date) =>
+        `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}`;
+
       const now = new Date();
       for (let w = 3; w >= 0; w--) {
         const weekEnd = new Date(now);
@@ -357,11 +362,6 @@ riderRouter.get(
         const weekStart = new Date(weekEnd);
         weekStart.setHours(0, 0, 0, 0);
         weekStart.setDate(weekEnd.getDate() - 6);
-
-        const fmtMD = (d: Date) =>
-          `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-        const fmtDM = (d: Date) =>
-          `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}`;
 
         const weekOrders = recentOrders.filter((o: any) => {
           const ts = new Date(o.deliveredAt || o.createdAt).getTime();
@@ -503,14 +503,112 @@ riderRouter.get(
         });
       }
 
+      // 3b. Build rolling Daily & Monthly earnings periods from MongoDB delivered orders
+      const deliveredRecentOrders = (recentOrders as any[]).filter((o) => o.status === 'delivered');
+      const dailyPeriods = Array.from({ length: 3 }, (_, idx) => {
+        const offsetDays = 2 - idx;
+        const targetDay = new Date(startOfDay);
+        targetDay.setDate(startOfDay.getDate() - offsetDays);
+        const dayBars = Array.from({ length: 3 }, (__, bIdx) => {
+          const bDate = new Date(targetDay);
+          bDate.setDate(targetDay.getDate() - (2 - bIdx));
+          const bStart = new Date(bDate);
+          bStart.setHours(0, 0, 0, 0);
+          const bEnd = new Date(bDate);
+          bEnd.setHours(23, 59, 59, 999);
+          const ordersOnDate = deliveredRecentOrders.filter((o) => {
+            const ts = new Date(o.deliveredAt || o.createdAt).getTime();
+            return ts >= bStart.getTime() && ts <= bEnd.getTime();
+          });
+          const totalNaira = ordersOnDate.reduce((s, o) => s + Math.round((o.totalFareKobo || 0) / 100), 0);
+          const expensesNaira = ordersOnDate.reduce((s, o) => s + Math.round((o.platformCommissionKobo || 0) / 100), 0);
+          return {
+            label: bIdx === 2 && offsetDays === 0 ? 'Today' : bIdx === 2 && offsetDays === 1 ? 'Yesterday' : fmtMD(bDate),
+            showTick: true,
+            totalNaira,
+            expensesNaira,
+            netNaira: Math.max(0, totalNaira - expensesNaira),
+          };
+        });
+        const sel = dayBars[2]!;
+        return {
+          id: offsetDays === 0 ? 'live-d-today' : offsetDays === 1 ? 'live-d-yesterday' : `live-d-${offsetDays}`,
+          label: offsetDays === 0 ? 'Today' : offsetDays === 1 ? 'Yesterday' : fmtMD(targetDay),
+          totalNaira: sel.totalNaira,
+          expensesNaira: sel.expensesNaira,
+          netNaira: sel.netNaira,
+          yMaxNaira: Math.max(10000, Math.ceil(Math.max(...dayBars.map((b) => b.totalNaira), 10000) / 5000) * 5000),
+          bars: dayBars,
+        };
+      });
+
+      const currentMonthOrders = deliveredRecentOrders.filter((o) => {
+        const dt = new Date(o.deliveredAt || o.createdAt);
+        return dt.getMonth() === now.getMonth() && dt.getFullYear() === now.getFullYear();
+      });
+      const daysInCurrentMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+      const monthlyShowTicks = new Set([1, 5, 10, 15, 20, 25, daysInCurrentMonth]);
+      const monthBars = Array.from({ length: daysInCurrentMonth }, (_, dIdx) => {
+        const dayNum = dIdx + 1;
+        const ordersForDay = currentMonthOrders.filter(
+          (o) => new Date(o.deliveredAt || o.createdAt).getDate() === dayNum
+        );
+        const totalNaira = ordersForDay.reduce((s, o) => s + Math.round((o.totalFareKobo || 0) / 100), 0);
+        const expensesNaira = ordersForDay.reduce((s, o) => s + Math.round((o.platformCommissionKobo || 0) / 100), 0);
+        return {
+          label: `${dayNum}`,
+          showTick: monthlyShowTicks.has(dayNum),
+          totalNaira,
+          expensesNaira,
+          netNaira: Math.max(0, totalNaira - expensesNaira),
+        };
+      });
+      const monthTotalNaira = monthBars.reduce((s, b) => s + b.totalNaira, 0);
+      const monthExpensesNaira = monthBars.reduce((s, b) => s + b.expensesNaira, 0);
+      const monthlyPeriods = [
+        {
+          id: 'live-m-this',
+          label: 'This month',
+          totalNaira: monthTotalNaira,
+          expensesNaira: monthExpensesNaira,
+          netNaira: Math.max(0, monthTotalNaira - monthExpensesNaira),
+          yMaxNaira: Math.max(10000, Math.ceil(Math.max(...monthBars.map((b) => b.totalNaira), 10000) / 5000) * 5000),
+          bars: monthBars,
+        },
+      ];
+
+      const todayBreakdown = {
+        baseFaresKobo: completedOrders.reduce((s: number, o: any) => s + (o.baseFareKobo || o.riderEarningKobo || 0), 0),
+        distancePayKobo: completedOrders.reduce((s: number, o: any) => s + (o.distanceFareKobo || 0), 0),
+        surgeKobo: completedOrders.reduce((s: number, o: any) => s + (o.surgeFareKobo || 0), 0),
+        tipsKobo: completedOrders.reduce((s: number, o: any) => s + (o.tipKobo || 0), 0),
+      };
+
+      const nextMonday = new Date(now);
+      const daysUntilMon = (8 - now.getDay()) % 7 || 7;
+      nextMonday.setDate(now.getDate() + daysUntilMon);
+      const nextWeeklyPayoutLabel = nextMonday.toLocaleDateString('en-NG', {
+        day: 'numeric',
+        month: 'long',
+      });
+
       const resolvedBank = profile?.bankDetails?.accountNumber
         ? profile.bankDetails
         : {
-            bankCode: '058',
-            bankName: 'Guaranty Trust Bank (GTB)',
-            accountNumber: '0123****89',
-            accountName: userRecord?.fullName || req.user?.phone || 'Verified Courier',
+            bankCode: profile?.bankDetails?.bankCode || '058',
+            bankName: profile?.bankDetails?.bankName || 'Select Bank',
+            accountNumber: '',
+            accountName: userRecord?.fullName || req.user?.phone || '',
           };
+
+      const formattedRecentPayouts = (recentPayouts as any[]).map((p) => ({
+        payoutId: p.payoutId || p._id?.toString(),
+        bankName: p.bankName || `Bank ${p.bankCode}`,
+        accountNumber: p.accountNumber,
+        amountKobo: p.amountKobo,
+        status: p.status,
+        createdAt: p.createdAt ? new Date(p.createdAt).toISOString() : new Date().toISOString(),
+      }));
 
       const resolvedVehicles =
         profile?.vehicles && profile.vehicles.length > 0
@@ -546,6 +644,16 @@ riderRouter.get(
         },
         settledTrips,
         earningsPeriods,
+        dailyPeriods,
+        monthlyPeriods,
+        todayBreakdown,
+        balanceSummary: {
+          startingKobo: Math.max(0, balanceKobo - todayEarningsKobo),
+          changeKobo: todayEarningsKobo,
+          endingKobo: balanceKobo,
+          nextWeeklyPayoutLabel,
+        },
+        recentPayouts: formattedRecentPayouts,
         activityWeeks,
         recentHistory,
         notifications,

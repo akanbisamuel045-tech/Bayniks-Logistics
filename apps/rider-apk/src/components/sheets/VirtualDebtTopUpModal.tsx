@@ -21,7 +21,7 @@ export const VirtualDebtTopUpModal: React.FC<VirtualDebtTopUpModalProps> = ({
   currentBalanceKobo,
   onTopUpSuccess,
 }) => {
-  const { initializePaystackTopUp, showToast } = useRiderStore();
+  const { initializePaystackTopUp, showToast, simulationMode } = useRiderStore();
   const isNegative = currentBalanceKobo < 0;
   const currentDebtKobo = isNegative ? Math.abs(currentBalanceKobo) : 0;
   const fullDebtNaira = Math.max(1000, Math.ceil(currentDebtKobo / 100));
@@ -32,6 +32,8 @@ export const VirtualDebtTopUpModal: React.FC<VirtualDebtTopUpModalProps> = ({
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [isSuccess, setIsSuccess] = useState<boolean>(false);
   const [paymentRef, setPaymentRef] = useState<string | null>(null);
+  const [checkoutUrl, setCheckoutUrl] = useState<string | null>(null);
+  const [awaitingCheckout, setAwaitingCheckout] = useState<boolean>(false);
 
   if (!isOpen) return null;
 
@@ -65,15 +67,51 @@ export const VirtualDebtTopUpModal: React.FC<VirtualDebtTopUpModalProps> = ({
       }
 
       setPaymentRef(init.reference || null);
-      playMissionAcceptChime();
+      if (init.authorizationUrl && !simulationMode) {
+        setCheckoutUrl(init.authorizationUrl);
+        setAwaitingCheckout(true);
+        if (typeof window !== 'undefined' && typeof window.open === 'function') {
+          try {
+            window.open(init.authorizationUrl, '_blank', 'noopener,noreferrer');
+          } catch {
+            // Safe fallback link stays visible in modal
+          }
+        }
+      }
+
       await onTopUpSuccess(amountKobo, init.reference);
-      setIsSuccess(true);
-      setTimeout(() => {
-        setIsSuccess(false);
+
+      if (simulationMode) {
+        playMissionAcceptChime();
+        setIsSuccess(true);
+        setTimeout(() => {
+          setIsSuccess(false);
+          setIsProcessing(false);
+          onClose();
+        }, 1000);
+      } else {
         setIsProcessing(false);
-        onClose();
-      }, 1000);
+      }
     } catch {
+      setIsProcessing(false);
+    }
+  };
+
+  const handleRefreshAfterPay = async () => {
+    setIsProcessing(true);
+    try {
+      await onTopUpSuccess(topUpAmountNaira * 100, paymentRef || undefined);
+      const updated = useRiderStore.getState();
+      if (!updated.isDebtLocked && updated.walletBalanceKobo >= 0) {
+        setAwaitingCheckout(false);
+        setCheckoutUrl(null);
+        setIsSuccess(true);
+        setTimeout(() => {
+          setIsSuccess(false);
+          onClose();
+        }, 900);
+      }
+    } finally {
       setIsProcessing(false);
     }
   };
@@ -205,6 +243,37 @@ export const VirtualDebtTopUpModal: React.FC<VirtualDebtTopUpModalProps> = ({
               Total: ₦{topUpAmountNaira.toLocaleString('en-NG')}
             </span>
           </div>
+
+          {awaitingCheckout && checkoutUrl && !isSuccess && (
+            <div
+              data-testid="paystack-awaiting-panel"
+              className="p-3 rounded-xl bg-zinc-50 border border-zinc-200 space-y-2 text-xs"
+            >
+              <div className="font-bold text-zinc-900">
+                Complete payment on Paystack ({paymentRef || 'Checkout ready'})
+              </div>
+              <div className="flex items-center gap-2">
+                <a
+                  href={checkoutUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="paystack-checkout-anchor"
+                  className="flex-1 py-2 px-3 rounded-lg bg-[#FF5722] text-white text-center font-bold"
+                >
+                  Open Paystack Page
+                </a>
+                <button
+                  type="button"
+                  onClick={handleRefreshAfterPay}
+                  disabled={isProcessing}
+                  data-testid="btn-refresh-debt-balance"
+                  className="flex-1 py-2 px-3 rounded-lg bg-[#18181B] text-white font-bold"
+                >
+                  Refresh Balance
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Action Trigger */}
           <button

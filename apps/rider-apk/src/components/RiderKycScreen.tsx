@@ -44,6 +44,8 @@ export const RiderKycScreen: React.FC<RiderKycScreenProps> = ({ onBack, onComple
     kycStatus,
     kycRejectionReason,
     kycDocuments,
+    authToken,
+    uploadImage,
     submitKyc,
     setKycStatus,
     updateKycDocuments,
@@ -83,8 +85,8 @@ export const RiderKycScreen: React.FC<RiderKycScreenProps> = ({ onBack, onComple
 
   const [billingType, setBillingType] = useState('Person');
   const [bankHolderName, setBankHolderName] = useState(kycDocuments.nextOfKinName || '');
-  const [bankAccountNumber, setBankAccountNumber] = useState('0148298291');
-  const [bankName, setBankName] = useState('Guaranty Trust Bank');
+  const [bankAccountNumber, setBankAccountNumber] = useState(simulationMode ? '0148298291' : '');
+  const [bankName, setBankName] = useState(simulationMode ? 'Guaranty Trust Bank' : '');
   const [nextOfKinNameRel, setNextOfKinNameRel] = useState(kycDocuments.nextOfKinName ? `${kycDocuments.nextOfKinName}: Brother` : '');
   const [nextOfKinPhone, setNextOfKinPhone] = useState(kycDocuments.nextOfKinPhone || '');
   const [address, setAddress] = useState(kycDocuments.residentialAddress || '');
@@ -99,32 +101,52 @@ export const RiderKycScreen: React.FC<RiderKycScreenProps> = ({ onBack, onComple
   const [hackneyUploaded, setHackneyUploaded] = useState(kycStatus === 'approved');
 
   const [isCompressing, setIsCompressing] = useState(false);
+  const [kycSubmitError, setKycSubmitError] = useState<string | null>(null);
   const kycFileInputRef = useRef<HTMLInputElement | null>(null);
   const pendingDocTypeRef = useRef<string>('nin');
 
-  const markDocUploaded = (docType: string, dataUrl?: string, byteSize?: number) => {
+  const markDocUploaded = async (docType: string, dataUrl?: string, byteSize?: number) => {
+    setKycSubmitError(null);
+    let storedUrl = dataUrl;
+
+    if (dataUrl && !simulationMode && authToken) {
+      const uploaded = await uploadImage({
+        dataUrl,
+        filename: `kyc-${docType}.jpg`,
+        folder: 'kyc',
+      });
+      if (!uploaded.success || !uploaded.url) {
+        const errMsg = uploaded.error || 'Document upload failed. Please check connection and retry.';
+        playErrorChime();
+        setKycSubmitError(errMsg);
+        showToast(errMsg);
+        return;
+      }
+      storedUrl = uploaded.url;
+    }
+
     if (docType === 'nin') {
       setNinUploaded(true);
-      if (dataUrl) updateKycDocuments({ licensePhotoUrl: dataUrl });
+      if (storedUrl) updateKycDocuments({ licensePhotoUrl: storedUrl, ridersCardDocumentUrl: storedUrl });
     }
     if (docType === 'photo') {
       setPhotoUploaded(true);
-      if (dataUrl) updateKycDocuments({ passportPhotoUrl: dataUrl });
+      if (storedUrl) updateKycDocuments({ passportPhotoUrl: storedUrl, vehiclePhotoUrl: storedUrl });
     }
     if (docType === 'riders_card') {
       setRidersCardUploaded(true);
-      if (dataUrl) updateKycDocuments({ licensePhotoUrl: dataUrl });
+      if (storedUrl) updateKycDocuments({ licensePhotoUrl: storedUrl, ridersCardDocumentUrl: storedUrl });
     }
     if (docType === 'exterior') {
       setExteriorUploaded(true);
-      if (dataUrl) updateKycDocuments({ passportPhotoUrl: dataUrl });
+      if (storedUrl) updateKycDocuments({ passportPhotoUrl: storedUrl, vehiclePhotoUrl: storedUrl });
     }
     if (docType === 'autogenius') setAutogeniusUploaded(true);
     if (docType === 'lasdri') setLasdriUploaded(true);
     if (docType === 'hackney') setHackneyUploaded(true);
 
     const kb = byteSize ? `${Math.max(1, Math.round(byteSize / 1024))}KB` : 'Verified';
-    showToast(`Document uploaded & verified (${kb})`);
+    showToast(`Document uploaded (${kb})`);
     setActiveModal(null);
   };
 
@@ -132,11 +154,15 @@ export const RiderKycScreen: React.FC<RiderKycScreenProps> = ({ onBack, onComple
     const file = e.target.files?.[0];
     if (!file) return;
     setIsCompressing(true);
+    setKycSubmitError(null);
     try {
       const compressed = await compressPodPhotoUnder300KB(file);
-      markDocUploaded(pendingDocTypeRef.current, compressed.dataUrl, compressed.byteSize);
-    } catch {
-      showToast('Could not compress selected document image');
+      await markDocUploaded(pendingDocTypeRef.current, compressed.dataUrl, compressed.byteSize);
+    } catch (err: any) {
+      playErrorChime();
+      const msg = err?.message || 'Could not compress selected document image';
+      setKycSubmitError(msg);
+      showToast(msg);
     } finally {
       setIsCompressing(false);
       if (kycFileInputRef.current) kycFileInputRef.current.value = '';
@@ -146,12 +172,13 @@ export const RiderKycScreen: React.FC<RiderKycScreenProps> = ({ onBack, onComple
   // Document Upload handler: uses native Capacitor Camera on Android/iOS, file picker on desktop/mobile web, and canvas fallback in JSDOM tests
   const handleFileUpload = async (docType: string) => {
     playKeypadChime();
+    setKycSubmitError(null);
     pendingDocTypeRef.current = docType;
     setIsCompressing(true);
     try {
       const nativePhoto = await captureNativeCameraPhoto('prompt');
       if (nativePhoto) {
-        markDocUploaded(docType, nativePhoto.dataUrl, nativePhoto.byteSize);
+        await markDocUploaded(docType, nativePhoto.dataUrl, nativePhoto.byteSize);
         return;
       }
 
@@ -172,9 +199,16 @@ export const RiderKycScreen: React.FC<RiderKycScreenProps> = ({ onBack, onComple
       }
       const rawDataUrl = dummyCanvas.toDataURL('image/jpeg', 0.9);
       const compressed = await compressPodPhotoUnder300KB(rawDataUrl);
-      markDocUploaded(docType, compressed.dataUrl, compressed.byteSize);
-    } catch {
-      markDocUploaded(docType);
+      await markDocUploaded(docType, compressed.dataUrl, compressed.byteSize);
+    } catch (err: any) {
+      if (simulationMode) {
+        await markDocUploaded(docType);
+      } else {
+        playErrorChime();
+        const msg = err?.message || 'Unable to process document image';
+        setKycSubmitError(msg);
+        showToast(msg);
+      }
     } finally {
       setIsCompressing(false);
     }
@@ -195,19 +229,47 @@ export const RiderKycScreen: React.FC<RiderKycScreenProps> = ({ onBack, onComple
 
   const handleSubmitAll = async () => {
     playKeypadChime();
-    try {
-      await submitKyc({
-        nin: nin || '28491029481',
-        dateOfBirth: dob || '1995-04-12',
-        residentialAddress: address || '14 Commercial Ave, Yaba, Lagos',
-        nextOfKinName: `${firstName} ${lastName}`.trim() || 'Abiola Adeleke',
-        nextOfKinPhone: nextOfKinPhone || '+2348034567890',
-        vehicleType: 'bike',
-        plateNumber: plateNumber || 'KJA-824-XY',
-        lasdriNumber: 'LSD-2024-84910',
-        ridersCardNumber: 'RC-LAG-98214',
-      });
-    } catch {}
+    setKycSubmitError(null);
+
+    if (!simulationMode) {
+      if (!plateNumber.trim()) {
+        const msg = 'Vehicle plate number (e.g. KJA-101-AA) is required';
+        playErrorChime();
+        setKycSubmitError(msg);
+        showToast(msg);
+        return;
+      }
+      if (!ridersCardUploaded && !ninUploaded && !kycDocuments.ridersCardDocumentUrl && !kycDocuments.licensePhotoUrl) {
+        const msg = 'Upload your Rider Card or NIN document photo before submitting.';
+        playErrorChime();
+        setKycSubmitError(msg);
+        showToast(msg);
+        return;
+      }
+    }
+
+    const result = await submitKyc({
+      nin: nin.trim() || (simulationMode ? '28491029481' : ''),
+      dateOfBirth: dob || (simulationMode ? '1995-04-12' : ''),
+      residentialAddress: address.trim() || (simulationMode ? '14 Commercial Ave, Yaba, Lagos' : ''),
+      nextOfKinName: `${firstName} ${lastName}`.trim() || (simulationMode ? 'Abiola Adeleke' : ''),
+      nextOfKinPhone: nextOfKinPhone.trim() || (simulationMode ? '+2348034567890' : ''),
+      vehicleType: 'bike',
+      plateNumber: plateNumber.trim() || (simulationMode ? 'KJA-824-XY' : ''),
+      lasdriNumber: kycDocuments.lasdriNumber || (simulationMode ? 'LSD-2024-84910' : ''),
+      ridersCardNumber:
+        kycDocuments.ridersCardNumber ||
+        nin.trim() ||
+        (simulationMode ? 'RC-LAG-98214' : 'RC-RIDER-001'),
+    });
+
+    if (!result.success) {
+      const errMsg = result.error || 'Registration submission failed. Please review your details.';
+      playErrorChime();
+      setKycSubmitError(errMsg);
+      showToast(errMsg);
+      return;
+    }
 
     playMissionAcceptChime();
     showToast('Registration submitted for verification ✓');
@@ -373,7 +435,7 @@ export const RiderKycScreen: React.FC<RiderKycScreenProps> = ({ onBack, onComple
                 <ChevronRight size={18} className="text-zinc-300 shrink-0" />
               </div>
 
-              {/* Item 1.3: Driver's profile photo */}
+              {/* Item 1.3: Courier's profile photo */}
               <div
                 role="button"
                 tabIndex={0}
@@ -391,7 +453,7 @@ export const RiderKycScreen: React.FC<RiderKycScreenProps> = ({ onBack, onComple
                     <FileText size={20} />
                   </div>
                   <span className="text-sm font-semibold text-zinc-900 block truncate">
-                    Driver's profile photo
+                    Courier&apos;s profile photo
                   </span>
                 </div>
                 <ChevronRight size={18} className="text-zinc-300 shrink-0" />
@@ -636,8 +698,17 @@ export const RiderKycScreen: React.FC<RiderKycScreenProps> = ({ onBack, onComple
       </div>
 
       {/* Footer Submit Button (Pill button matching Reference UI) */}
-      <div className="px-5 pt-8 pb-10 max-w-lg mx-auto text-center">
-        <p className="text-xs font-medium text-zinc-400 mb-3">
+      <div className="px-5 pt-8 pb-10 max-w-lg mx-auto text-center space-y-3">
+        {kycSubmitError && (
+          <div
+            data-testid="kyc-submit-error"
+            className="p-3.5 rounded-2xl bg-red-50 border border-red-200 text-red-900 text-xs font-semibold text-left flex items-start gap-2"
+          >
+            <AlertTriangle size={16} className="text-red-500 shrink-0 mt-0.5" />
+            <span>{kycSubmitError}</span>
+          </div>
+        )}
+        <p className="text-xs font-medium text-zinc-400">
           Complete all steps to submit
         </p>
         <button
@@ -781,7 +852,7 @@ export const RiderKycScreen: React.FC<RiderKycScreenProps> = ({ onBack, onComple
                   className="w-full h-12 px-4 bg-[#F4F4F6] border border-transparent rounded-xl text-sm font-semibold text-zinc-800 placeholder-zinc-400 focus:outline-none focus:bg-white focus:border-zinc-300 transition-all"
                 />
                 <p className="text-[11px] text-zinc-500 mt-1 leading-normal">
-                  Your referrer will be able to see your name, phone number, and completed rides
+                  Your referrer will be able to see your name, phone number, and completed deliveries
                 </p>
               </div>
 
@@ -1001,48 +1072,49 @@ export const RiderKycScreen: React.FC<RiderKycScreenProps> = ({ onBack, onComple
                   type="text"
                   value={bankHolderName}
                   onChange={(e) => setBankHolderName(e.target.value)}
-                  placeholder="ABC Taxis Ltd / John Doe"
+                  placeholder="Chinedu Okafor"
                   className="w-full h-12 px-4 bg-[#F4F4F6] border border-transparent rounded-xl text-sm font-semibold text-zinc-800 placeholder-zinc-400 focus:outline-none focus:bg-white focus:border-zinc-300 transition-all"
                 />
                 <p className="text-[11px] text-zinc-400 mt-1">
-                  regstep4_bank_account_holder_name_person_be
+                  Legal full name matching your Nigerian NUBAN settlement account
                 </p>
               </div>
 
               {/* Bank account number */}
               <div>
                 <label className="block text-xs font-bold text-zinc-900 mb-1.5">
-                  Bank account number *
+                  NUBAN Bank Account Number (10 digits) *
                 </label>
                 <input
                   type="text"
+                  maxLength={10}
                   value={bankAccountNumber}
-                  onChange={(e) => setBankAccountNumber(e.target.value)}
+                  onChange={(e) => setBankAccountNumber(e.target.value.replace(/\D/g, ''))}
                   placeholder="3047006646"
                   className="w-full h-12 px-4 bg-[#F4F4F6] border border-transparent rounded-xl text-sm font-mono font-bold text-zinc-800 placeholder-zinc-400 focus:outline-none focus:bg-white focus:border-zinc-300 transition-all"
                 />
                 <p className="text-[11px] text-zinc-500 mt-1">
-                  Your bank account number, in IBAN or other format
+                  Your 10-digit Nigerian NUBAN account number for instant NIP payouts
                 </p>
               </div>
 
-              {/* Bank Name or BIC/SWIFT */}
+              {/* Nigerian Bank Name */}
               <div>
                 <label className="block text-xs font-bold text-zinc-900 mb-1.5">
-                  Bank Name or BIC/SWIFT *
+                  Nigerian Commercial / Microfinance Bank Name *
                 </label>
                 <div className="relative flex items-center">
                   <input
                     type="text"
                     value={bankName}
                     onChange={(e) => setBankName(e.target.value)}
-                    placeholder="HABALT22"
+                    placeholder="GTBank / Access Bank / OPay"
                     className="w-full h-12 px-4 pr-10 bg-[#F4F4F6] border border-transparent rounded-xl text-sm font-semibold text-zinc-800 placeholder-zinc-400 focus:outline-none focus:bg-white focus:border-zinc-300 transition-all"
                   />
                   <ChevronDown size={18} className="absolute right-3.5 top-1/2 -translate-y-1/2 text-zinc-500 pointer-events-none" />
                 </div>
                 <p className="text-[11px] text-zinc-500 mt-1">
-                  If unknown, use bank's name
+                  Select or enter your settlement bank name
                 </p>
               </div>
 
@@ -1197,7 +1269,7 @@ export const RiderKycScreen: React.FC<RiderKycScreenProps> = ({ onBack, onComple
       )}
 
       {/* =========================================================================
-       * SUB-MODAL 5: Driver's Profile Photo (matches Image 9)
+       * SUB-MODAL 5: Courier's Profile Photo
        * ========================================================================= */}
       {activeModal === 'profile_photo' && (
         <div className="fixed inset-0 z-50 bg-white flex flex-col overflow-hidden" data-testid="kyc-modal-profile_photo">
@@ -1216,7 +1288,7 @@ export const RiderKycScreen: React.FC<RiderKycScreenProps> = ({ onBack, onComple
 
             <div className="flex-1 overflow-y-auto px-6 py-2 flex flex-col justify-between">
               <div className="space-y-4">
-                <h1 className="text-2xl font-black text-zinc-900 tracking-tight">Driver's profile photo</h1>
+                <h1 className="text-2xl font-black text-zinc-900 tracking-tight">Courier&apos;s profile photo</h1>
                 <p className="text-xs text-zinc-600 leading-relaxed font-normal">
                   Please provide a clear portrait picture (not a full body picture) of yourself. It should show your full face, front view, with eyes open (Do not wear a cap, earphones, or glasses)
                 </p>
@@ -1470,12 +1542,12 @@ export const RiderKycScreen: React.FC<RiderKycScreenProps> = ({ onBack, onComple
               <div className="space-y-4">
                 <h1 className="text-2xl font-black text-zinc-900 tracking-tight">LASDRI Card</h1>
                 <p className="text-xs text-zinc-600 leading-relaxed font-normal">
-                  Lagos Drivers Institute ReCertification Card Visit{' '}
+                  Lagos Riders Institute ReCertification Card Visit{' '}
                   <span
                     onClick={() => showToast('LASDRI Portal')}
                     className="text-[#FF5722] font-semibold cursor-pointer hover:underline"
                   >
-                    Lagos State Drivers Institute
+                    Lagos State Riders Institute
                   </span>{' '}
                   Visit{' '}
                   <span

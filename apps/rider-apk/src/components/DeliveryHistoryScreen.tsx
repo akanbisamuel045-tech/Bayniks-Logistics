@@ -217,7 +217,7 @@ export const DeliveryHistoryScreen: React.FC<DeliveryHistoryScreenProps> = ({
           ) : null}
         </div>
         <h1 className="text-[17px] font-bold text-[#18181B] tracking-tight">
-          Ride history
+          Delivery history
         </h1>
         <div className="w-9" />
       </header>
@@ -235,7 +235,7 @@ export const DeliveryHistoryScreen: React.FC<DeliveryHistoryScreenProps> = ({
               onClick={() => fetchShiftSummary()}
               className="px-4 py-2 rounded-full bg-[#18181B] text-[#FF5722] text-xs font-bold"
             >
-              Sync Trip History
+              Sync Delivery History
             </button>
           </div>
         ) : (
@@ -263,11 +263,11 @@ export const DeliveryHistoryScreen: React.FC<DeliveryHistoryScreenProps> = ({
                 {isCompleted ? (
                   <p className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#18181B] pt-0.5">
                     <span className="w-1.5 h-1.5 rounded-full bg-[#FF5722] shrink-0" />
-                    Journey finished
+                    Delivery completed
                   </p>
                 ) : (
                   <p className="text-[13px] font-semibold text-[#FF5722] pt-0.5">
-                    Passenger cancelled
+                    Customer cancelled
                   </p>
                 )}
               </div>

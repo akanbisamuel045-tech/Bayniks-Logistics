@@ -2,16 +2,21 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
+import { io, Socket } from 'socket.io-client';
 import {
   FleetBikeTelemetryItem,
   AdminFleetOverviewResponse,
+  SOCKET_EVENTS,
+  getAdminFleetRoom,
 } from '@logistics/shared-types';
 import { GodsEyeFleetMap } from '../../components/admin/GodsEyeFleetMap';
 import { KycApprovalQueue, PendingKycApplicant } from '../../components/admin/KycApprovalQueue';
 import { OrderReassignModal } from '../../components/admin/OrderReassignModal';
+import { PortalRoleGuard } from '../../components/auth/PortalRoleGuard';
+import { getStoredAuth, resolveApiOrigin } from '../../lib/runtime';
 import { ShieldCheck, ArrowLeft, CheckCircle2, AlertTriangle, X, Zap, Radio, UserCheck } from 'lucide-react';
 
-export default function AdminCommandCenterPage() {
+function AdminCommandCenterContent() {
   const [activeTab, setActiveTab] = useState<'radar' | 'kyc' | 'orders'>('radar');
   const [fleetOverview, setFleetOverview] = useState<AdminFleetOverviewResponse>({
     onlineCount: 0,
@@ -38,15 +43,23 @@ export default function AdminCommandCenterPage() {
   });
 
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [sosAlert, setSosAlert] = useState<{
+    riderUserId?: string;
+    riderName?: string;
+    trackingCode?: string;
+    orderId?: string;
+    message?: string;
+    location?: { lat: number; lng: number };
+  } | null>(null);
+  const [isSocketLive, setIsSocketLive] = useState(false);
 
   // Fetch Live Fleet Overview from Redis/MongoDB
   const fetchFleetOverview = useCallback(async () => {
     setIsLoadingFleet(true);
     try {
-      const token = typeof window !== 'undefined' && typeof window.localStorage !== 'undefined'
-        ? window.localStorage.getItem('auth_token')
-        : null;
+      const { token } = getStoredAuth();
       const response = await fetch('/api/v1/admin/fleet/live', {
+        credentials: 'include',
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
       if (response.ok) {
@@ -64,10 +77,9 @@ export default function AdminCommandCenterPage() {
   const fetchKycQueue = useCallback(async () => {
     setIsLoadingKyc(true);
     try {
-      const token = typeof window !== 'undefined' && typeof window.localStorage !== 'undefined'
-        ? window.localStorage.getItem('auth_token')
-        : null;
+      const { token } = getStoredAuth();
       const response = await fetch('/api/v1/admin/kyc/pending', {
+        credentials: 'include',
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
       if (response.ok) {
@@ -85,13 +97,86 @@ export default function AdminCommandCenterPage() {
     fetchFleetOverview();
     fetchKycQueue();
 
-    // Auto-refresh fleet radar every 10 seconds
+    // Conservative 60s background reconciliation while real-time updates flow via Socket.io admin:fleet
     const interval = setInterval(() => {
       fetchFleetOverview();
-    }, 10000);
+    }, 60000);
 
     return () => clearInterval(interval);
   }, [fetchFleetOverview, fetchKycQueue]);
+
+  // Real-Time Socket.io connection to admin:fleet room
+  useEffect(() => {
+    const { token } = getStoredAuth();
+    if (!token) return;
+
+    let socket: Socket | null = null;
+    try {
+      socket = io(resolveApiOrigin(), {
+        auth: { token },
+        transports: ['websocket', 'polling'],
+      });
+
+      socket.on('connect', () => {
+        setIsSocketLive(true);
+        socket?.emit(SOCKET_EVENTS.ROOM_JOIN_PRIVATE, {
+          room: getAdminFleetRoom(),
+        });
+      });
+
+      socket.on('disconnect', () => {
+        setIsSocketLive(false);
+      });
+
+      socket.on(SOCKET_EVENTS.TRACKING_UPDATE, (update: any) => {
+        if (!update || !update.riderId) return;
+        setFleetOverview((prev) => ({
+          ...prev,
+          bikes: prev.bikes.map((bike) =>
+            bike.riderUserId === update.riderId
+              ? {
+                  ...bike,
+                  lat: typeof update.lat === 'number' ? update.lat : bike.lat,
+                  lng: typeof update.lng === 'number' ? update.lng : bike.lng,
+                  bearing: typeof update.bearing === 'number' ? update.bearing : bike.bearing,
+                  speed: typeof update.speed === 'number' ? update.speed : bike.speed,
+                  activeTrackingCode: update.trackingCode || bike.activeTrackingCode,
+                  updatedAt: typeof update.updatedAt === 'number' ? update.updatedAt : Date.now(),
+                }
+              : bike
+          ),
+        }));
+      });
+
+      socket.on(SOCKET_EVENTS.RIDER_EMERGENCY_SOS, (alert: any) => {
+        setSosAlert({
+          riderUserId: alert?.riderUserId || alert?.riderId,
+          riderName: alert?.riderName || alert?.fullName || 'Dispatch Courier',
+          trackingCode: alert?.trackingCode,
+          orderId: alert?.orderId,
+          message: alert?.message || 'Courier triggered Emergency SOS alert!',
+          location: alert?.location,
+        });
+      });
+
+      socket.on('admin:order_reassigned', (payload: any) => {
+        setNotification({
+          type: 'success',
+          message: `Order ${payload?.trackingCode || 'waybill'} reassigned live across fleet dispatch.`,
+        });
+        void fetchFleetOverview();
+      });
+    } catch {
+      // Ignore socket failures in offline test environments
+    }
+
+    return () => {
+      if (socket) {
+        socket.disconnect();
+      }
+      setIsSocketLive(false);
+    };
+  }, [fetchFleetOverview]);
 
   const handleOpenReassign = (orderId: string, trackingCode: string, currentRiderId: string) => {
     setReassignModal({
@@ -138,7 +223,9 @@ export default function AdminCommandCenterPage() {
         <div className="flex items-center space-x-3">
           <div className="hidden sm:flex items-center space-x-2 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-[11px] font-mono text-emerald-700">
             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
-            <span>Redis 5s Telemetry Engine</span>
+            <span>
+              {isSocketLive ? 'Socket Live (admin:fleet) • ' : ''}Redis 5s Telemetry Engine
+            </span>
           </div>
 
           <Link
@@ -153,6 +240,55 @@ export default function AdminCommandCenterPage() {
 
       {/* Main Container */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 space-y-6">
+        {/* Emergency SOS Banner */}
+        {sosAlert && (
+          <div
+            data-testid="admin-sos-alert-banner"
+            className="p-4 rounded-2xl border border-rose-300 bg-rose-50 text-rose-900 text-xs flex flex-wrap items-center justify-between gap-3 shadow-sm"
+          >
+            <div className="flex items-center gap-2.5">
+              <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 animate-pulse" />
+              <div>
+                <div className="font-bold text-rose-950">
+                  EMERGENCY SOS • {sosAlert.riderName}
+                  {sosAlert.trackingCode ? ` (${sosAlert.trackingCode})` : ''}
+                </div>
+                <div className="text-[11px] text-rose-800 font-mono">
+                  {sosAlert.message}
+                  {sosAlert.location
+                    ? ` • Coords: ${sosAlert.location.lat.toFixed(4)}, ${sosAlert.location.lng.toFixed(4)}`
+                    : ''}
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              {sosAlert.orderId && sosAlert.riderUserId && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleOpenReassign(
+                      sosAlert.orderId!,
+                      sosAlert.trackingCode || 'SOS-ORDER',
+                      sosAlert.riderUserId!
+                    )
+                  }
+                  className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs"
+                >
+                  Emergency Reassign
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label="Dismiss SOS alert"
+                onClick={() => setSosAlert(null)}
+                className="p-1 text-rose-600 hover:text-rose-900"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Toast Feedback */}
         {notification && (
           <div
@@ -402,5 +538,17 @@ export default function AdminCommandCenterPage() {
         />
       </main>
     </div>
+  );
+}
+
+export default function AdminCommandCenterPage() {
+  return (
+    <PortalRoleGuard
+      portalName="Command Center"
+      allowedRoles={['admin', 'fleet_owner']}
+      requiredHint="Sign in with an authorized Admin or Fleet Owner account to view live fleet telemetry, approve rider KYC, or reassign active orders."
+    >
+      <AdminCommandCenterContent />
+    </PortalRoleGuard>
   );
 }

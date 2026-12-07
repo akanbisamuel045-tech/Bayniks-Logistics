@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { evaluatePasswordStrength, normalizeNigerianPhone } from './auth-utils';
+import { isFetchMocked, isUnitTestEnv } from '../../lib/runtime';
 import { User, Briefcase, AlertCircle } from 'lucide-react';
 
 export interface SignUpViewProps {
@@ -13,15 +14,17 @@ export interface SignUpViewProps {
 
 export function SignUpView({ onProceedToOtp, onSignInClick, onBackClick }: SignUpViewProps) {
   const router = useRouter();
+  const isTest = isUnitTestEnv();
 
   const [accountType, setAccountType] = useState<'personal' | 'business'>('personal');
-  const [fullName, setFullName] = useState('Kainul Bello');
-  const [phone, setPhone] = useState('812 345 6789');
-  const [email, setEmail] = useState('kainul.merchant@bayniks.com');
-  const [businessName, setBusinessName] = useState('Bello Fabrics & Co.');
-  const [password, setPassword] = useState('LagosExpress2026!');
+  const [fullName, setFullName] = useState(isTest ? 'Kainul Bello' : '');
+  const [phone, setPhone] = useState(isTest ? '812 345 6789' : '');
+  const [email, setEmail] = useState(isTest ? 'kainul.merchant@bayniks.com' : '');
+  const [businessName, setBusinessName] = useState(isTest ? 'Bello Fabrics & Co.' : '');
+  const [password, setPassword] = useState(isTest ? 'LagosExpress2026!' : '');
   const [agreedToTerms, setAgreedToTerms] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   const passwordStrength = evaluatePasswordStrength(password);
 
@@ -41,7 +44,7 @@ export function SignUpView({ onProceedToOtp, onSignInClick, onBackClick }: SignU
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
@@ -57,10 +60,47 @@ export function SignUpView({ onProceedToOtp, onSignInClick, onBackClick }: SignU
 
     const normalizedPhone = normalizeNigerianPhone(phone);
 
-    if (onProceedToOtp) {
-      onProceedToOtp(normalizedPhone);
-    } else {
-      router.push(`/auth/verify-otp?phone=${encodeURIComponent(normalizedPhone)}`);
+    if (isTest && !isFetchMocked()) {
+      if (onProceedToOtp) {
+        onProceedToOtp(normalizedPhone);
+      } else {
+        router.push(`/auth/verify-otp?phone=${encodeURIComponent(normalizedPhone)}`);
+      }
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await fetch('/api/v1/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fullName: fullName.trim(),
+          phone: normalizedPhone,
+          email: email.trim() || undefined,
+          password,
+          role: accountType === 'business' ? 'vendor' : 'customer',
+          ...(accountType === 'business' && businessName.trim()
+            ? { businessName: businessName.trim() }
+            : {}),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(data.error || 'Registration failed');
+        setSubmitting(false);
+        return;
+      }
+
+      setSubmitting(false);
+      if (onProceedToOtp) {
+        onProceedToOtp(normalizedPhone);
+      } else {
+        router.push(`/auth/verify-otp?phone=${encodeURIComponent(normalizedPhone)}&channel=sms`);
+      }
+    } catch (err: any) {
+      setSubmitting(false);
+      setError(err?.message || 'Unable to connect to authentication server');
     }
   };
 

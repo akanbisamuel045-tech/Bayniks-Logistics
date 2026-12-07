@@ -2,9 +2,26 @@
  * @vitest-environment jsdom
  */
 import React from 'react';
+import fs from 'fs';
+import path from 'path';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import '@testing-library/jest-dom/vitest';
-import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, waitFor, act } from '@testing-library/react';
+
+const adminSocketHandlers: Record<string, ((...args: any[]) => void)[]> = {};
+const mockAdminSocketEmit = vi.fn();
+const mockAdminSocketDisconnect = vi.fn();
+
+vi.mock('socket.io-client', () => ({
+  io: () => ({
+    on: (event: string, cb: (...args: any[]) => void) => {
+      if (!adminSocketHandlers[event]) adminSocketHandlers[event] = [];
+      adminSocketHandlers[event].push(cb);
+    },
+    emit: mockAdminSocketEmit,
+    disconnect: mockAdminSocketDisconnect,
+  }),
+}));
 import { GodsEyeFleetMap } from '../components/admin/GodsEyeFleetMap';
 import { OrderReassignModal } from '../components/admin/OrderReassignModal';
 import { KycApprovalQueue } from '../components/admin/KycApprovalQueue';
@@ -24,10 +41,13 @@ vi.mock('next/navigation', () => ({
 describe('Stage 18: Super-Admin & Fleet Owner Command Center UI', () => {
   afterEach(() => {
     cleanup();
+    localStorage.clear();
   });
 
   beforeEach(() => {
     vi.clearAllMocks();
+    Object.keys(adminSocketHandlers).forEach((k) => delete adminSocketHandlers[k]);
+    localStorage.clear();
   });
 
   const mockBikes: FleetBikeTelemetryItem[] = [
@@ -89,10 +109,20 @@ describe('Stage 18: Super-Admin & Fleet Owner Command Center UI', () => {
       expect(screen.getByText(/In Transit \(2\)/i)).toBeInTheDocument();
       expect(screen.getByText(/Mock GPS \(1\)/i)).toBeInTheDocument();
 
-      // Verify plate numbers rendered on radar
+      // Verify plate numbers rendered on radar in [lng, lat] GeoJSON ordering metadata
       expect(screen.getByText('KJA-101-AD')).toBeInTheDocument();
       expect(screen.getByText('KJA-202-BF')).toBeInTheDocument();
       expect(screen.getByText('IKJ-999-SP')).toBeInTheDocument();
+      expect(screen.getByTestId('godseye-bike-marker-KJA-101-AD').getAttribute('data-lnglat')).toBe(
+        '3.3421,6.5933'
+      );
+
+      const mapSrc = fs.readFileSync(
+        path.resolve(__dirname, '../components/admin/GodsEyeFleetMap.tsx'),
+        'utf8'
+      );
+      expect(mapSrc).toContain('cluster: true');
+      expect(mapSrc).toContain('toGeoJsonPoint');
     });
 
     it('filters bikes when filter pills are clicked', () => {
@@ -228,10 +258,53 @@ describe('Stage 18: Super-Admin & Fleet Owner Command Center UI', () => {
         expect(handleSuccess).toHaveBeenCalledTimes(1);
       });
     });
+
+    it('opens accessible Rejection Reason modal instead of window.prompt and submits structured rejection', async () => {
+      const handleSuccess = vi.fn();
+      const promptSpy = vi.spyOn(window, 'prompt');
+
+      global.fetch = vi.fn().mockImplementation(() =>
+        Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              message: "Rider KYC status updated to 'rejected'",
+              profile: { kycStatus: 'rejected' },
+            }),
+        })
+      );
+
+      render(<KycApprovalQueue applicants={mockApplicants} onReviewSuccess={handleSuccess} />);
+
+      fireEvent.click(screen.getByRole('button', { name: /Reject/i }));
+      expect(promptSpy).not.toHaveBeenCalled();
+
+      const modal = screen.getByTestId('kyc-rejection-modal');
+      expect(modal).toBeInTheDocument();
+
+      const textarea = screen.getByTestId('kyc-rejection-reason-input');
+      fireEvent.change(textarea, { target: { value: 'Expired Lagos Riders Card image' } });
+      fireEvent.click(screen.getByTestId('kyc-confirm-reject-btn'));
+
+      await waitFor(() => {
+        expect(global.fetch).toHaveBeenCalledWith(
+          '/api/v1/admin/kyc/prof-1',
+          expect.objectContaining({
+            method: 'PATCH',
+            body: JSON.stringify({
+              decision: 'rejected',
+              rejectionReason: 'Expired Lagos Riders Card image',
+            }),
+          })
+        );
+        expect(handleSuccess).toHaveBeenCalledTimes(1);
+      });
+    });
   });
 
   describe('4. Full AdminCommandCenterPage & Nav Integration', () => {
-    it('renders top metric cards, tab navigation, and live telemetry indicators', async () => {
+    it('renders top metric cards, joins admin:fleet Socket.io room, and handles live tracking + SOS events', async () => {
+      localStorage.setItem('auth_token', 'admin-jwt-123');
       global.fetch = vi.fn().mockImplementation((url: string) => {
         if (url.includes('/api/v1/admin/fleet/live')) {
           return Promise.resolve({
@@ -266,6 +339,46 @@ describe('Stage 18: Super-Admin & Fleet Owner Command Center UI', () => {
         expect(screen.getByText('Online Couriers')).toBeInTheDocument();
         expect(screen.getByText('In-Transit Couriers')).toBeInTheDocument();
         expect(screen.getByText('Mock GPS Spoof Flags')).toBeInTheDocument();
+      });
+
+      // Emit Socket.io connect -> joins admin:fleet
+      act(() => {
+        adminSocketHandlers['connect']?.forEach((cb) => cb());
+      });
+      expect(mockAdminSocketEmit).toHaveBeenCalledWith('room:join_private', {
+        room: 'admin:fleet',
+      });
+
+      // Simulate real-time tracking:update + rider:emergency_sos + admin:order_reassigned
+      act(() => {
+        adminSocketHandlers['tracking:update']?.forEach((cb) =>
+          cb({
+            riderId: 'rider-1',
+            lat: 6.6001,
+            lng: 3.3502,
+            bearing: 45,
+            speed: 33,
+            trackingCode: 'LGS-555555',
+          })
+        );
+        adminSocketHandlers['rider:emergency_sos']?.forEach((cb) =>
+          cb({
+            riderUserId: 'rider-2',
+            riderName: 'Suleiman Fast',
+            trackingCode: 'LGS-847291',
+            orderId: 'order-123',
+            message: 'Flat tire on Third Mainland Bridge',
+            location: { lat: 6.495, lng: 3.395 },
+          })
+        );
+      });
+
+      await waitFor(() => {
+        expect(screen.getByTestId('admin-sos-alert-banner')).toBeInTheDocument();
+        expect(screen.getByText(/Flat tire on Third Mainland Bridge/i)).toBeInTheDocument();
+        expect(
+          screen.getByTestId('godseye-bike-marker-KJA-101-AD').getAttribute('data-lnglat')
+        ).toBe('3.3502,6.6001');
       });
 
       // Switch to KYC tab

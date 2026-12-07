@@ -21,6 +21,11 @@ import {
   lerpBearingShortestArc,
   computeRemainingDistanceAndEta,
   haversineDistanceMeters,
+  PLATFORM_COMMISSION_RATE,
+  RIDER_EARNING_RATE,
+  calculateCommissionSplitKobo,
+  NIGERIAN_RATE_CARDS,
+  computeFareEstimateFromRoute,
 } from '../index';
 
 describe('Geospatial Coordinate Ordering Law (Golden Rule 4)', () => {
@@ -395,6 +400,65 @@ describe('Stage 6: Order Contracts & Polyline Utilities', () => {
       const movingResult = computeRemainingDistanceAndEta(ikeja, vi, 40);
       expect(movingResult.remainingDistanceKm).toBe(stationaryResult.remainingDistanceKm);
       expect(movingResult.etaMinutes).toBeLessThan(stationaryResult.etaMinutes);
+    });
+  });
+
+  describe('Bayniks 15% Company / 85% Rider Commission Split', () => {
+    it('exports 0.15 company and 0.85 rider split constants', () => {
+      expect(PLATFORM_COMMISSION_RATE).toBe(0.15);
+      expect(RIDER_EARNING_RATE).toBe(0.85);
+    });
+
+    it('reconciles 15%/85% integer Kobo split with zero floating-point drift', () => {
+      const split10k = calculateCommissionSplitKobo(1000000); // ₦10,000.00
+      expect(split10k.platformCommissionKobo).toBe(150000); // ₦1,500.00 (15%)
+      expect(split10k.riderEarningKobo).toBe(850000); // ₦8,500.00 (85%)
+      expect(split10k.platformCommissionKobo + split10k.riderEarningKobo).toBe(1000000);
+
+      const splitMin = calculateCommissionSplitKobo(250000); // ₦2,500.00 floor
+      expect(splitMin.platformCommissionKobo).toBe(37500); // ₦375.00 (15%)
+      expect(splitMin.riderEarningKobo).toBe(212500); // ₦2,125.00 (85%)
+      expect(splitMin.platformCommissionKobo + splitMin.riderEarningKobo).toBe(250000);
+    });
+
+    it('calculates recommended Lagos launch bike fares (₦1,000 base + ₦180/km + ₦25/min, ₦1,800 min)', () => {
+      expect(NIGERIAN_RATE_CARDS.bike).toEqual({
+        baseFareKobo: 100000,
+        perKmKobo: 18000,
+        perMinuteKobo: 2500,
+        extraStopSurchargeKobo: 50000,
+        minimumFareKobo: 180000,
+      });
+
+      // Ultra-short trip triggers ₦1,800 floor
+      const floorTrip = computeFareEstimateFromRoute({
+        vehicleType: 'bike',
+        distanceKm: 0.5,
+        durationMinutes: 2,
+      });
+      expect(floorTrip.totalFareKobo).toBe(180000);
+      expect(floorTrip.platformCommissionKobo).toBe(27000);
+      expect(floorTrip.riderEarningKobo).toBe(153000);
+
+      // Ikeja -> Yaba benchmark (10km, 30m -> ₦3,550)
+      const mainlandTrip = computeFareEstimateFromRoute({
+        vehicleType: 'bike',
+        distanceKm: 10,
+        durationMinutes: 30,
+      });
+      expect(mainlandTrip.totalFareKobo).toBe(355000);
+      expect(mainlandTrip.platformCommissionKobo + mainlandTrip.riderEarningKobo).toBe(355000);
+
+      // Multi-stop batch (14km, 40m, 2 extra stops -> ₦5,500)
+      const batchTrip = computeFareEstimateFromRoute({
+        vehicleType: 'bike',
+        distanceKm: 14,
+        durationMinutes: 40,
+        extraStopsCount: 2,
+      });
+      expect(batchTrip.totalFareKobo).toBe(550000);
+      expect(batchTrip.platformCommissionKobo).toBe(82500); // ₦825 (15%)
+      expect(batchTrip.riderEarningKobo).toBe(467500); // ₦4,675 (85%)
     });
   });
 });

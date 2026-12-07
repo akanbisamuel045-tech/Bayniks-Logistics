@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   MessageSquareQuote,
   Send,
@@ -23,13 +23,24 @@ interface ChatMessage {
 }
 
 export const RiderChatSheet: React.FC<RiderChatSheetProps> = ({ isOpen, onClose }) => {
-  const { activeOrder, tripPhase, chatMessages, sendChatMessage } = useRiderStore();
+  const { activeOrder, tripPhase, chatMessages, sendChatMessage, fetchOrderMessages, simulationMode, showToast } =
+    useRiderStore();
+
+  useEffect(() => {
+    if (isOpen && !simulationMode && activeOrder?._id) {
+      void fetchOrderMessages(activeOrder._id);
+    }
+  }, [isOpen, simulationMode, activeOrder?._id, fetchOrderMessages]);
 
   const recipientName =
-    activeOrder?.stops[0]?.recipientName || activeOrder?.pickup.contactName || 'Kainul Stevano';
+    activeOrder?.stops[0]?.recipientName ||
+    activeOrder?.pickup.contactName ||
+    (simulationMode ? 'Kainul Stevano' : 'Customer');
   const recipientPhone =
-    activeOrder?.stops[0]?.recipientPhone || activeOrder?.pickup.contactPhone || '+2348021112233';
-  const trackingCode = activeOrder?.trackingCode || '#473215090';
+    activeOrder?.stops[0]?.recipientPhone ||
+    activeOrder?.pickup.contactPhone ||
+    (simulationMode ? '+2348021112233' : '');
+  const trackingCode = activeOrder?.trackingCode || (simulationMode ? '#473215090' : 'Active Order');
 
   const [inputVal, setInputVal] = useState('');
 
@@ -52,7 +63,7 @@ export const RiderChatSheet: React.FC<RiderChatSheetProps> = ({ isOpen, onClose 
 
   return (
     <div className="absolute inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-3 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="w-full max-w-[390px] bg-white border-t-2 sm:border-2 border-zinc-200 rounded-t-3xl sm:rounded-3xl h-[88vh] flex flex-col shadow-2xl overflow-hidden safe-bottom text-zinc-900">
+      <div className="w-full max-w-[390px] bg-white border-t-2 sm:border-2 border-zinc-200 rounded-t-3xl sm:rounded-3xl h-[88vh] flex flex-col shadow-2xl overflow-hidden safe-bottom text-zinc-900" data-testid="rider-chat-sheet">
         {/* Header */}
         <div className="p-3.5 border-b border-zinc-200 flex items-center justify-between bg-zinc-50">
           <div className="flex items-center gap-2.5">
@@ -69,13 +80,24 @@ export const RiderChatSheet: React.FC<RiderChatSheetProps> = ({ isOpen, onClose 
           </div>
 
           <div className="flex items-center gap-2">
-            <a
-              href={`tel:${recipientPhone}`}
-              className="p-2 rounded-xl bg-[#18181B] text-white hover:bg-zinc-800 flex items-center gap-1 text-xs font-bold transition-colors active:scale-95 shadow-sm"
-            >
-              <Phone className="w-3.5 h-3.5 text-[#FF5722]" />
-              <span className="hidden sm:inline">Call</span>
-            </a>
+            {recipientPhone ? (
+              <a
+                href={`tel:${recipientPhone}`}
+                className="p-2 rounded-xl bg-[#18181B] text-white hover:bg-zinc-800 flex items-center gap-1 text-xs font-bold transition-colors active:scale-95 shadow-sm"
+              >
+                <Phone className="w-3.5 h-3.5 text-[#FF5722]" />
+                <span className="hidden sm:inline">Call</span>
+              </a>
+            ) : (
+              <button
+                type="button"
+                onClick={() => showToast('Customer phone unavailable on this order')}
+                className="p-2 rounded-xl bg-[#18181B] text-white hover:bg-zinc-800 flex items-center gap-1 text-xs font-bold transition-colors active:scale-95 shadow-sm"
+              >
+                <Phone className="w-3.5 h-3.5 text-[#FF5722]" />
+                <span className="hidden sm:inline">Call</span>
+              </button>
+            )}
 
             <button
               onClick={onClose}

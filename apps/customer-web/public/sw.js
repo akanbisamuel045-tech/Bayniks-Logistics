@@ -88,3 +88,63 @@ self.addEventListener('message', (event) => {
   }
 });
 
+// 5. Web Push Notification Listener
+self.addEventListener('push', (event) => {
+  let payload = {
+    title: 'Bayniks Express Logistics',
+    body: 'You have a live delivery update.',
+    url: '/notifications',
+    tag: 'bayniks-delivery-alert',
+  };
+
+  try {
+    if (event.data) {
+      const parsed = event.data.json();
+      payload = {
+        title: parsed.title || payload.title,
+        body: parsed.body || parsed.message || payload.body,
+        url: parsed.url || (parsed.trackingCode ? `/track/${parsed.trackingCode}` : payload.url),
+        tag: parsed.tag || payload.tag,
+      };
+    }
+  } catch {
+    if (event.data) {
+      payload.body = event.data.text() || payload.body;
+    }
+  }
+
+  event.waitUntil(
+    self.registration.showNotification(payload.title, {
+      body: payload.body,
+      icon: '/icons/icon-192.png',
+      badge: '/icons/icon-192.png',
+      tag: payload.tag,
+      data: { url: payload.url },
+    })
+  );
+});
+
+// 6. Notification Click Handler: Focus existing tab or navigate to deep link
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const targetUrl = (event.notification.data && event.notification.data.url) || '/';
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      for (const client of clientList) {
+        if ('focus' in client) {
+          client.focus();
+          if ('navigate' in client && targetUrl) {
+            return client.navigate(targetUrl);
+          }
+          return client;
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
+      return undefined;
+    })
+  );
+});
+

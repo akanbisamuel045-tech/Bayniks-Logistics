@@ -25,8 +25,7 @@ console.log('\n--- Bayniks Logistics: Production Deployment Verification ---\n')
 // 1. Verify apps/api/Dockerfile
 const apiDockerPath = path.join(rootDir, 'apps', 'api', 'Dockerfile');
 if (fs.existsSync(apiDockerPath)) {
-  const content = fs.readFileSync(apiDockerPath, 'utf8');
-  const hasBuilder = content.includes('AS builder');
+  const content = fs.readFileSync(apiDockerPath, 'utf8');  const hasBuilder = content.includes('AS builder');
   const hasRunner = content.includes('AS runner');
   const hasHealthcheck = content.includes('HEALTHCHECK');
   const hasUserNode = content.includes('USER node');
@@ -153,6 +152,47 @@ if (fs.existsSync(assetlinksPath)) {
   }
 } else {
   recordCheck('TWA Digital Asset Links', false, 'assetlinks.json does not exist');
+}
+
+// 7. Verify Android Rider APK Release Hardening & Identity
+const capConfigPath = path.join(rootDir, 'apps', 'rider-apk', 'capacitor.config.ts');
+const gradlePath = path.join(rootDir, 'apps', 'rider-apk', 'android', 'app', 'build.gradle');
+const manifestPath = path.join(rootDir, 'apps', 'rider-apk', 'android', 'app', 'src', 'main', 'AndroidManifest.xml');
+const stringsPath = path.join(rootDir, 'apps', 'rider-apk', 'android', 'app', 'src', 'main', 'res', 'values', 'strings.xml');
+const riderPkgPath = path.join(rootDir, 'apps', 'rider-apk', 'package.json');
+
+if (
+  fs.existsSync(capConfigPath) &&
+  fs.existsSync(gradlePath) &&
+  fs.existsSync(manifestPath) &&
+  fs.existsSync(stringsPath) &&
+  fs.existsSync(riderPkgPath)
+) {
+  const capSrc = fs.readFileSync(capConfigPath, 'utf8');
+  const gradleSrc = fs.readFileSync(gradlePath, 'utf8');
+  const manifestSrc = fs.readFileSync(manifestPath, 'utf8');
+  const stringsSrc = fs.readFileSync(stringsPath, 'utf8');
+  const riderPkg = JSON.parse(fs.readFileSync(riderPkgPath, 'utf8'));
+
+  const validAndroid =
+    capSrc.includes("appId: 'com.bayniks.rider'") &&
+    capSrc.includes("appName: 'Bayniks Rider'") &&
+    gradleSrc.includes('applicationId "com.bayniks.rider"') &&
+    gradleSrc.includes('minifyEnabled true') &&
+    gradleSrc.includes('usesCleartextTraffic: "false"') &&
+    manifestSrc.includes('${usesCleartextTraffic}') &&
+    stringsSrc.includes('Bayniks Rider') &&
+    Boolean(riderPkg.dependencies?.['@capacitor/network']);
+
+  recordCheck(
+    'Android Rider APK Hardening',
+    validAndroid,
+    validAndroid
+      ? 'com.bayniks.rider unified, R8 minifyEnabled true, cleartext disabled in release, @capacitor/network installed'
+      : 'Android Rider APK configuration is missing com.bayniks.rider, release hardening, or @capacitor/network'
+  );
+} else {
+  recordCheck('Android Rider APK Hardening', false, 'Missing required Android Rider APK project files');
 }
 
 // Final Verdict

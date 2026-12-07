@@ -63,7 +63,7 @@ describe('Stage 6: Bottom Sheet Modals & Dual Proof-of-Delivery Verification', (
 
       expect(screen.getByTestId('sheet-dispatch-offer')).toBeDefined();
       expect(screen.getByText(/New delivery request/i)).toBeDefined();
-      expect(screen.getByText(/New trip/i)).toBeDefined();
+      expect(screen.getByText(/^New delivery$/i)).toBeDefined();
       expect(screen.getByTestId('offer-countdown-pill').textContent).toContain('30s');
       expect(screen.getByText(/Kuchi Empire/i)).toBeDefined();
       expect(screen.getByText(/Victoria Island Towers/i)).toBeDefined();
@@ -118,10 +118,11 @@ describe('Stage 6: Bottom Sheet Modals & Dual Proof-of-Delivery Verification', (
       expect(handleClose).toHaveBeenCalledTimes(1);
     });
 
-    it('verifies delivery via QR scan button, credits wallet, and completes trip', () => {
+    it('blocks QR handover without POD photo & PIN, and completes delivery once both are supplied', async () => {
       useRiderStore.setState({
         riderStatus: 'busy',
         tripPhase: 'at_dropoff',
+        simulationMode: true,
         activeOrder: {
           _id: 'ord-verify-1',
           trackingCode: '#BF-48291',
@@ -165,19 +166,38 @@ describe('Stage 6: Bottom Sheet Modals & Dual Proof-of-Delivery Verification', (
         />
       );
 
+      // Must NOT bypass without POD photo & valid PIN
       const qrSubmitBtn = screen.getByTestId('btn-verify-qr-submit');
       fireEvent.click(qrSubmitBtn);
+      expect(handleVerified).not.toHaveBeenCalled();
+      expect(useRiderStore.getState().tripPhase).toBe('at_dropoff');
 
-      expect(handleVerified).toHaveBeenCalledWith('QR Code Scanned ✓');
+      // Supply QR 4-digit PIN + compressed POD photo
+      fireEvent.change(screen.getByTestId('qr-scanned-pin-input'), {
+        target: { value: '7482' },
+      });
+      const podFile = new File(['pod-proof-bytes'], 'pod.jpg', { type: 'image/jpeg' });
+      fireEvent.change(screen.getByTestId('handover-pod-input'), {
+        target: { files: [podFile] },
+      });
+      await vi.waitFor(() => {
+        expect(screen.getByTestId('handover-pod-btn').textContent).toContain('POD Photo Ready');
+      });
+
+      fireEvent.click(qrSubmitBtn);
+      await vi.waitFor(() => {
+        expect(handleVerified).toHaveBeenCalledWith('QR Handover Verified ✓');
+      });
       expect(handleClose).toHaveBeenCalledTimes(1);
       expect(useRiderStore.getState().tripPhase).toBe('idle');
       expect(useRiderStore.getState().riderStatus).toBe('available');
     });
 
-    it('switches to OTP keypad mode, accepts digits via tactile keypad, and verifies code', () => {
+    it('switches to OTP keypad mode, rejects invalid PIN/missing POD, and verifies valid 4-digit PIN with POD photo', async () => {
       useRiderStore.setState({
         riderStatus: 'busy',
         tripPhase: 'at_dropoff',
+        simulationMode: true,
         activeOrder: {
           _id: 'ord-verify-2',
           trackingCode: '#BF-48291',
@@ -226,7 +246,27 @@ describe('Stage 6: Bottom Sheet Modals & Dual Proof-of-Delivery Verification', (
       expect(screen.getByTestId('pane-otp-keypad')).toBeDefined();
       expect(screen.getByText(/Recipient PIN Hint: 7482/i)).toBeDefined();
 
-      // Tap digits 7, 4, 8, 2
+      // Upload POD photo first
+      const podFile = new File(['pod-otp-bytes'], 'pod.jpg', { type: 'image/jpeg' });
+      fireEvent.change(screen.getByTestId('handover-pod-input'), {
+        target: { files: [podFile] },
+      });
+      await vi.waitFor(() => {
+        expect(screen.getByTestId('handover-pod-btn').textContent).toContain('POD Photo Ready');
+      });
+
+      // Enter invalid test PIN '0000' -> must reject cleanly
+      for (let i = 0; i < 4; i++) {
+        fireEvent.click(screen.getByTestId('pad-key-0'));
+      }
+      fireEvent.click(screen.getByTestId('btn-verify-otp-submit'));
+      await vi.waitFor(() => {
+        expect(useRiderStore.getState().tripPhase).toBe('at_dropoff');
+      });
+      expect(handleVerified).not.toHaveBeenCalled();
+
+      // Clear and tap digits 7, 4, 8, 2
+      fireEvent.click(screen.getByTestId('pad-key-clear'));
       fireEvent.click(screen.getByTestId('pad-key-7'));
       fireEvent.click(screen.getByTestId('pad-key-4'));
       fireEvent.click(screen.getByTestId('pad-key-8'));
@@ -248,8 +288,9 @@ describe('Stage 6: Bottom Sheet Modals & Dual Proof-of-Delivery Verification', (
       // Submit OTP
       const submitOtpBtn = screen.getByTestId('btn-verify-otp-submit');
       fireEvent.click(submitOtpBtn);
-
-      expect(handleVerified).toHaveBeenCalledWith('OTP 7482 Verified ✓');
+      await vi.waitFor(() => {
+        expect(handleVerified).toHaveBeenCalledWith('OTP 7482 Verified ✓');
+      });
       expect(useRiderStore.getState().tripPhase).toBe('idle');
     });
   });

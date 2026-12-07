@@ -1,4 +1,5 @@
 import Redis from 'ioredis';
+import type { ConnectionOptions } from 'bullmq';
 import './env';
 
 export function getRedisUrl(): string {
@@ -26,6 +27,38 @@ export function getRedisClient(url?: string): Redis {
     });
   }
   return redisInstance;
+}
+
+/**
+ * Builds BullMQ-compatible Redis ConnectionOptions (requires maxRetriesPerRequest: null for blocking workers)
+ * derived directly from the shared REDIS_URL configuration.
+ */
+export function getBullMqConnectionOptions(url?: string): ConnectionOptions {
+  const resolvedUrl = url || getRedisUrl();
+  try {
+    const parsed = new URL(resolvedUrl);
+    const isTls = parsed.protocol === 'rediss:';
+    const dbNum =
+      parsed.pathname && parsed.pathname.length > 1
+        ? Number.parseInt(parsed.pathname.slice(1), 10)
+        : undefined;
+
+    return {
+      host: parsed.hostname || '127.0.0.1',
+      port: parsed.port ? Number.parseInt(parsed.port, 10) : 6379,
+      ...(parsed.username ? { username: decodeURIComponent(parsed.username) } : {}),
+      ...(parsed.password ? { password: decodeURIComponent(parsed.password) } : {}),
+      ...(Number.isFinite(dbNum) ? { db: dbNum } : {}),
+      ...(isTls ? { tls: { rejectUnauthorized: false } } : {}),
+      maxRetriesPerRequest: null,
+    };
+  } catch {
+    return {
+      host: '127.0.0.1',
+      port: 6379,
+      maxRetriesPerRequest: null,
+    };
+  }
 }
 
 export async function closeRedis(): Promise<void> {

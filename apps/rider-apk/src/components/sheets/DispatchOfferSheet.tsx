@@ -14,8 +14,12 @@ export const DispatchOfferSheet: React.FC<DispatchOfferSheetProps> = ({
   onAccept,
   onDecline,
 }) => {
-  const { incomingOffer } = useRiderStore();
-  const [secondsLeft, setSecondsLeft] = useState(30);
+  const { incomingOffer, simulationMode } = useRiderStore();
+  const computeRemaining = () =>
+    incomingOffer?.expiresAt
+      ? Math.max(0, Math.ceil((incomingOffer.expiresAt - Date.now()) / 1000))
+      : 30;
+  const [secondsLeft, setSecondsLeft] = useState(computeRemaining);
 
   useEffect(() => {
     if (!isOpen) {
@@ -24,33 +28,55 @@ export const DispatchOfferSheet: React.FC<DispatchOfferSheetProps> = ({
     }
 
     playDispatchOfferChime();
-    setSecondsLeft(30);
+    const initialSecs = incomingOffer?.expiresAt
+      ? Math.max(1, Math.ceil((incomingOffer.expiresAt - Date.now()) / 1000))
+      : 30;
+    setSecondsLeft(initialSecs);
 
     const interval = setInterval(() => {
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
+      if (incomingOffer?.expiresAt) {
+        const rem = Math.max(0, Math.ceil((incomingOffer.expiresAt - Date.now()) / 1000));
+        setSecondsLeft(rem);
+        if (rem <= 0) {
           clearInterval(interval);
           onDecline();
-          return 0;
         }
-        return prev - 1;
-      });
+      } else {
+        setSecondsLeft((prev) => {
+          if (prev <= 1) {
+            clearInterval(interval);
+            onDecline();
+            return 0;
+          }
+          return prev - 1;
+        });
+      }
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [isOpen, onDecline]);
+  }, [isOpen, incomingOffer?.orderId, incomingOffer?.expiresAt, onDecline]);
 
   if (!isOpen) return null;
 
   const fareFormatted = incomingOffer?.riderEarningKobo
-    ? `₦${(incomingOffer.riderEarningKobo / 100).toLocaleString()}`
-    : '₦3,200';
+    ? `₦${Math.floor(incomingOffer.riderEarningKobo / 100).toLocaleString('en-NG')}`
+    : simulationMode
+    ? '₦3,200'
+    : '₦—';
   const distanceFormatted = incomingOffer?.estimatedDistanceKm
     ? `${incomingOffer.estimatedDistanceKm} km`
-    : '4.8 km';
-  const pickupAddress = incomingOffer?.pickupAddress || '14 Commercial Ave, Yaba • 1.1 km away';
-  const pickupName = incomingOffer?.pickupLandmark || 'Kuchi Empire';
-  const dropoffAddress = 'Victoria Island Towers, Lagos • Sarah Jenkins';
+    : simulationMode
+    ? '4.8 km'
+    : '— km';
+  const pickupAddress =
+    incomingOffer?.pickupAddress ||
+    (simulationMode ? '14 Commercial Ave, Yaba • 1.1 km away' : 'Pickup address confirmed on accept');
+  const pickupName =
+    incomingOffer?.pickupLandmark || (simulationMode ? 'Kuchi Empire' : 'Sender Pickup');
+  const stopsCount = incomingOffer?.stopsCount || 1;
+  const dropoffAddress = simulationMode
+    ? 'Victoria Island Towers, Lagos • Sarah Jenkins'
+    : `${stopsCount} delivery stop${stopsCount > 1 ? 's' : ''} • Drop-off details unlock on accept`;
 
   const percentage = Math.max(0, Math.min(100, (secondsLeft / 30) * 100));
 
@@ -71,7 +97,7 @@ export const DispatchOfferSheet: React.FC<DispatchOfferSheetProps> = ({
             <h3 id="offerSheetTitle" style={{ fontSize: '17px', fontWeight: 800, letterSpacing: '-0.02em' }}>
               New delivery request
             </h3>
-            <span className="live-chip">New trip</span>
+            <span className="live-chip">New delivery</span>
           </div>
           <span
             id="offerCountdownPill"
@@ -214,7 +240,7 @@ export const DispatchOfferSheet: React.FC<DispatchOfferSheetProps> = ({
             }}
             data-testid="offer-accept-btn"
           >
-            <span>Accept trip ✓</span>
+            <span>Accept delivery ✓</span>
           </button>
           <button
             type="button"

@@ -1,6 +1,7 @@
 import React from 'react';
 import { Navigation } from 'lucide-react';
 import { useRiderStore } from '../store/riderStore';
+import { resolveLagosCorridorLabel } from '../utils/appConfig';
 
 export interface NearbySurgeRadarProps {
   onOpenFullMap: () => void;
@@ -11,7 +12,8 @@ export const NearbySurgeRadar: React.FC<NearbySurgeRadarProps> = ({
   onOpenFullMap,
   onTriggerSurgeDispatch,
 }) => {
-  const { showToast, triggerDemoOffer, riderStatus } = useRiderStore();
+  const { showToast, triggerDemoOffer, riderStatus, currentLocation } = useRiderStore();
+  const zoneInfo = resolveLagosCorridorLabel(currentLocation);
 
   const handleHubClick = (name: string, mult: string, bonus: string) => {
     showToast(`${name} (${mult} Surge • ${bonus} per drop)`);
@@ -28,7 +30,7 @@ export const NearbySurgeRadar: React.FC<NearbySurgeRadarProps> = ({
         <div>
           <span className="micro-label">NEARBY DELIVERY ZONES</span>
           <div style={{ fontSize: '14px', fontWeight: 800, marginTop: '2px' }}>
-            Yaba Tech Hub • <span style={{ color: 'var(--accent-orange)' }}>1.4x Active</span>
+            {zoneInfo.hubName}
           </div>
         </div>
         <button

@@ -92,19 +92,19 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         </span>
       </button>
 
-      {/* Invisible test compatibility bridge for Central QR Orb */}
+      {/* Center Quick QR & Handover Scanner Action */}
       <button
         type="button"
-        className="nav-center-qr-orb sr-only !w-px !h-px !min-w-0 !min-h-0 !p-0 !m-0 !border-0 pointer-events-none"
+        className="nav-center-qr-orb w-11 h-11 rounded-2xl bg-[#18181B] hover:bg-black text-[#FF5722] flex items-center justify-center shadow-md active:scale-95 transition-all shrink-0 mx-1 cursor-pointer"
         onClick={handleQrClick}
         title="Quick QR & Handover Scanner"
         aria-label="Quick QR & Handover Scanner"
         data-testid="nav-center-qr-orb"
       >
-        <QrCode size={1} />
+        <QrCode size={19} strokeWidth={2.2} />
       </button>
 
-      {/* Tab 3: Rides / Deliveries (matches Video Tab 3) */}
+      {/* Tab 3: Deliveries */}
       <button
         type="button"
         className={`nav-tab-btn flex-1 py-1 flex flex-col items-center justify-center transition-colors cursor-pointer ${
@@ -112,13 +112,13 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         }`}
         data-screen="history"
         onClick={() => handleTabClick('history')}
-        aria-label="Rides"
+        aria-label="Deliveries"
       >
         <span className="nav-circle-wrap !w-auto !h-auto !bg-transparent !shadow-none !text-inherit flex items-center justify-center">
           <Clock size={22} strokeWidth={isHistoryActive ? 2.4 : 1.8} />
         </span>
         <span className={`text-[10px] font-bold mt-1 tracking-tight ${isHistoryActive ? 'text-zinc-950' : 'text-zinc-400'}`}>
-          Rides
+          Deliveries
         </span>
       </button>
 

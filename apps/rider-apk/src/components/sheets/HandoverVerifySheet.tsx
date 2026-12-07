@@ -1,5 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { useRiderStore } from '../../store/riderStore';
+import { compressPodPhotoUnder300KB, CompressedPhotoResult } from '../../services/imageCompressor.service';
+import { captureNativeCameraPhoto } from '../../services/nativeDevice.service';
 import {
   playKeypadChime,
   playVerifiedSuccessChime,
@@ -19,16 +22,22 @@ export const HandoverVerifySheet: React.FC<HandoverVerifySheetProps> = ({
   onVerified,
   initialMode = 'qr',
 }) => {
-  const { completeCurrentTrip, showToast, activeOrder, simulationMode } = useRiderStore();
+  const { verifyDeliveryPin, showToast, activeOrder, simulationMode, isSubmitting } = useRiderStore();
   const [mode, setMode] = useState<'qr' | 'otp'>(initialMode);
   const [torchOn, setTorchOn] = useState(false);
   const [otpDigits, setOtpDigits] = useState<string[]>([]);
+  const [qrScannedPin, setQrScannedPin] = useState('');
+  const [compressedPhoto, setCompressedPhoto] = useState<CompressedPhotoResult | null>(null);
+  const [isCompressing, setIsCompressing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const podInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (isOpen) {
       setMode(initialMode);
       setOtpDigits([]);
+      setQrScannedPin('');
+      setCompressedPhoto(null);
       setErrorMsg(null);
       setTorchOn(false);
     }
@@ -37,7 +46,43 @@ export const HandoverVerifySheet: React.FC<HandoverVerifySheetProps> = ({
   if (!isOpen) return null;
 
   const recipientName =
-    activeOrder?.stops?.[0]?.recipientName || (simulationMode ? 'Sarah Jenkins' : 'Recipient');
+    activeOrder?.stops?.[0]?.recipientName || (simulationMode ? 'Recipient (Test)' : 'Recipient');
+  const earningNaira = activeOrder?.riderEarningKobo
+    ? `₦${Math.floor(activeOrder.riderEarningKobo / 100).toLocaleString('en-NG')}`
+    : 'Fare';
+
+  const handlePhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setIsCompressing(true);
+    setErrorMsg(null);
+    try {
+      const compressed = await compressPodPhotoUnder300KB(file);
+      setCompressedPhoto(compressed);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'POD image compression failed');
+    } finally {
+      setIsCompressing(false);
+    }
+  };
+
+  const handleTriggerPhoto = async () => {
+    if (isCompressing || isSubmitting) return;
+    if (Capacitor.isNativePlatform()) {
+      setIsCompressing(true);
+      setErrorMsg(null);
+      try {
+        const res = await captureNativeCameraPhoto('camera');
+        if (res) setCompressedPhoto(res);
+      } catch (err: any) {
+        setErrorMsg(err?.message || 'Camera capture cancelled');
+      } finally {
+        setIsCompressing(false);
+      }
+      return;
+    }
+    podInputRef.current?.click();
+  };
 
   const handleAppendDigit = (digit: string) => {
     if (otpDigits.length < 4) {
@@ -61,33 +106,50 @@ export const HandoverVerifySheet: React.FC<HandoverVerifySheetProps> = ({
     setErrorMsg(null);
   };
 
-  const handleCompleteHandover = (proofType: string) => {
+  const submitServerDeliveryVerification = async (pin: string, proofLabel: string) => {
+    const cleanPin = pin.replace(/\D/g, '').slice(-4);
+    if (!/^\d{4}$/.test(cleanPin)) {
+      playErrorChime();
+      setErrorMsg('A valid 4-digit recipient delivery PIN is required');
+      showToast('Please enter full 4-digit delivery PIN');
+      return;
+    }
+
+    if (!compressedPhoto) {
+      playErrorChime();
+      setErrorMsg('Proof of Delivery photo (<300KB) is required before verifying handover');
+      showToast('Snap or upload POD photo first');
+      return;
+    }
+
+    const res = await verifyDeliveryPin(
+      cleanPin,
+      compressedPhoto.dataUrl,
+      compressedPhoto.byteSize,
+      1
+    );
+
+    if (!res.success) {
+      playErrorChime();
+      setErrorMsg(res.error || 'Invalid delivery PIN. Confirm 4-digit code with recipient.');
+      showToast(res.error || 'Delivery verification rejected');
+      return;
+    }
+
     playVerifiedSuccessChime();
-    completeCurrentTrip();
-    showToast(`${proofType} • ₦3,200 credited to wallet`);
+    showToast(`${proofLabel} • Verified by fleet server`);
     if (onVerified) {
-      onVerified(proofType);
+      onVerified(proofLabel);
     }
     onClose();
   };
 
-  const handleSubmitOtp = () => {
-    const enteredPin = otpDigits.join('');
-    if (enteredPin.length < 4) {
-      playErrorChime();
-      setErrorMsg('Please enter a 4-digit PIN');
-      showToast('Please enter full 4-digit PIN');
-      return;
-    }
+  const handleSubmitQr = () => {
+    void submitServerDeliveryVerification(qrScannedPin, 'QR Handover Verified ✓');
+  };
 
-    // Accept demo PIN '7482' or any 4-digit PIN in test/simulation mode
-    if (enteredPin === '7482' || enteredPin.length === 4) {
-      handleCompleteHandover(`OTP ${enteredPin} Verified ✓`);
-    } else {
-      playErrorChime();
-      setErrorMsg(simulationMode ? 'Invalid PIN. Hint: 7482' : 'Invalid PIN code. Please confirm with recipient.');
-      showToast('Invalid PIN code');
-    }
+  const handleSubmitOtp = () => {
+    void submitServerDeliveryVerification(otpDigits.join(''), `OTP ${otpDigits.join('')} Verified ✓`);
   };
 
   return (
@@ -176,7 +238,7 @@ export const HandoverVerifySheet: React.FC<HandoverVerifySheetProps> = ({
               </div>
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '12px' }}>
+            <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '10px' }}>
               <button
                 type="button"
                 id="torchBtn"
@@ -188,16 +250,74 @@ export const HandoverVerifySheet: React.FC<HandoverVerifySheetProps> = ({
               </button>
             </div>
 
+            <div style={{ marginBottom: '10px' }}>
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={12}
+                value={qrScannedPin}
+                onChange={(e) => {
+                  setQrScannedPin(e.target.value);
+                  setErrorMsg(null);
+                }}
+                placeholder="Scanned QR handover PIN (4 digits)"
+                data-testid="qr-scanned-pin-input"
+                className="w-full px-3 py-2.5 rounded-xl border border-zinc-300 text-xs font-mono font-bold text-[#18181B]"
+              />
+            </div>
+
+            {errorMsg && (
+              <div
+                data-testid="handover-error-banner"
+                style={{
+                  textAlign: 'center',
+                  color: 'var(--accent-red)',
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  marginBottom: '8px',
+                }}
+              >
+                {errorMsg}
+              </div>
+            )}
+
             <button
               type="button"
               className="btn-orange-xl"
-              onClick={() => handleCompleteHandover('QR Code Scanned ✓')}
+              disabled={isSubmitting || isCompressing}
+              onClick={handleSubmitQr}
               data-testid="btn-verify-qr-submit"
             >
-              <span>Verify &amp; Complete Handover ✓</span>
+              <span>{isSubmitting ? 'Verifying with Server...' : 'Verify POD & Complete Handover ✓'}</span>
             </button>
           </div>
         )}
+
+        {/* Shared POD Photo Upload Control (<300KB required by server) */}
+        <div style={{ marginTop: '10px', marginBottom: '10px' }}>
+          <input
+            ref={podInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="hidden"
+            onChange={handlePhotoSelect}
+            data-testid="handover-pod-input"
+          />
+          <button
+            type="button"
+            onClick={() => void handleTriggerPhoto()}
+            disabled={isCompressing || isSubmitting}
+            data-testid="handover-pod-btn"
+            className="w-full py-2.5 px-3 rounded-xl border border-dashed border-zinc-300 bg-zinc-50 hover:border-[#FF5722] text-xs font-bold text-[#18181B]"
+          >
+            {isCompressing
+              ? 'Compressing POD Photo (<300KB)...'
+              : compressedPhoto
+              ? `POD Photo Ready (${Math.max(1, Math.round(compressedPhoto.byteSize / 1024))} KB ✓) — Tap to Retake`
+              : '📷 Snap / Upload POD Photo (<300KB) *'}
+          </button>
+        </div>
 
         {/* Mode B: 4-Digit Customer OTP Keypad */}
         {mode === 'otp' && (
@@ -289,10 +409,11 @@ export const HandoverVerifySheet: React.FC<HandoverVerifySheetProps> = ({
               <button
                 type="button"
                 className="btn-orange-xl"
+                disabled={isSubmitting || isCompressing}
                 onClick={handleSubmitOtp}
                 data-testid="btn-verify-otp-submit"
               >
-                <span>Confirm OTP &amp; Credit ₦3,200 ✓</span>
+                <span>{isSubmitting ? 'Verifying PIN...' : `Confirm OTP & Verify (${earningNaira}) ✓`}</span>
               </button>
             </div>
           </div>

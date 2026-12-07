@@ -1,7 +1,10 @@
 'use client';
 
-import React, { useState } from 'react';
-import { FleetBikeTelemetryItem } from '@logistics/shared-types';
+import React, { useEffect, useRef, useState } from 'react';
+import * as maplibregl from 'maplibre-gl';
+import 'maplibre-gl/dist/maplibre-gl.css';
+import type { StyleSpecification } from 'maplibre-gl';
+import { FleetBikeTelemetryItem, toGeoJsonPoint } from '@logistics/shared-types';
 import { Radio, AlertTriangle, RefreshCw, Bike, Zap, X } from 'lucide-react';
 
 export interface GodsEyeFleetMapProps {
@@ -10,6 +13,69 @@ export interface GodsEyeFleetMapProps {
   onReassignOrder?: (orderId: string, trackingCode: string, currentRiderId: string) => void;
   onRefresh?: () => void;
   isLoading?: boolean;
+}
+
+const LAGOS_CENTER = { lat: 6.5244, lng: 3.3792 };
+const CLUSTER_SOURCE_ID = 'gods-eye-bikes-source';
+
+const GODS_EYE_MAP_STYLE: StyleSpecification = {
+  version: 8,
+  sources: {
+    'osm-tiles': {
+      type: 'raster',
+      tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
+      tileSize: 256,
+      attribution: '&copy; OpenStreetMap contributors',
+    },
+  },
+  layers: [
+    {
+      id: 'osm-tiles-layer',
+      type: 'raster',
+      source: 'osm-tiles',
+      minzoom: 0,
+      maxzoom: 19,
+      paint: {
+        'raster-saturation': -0.45,
+        'raster-brightness-min': 0.1,
+      },
+    },
+  ],
+};
+
+function hasWebGLSupport(): boolean {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return false;
+  if (typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent || '')) {
+    return false;
+  }
+  try {
+    const canvas = document.createElement('canvas');
+    return Boolean(canvas.getContext('webgl2') || canvas.getContext('webgl'));
+  } catch {
+    return false;
+  }
+}
+
+function buildFleetGeoJson(bikes: FleetBikeTelemetryItem[]): GeoJSON.FeatureCollection {
+  return {
+    type: 'FeatureCollection',
+    features: bikes.map((bike) => ({
+      type: 'Feature',
+      geometry: {
+        type: 'Point',
+        // GOLDEN RULE 4: GeoJSON strictly requires [longitude, latitude]
+        coordinates: toGeoJsonPoint({ lat: bike.lat, lng: bike.lng }).coordinates,
+      },
+      properties: {
+        riderUserId: bike.riderUserId,
+        plateNumber: bike.plateNumber,
+        status: bike.status,
+        isMockLocation: bike.isMockLocation,
+        speed: bike.speed,
+        bearing: bike.bearing,
+      },
+    })),
+  };
 }
 
 export function GodsEyeFleetMap({
@@ -22,6 +88,15 @@ export function GodsEyeFleetMap({
   const [filter, setFilter] = useState<'all' | 'available' | 'busy' | 'mock_flagged'>('all');
   const [selectedBike, setSelectedBike] = useState<FleetBikeTelemetryItem | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [webglSupported, setWebglSupported] = useState(false);
+
+  const mapContainerRef = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<maplibregl.Map | null>(null);
+  const markersRef = useRef<maplibregl.Marker[]>([]);
+
+  useEffect(() => {
+    setWebglSupported(hasWebGLSupport());
+  }, []);
 
   const filteredBikes = bikes.filter((bike) => {
     if (filter === 'available' && bike.status !== 'available') return false;
@@ -45,8 +120,135 @@ export function GodsEyeFleetMap({
     }
   };
 
+  // Initialize MapLibre GL JS with GeoJSON Clustering Source
+  useEffect(() => {
+    if (!webglSupported || !mapContainerRef.current || mapRef.current) return;
+
+    maplibregl.setWorkerUrl('/maplibre-gl-worker.mjs');
+
+    const map = new maplibregl.Map({
+      container: mapContainerRef.current,
+      style: GODS_EYE_MAP_STYLE,
+      center: toGeoJsonPoint(LAGOS_CENTER).coordinates,
+      zoom: 11.4,
+      attributionControl: false,
+    });
+
+    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+
+    map.on('load', () => {
+      if (!map.getSource(CLUSTER_SOURCE_ID)) {
+        map.addSource(CLUSTER_SOURCE_ID, {
+          type: 'geojson',
+          data: buildFleetGeoJson(filteredBikes),
+          cluster: true,
+          clusterMaxZoom: 13,
+          clusterRadius: 45,
+        });
+
+        map.addLayer({
+          id: 'gods-eye-clusters',
+          type: 'circle',
+          source: CLUSTER_SOURCE_ID,
+          filter: ['has', 'point_count'],
+          paint: {
+            'circle-color': '#FF5722',
+            'circle-radius': ['step', ['get', 'point_count'], 18, 10, 24, 30, 30],
+            'circle-stroke-width': 2,
+            'circle-stroke-color': '#FFFFFF',
+          },
+        });
+
+        map.addLayer({
+          id: 'gods-eye-cluster-count',
+          type: 'symbol',
+          source: CLUSTER_SOURCE_ID,
+          filter: ['has', 'point_count'],
+          layout: {
+            'text-field': ['get', 'point_count_abbreviated'],
+            'text-size': 12,
+          },
+          paint: {
+            'text-color': '#FFFFFF',
+          },
+        });
+
+        map.on('click', 'gods-eye-clusters', async (e) => {
+          const features = map.queryRenderedFeatures(e.point, { layers: ['gods-eye-clusters'] });
+          const clusterFeature = features[0];
+          const clusterId = clusterFeature?.properties?.cluster_id;
+          const src = map.getSource(CLUSTER_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
+          if (!src || !clusterFeature || clusterId === undefined) return;
+          try {
+            const zoom = await src.getClusterExpansionZoom(clusterId);
+            const coords = (clusterFeature.geometry as GeoJSON.Point).coordinates as [number, number];
+            map.easeTo({ center: coords, zoom });
+          } catch {
+            // Non-fatal
+          }
+        });
+      }
+    });
+
+    mapRef.current = map;
+
+    return () => {
+      markersRef.current.forEach((m) => m.remove());
+      markersRef.current = [];
+      map.remove();
+      mapRef.current = null;
+    };
+  }, [webglSupported]);
+
+  // Synchronize GeoJSON cluster source and individual bike DOM markers in strictly [lng, lat] order
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!webglSupported || !map) return;
+
+    const src = map.getSource(CLUSTER_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
+    if (src) {
+      src.setData(buildFleetGeoJson(filteredBikes));
+    }
+
+    markersRef.current.forEach((m) => m.remove());
+    markersRef.current = [];
+
+    filteredBikes.forEach((bike) => {
+      const el = document.createElement('div');
+      el.className = 'flex flex-col items-center cursor-pointer group';
+      el.setAttribute('data-testid', `godseye-bike-marker-${bike.plateNumber}`);
+
+      const bgColor = bike.isMockLocation
+        ? '#E11D48'
+        : bike.status === 'available'
+        ? '#10B981'
+        : bike.status === 'busy'
+        ? '#FF5722'
+        : '#475569';
+
+      el.innerHTML = `
+        <div style="width:30px;height:30px;border-radius:10px;background:${bgColor};color:#FFFFFF;border:2px solid #FFFFFF;box-shadow:0 3px 10px rgba(0,0,0,0.28);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:800;">
+          <span style="display:inline-block;transform:rotate(${bike.bearing || 0}deg);">▲</span>
+        </div>
+        <div style="margin-top:2px;padding:1px 6px;border-radius:4px;background:rgba(255,255,255,0.96);border:1px solid #E2E8F0;font-size:9px;font-family:monospace;font-weight:700;color:#0F172A;white-space:nowrap;">
+          ${bike.plateNumber} (${bike.speed}km/h)
+        </div>
+      `;
+
+      el.addEventListener('click', () => handleBikeClick(bike));
+
+      const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
+        .setLngLat(toGeoJsonPoint({ lat: bike.lat, lng: bike.lng }).coordinates)
+        .addTo(map);
+      markersRef.current.push(marker);
+    });
+  }, [webglSupported, filteredBikes]);
+
   return (
-    <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm flex flex-col h-[600px] relative">
+    <div
+      data-testid="gods-eye-fleet-map"
+      className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm flex flex-col h-[600px] relative"
+    >
       {/* Map Control Header */}
       <div className="p-4 border-b border-slate-200 bg-white/95 backdrop-blur-md flex flex-wrap items-center justify-between gap-3 z-30">
         <div className="flex items-center gap-3">
@@ -59,7 +261,8 @@ export function GodsEyeFleetMap({
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
             </h3>
             <p className="text-[11px] text-slate-500 font-mono">
-              Live Redis GPS Telemetry • {bikes.length} Total Registered Bike{bikes.length === 1 ? '' : 's'}
+              Live Redis GPS Telemetry • {bikes.length} Total Registered Bike
+              {bikes.length === 1 ? '' : 's'}
             </p>
           </div>
         </div>
@@ -130,104 +333,116 @@ export function GodsEyeFleetMap({
       </div>
 
       {/* Search Input Bar */}
-      <div className="px-4 py-2 bg-slate-50/80 border-b border-slate-200 flex items-center justify-between text-xs font-mono z-20">
+      <div className="px-4 py-2 bg-slate-50/80 border-b border-slate-200 flex items-center justify-between gap-3 text-xs font-mono z-20">
         <input
-          type="text"
+          type="search"
+          name="fleet-search-filter"
+          autoComplete="off"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           placeholder="Filter by plate (KJA-XXX), rider name, or tracking code..."
-          className="bg-white border border-slate-300 rounded-xl px-3 py-1.5 text-slate-900 placeholder-slate-400 focus:outline-none focus:border-bayniks-orange w-80 text-xs shadow-sm font-sans"
+          className="bg-white border border-slate-300 rounded-xl px-3 py-1.5 text-slate-900 placeholder-slate-400 focus:outline-none focus:border-bayniks-orange w-full sm:w-96 text-xs shadow-sm font-sans"
         />
         <div className="text-slate-500 text-[11px] hidden sm:block">
           Displaying {filteredBikes.length} of {bikes.length} couriers
         </div>
       </div>
 
-      {/* Vector Radar Canvas */}
+      {/* Clustered MapLibre GL Canvas (WebGL) OR Calibrated Radar Fallback (jsdom / Non-WebGL) */}
       <div className="relative flex-1 bg-slate-100 overflow-hidden flex items-center justify-center select-none">
-        {/* Radar Concentric Rings & Crosshair Grid */}
-        <div className="absolute inset-0 opacity-40 pointer-events-none">
-          <div className="absolute inset-0 bg-[radial-gradient(#CBD5E1_1px,transparent_1px)] [background-size:28px_28px]" />
-          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[300px] h-[300px] rounded-full border border-slate-300" />
-          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[480px] h-[480px] rounded-full border border-slate-300/80" />
-          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[660px] h-[660px] rounded-full border border-slate-300/60" />
-          <div className="absolute top-0 bottom-0 left-1/2 w-[1px] bg-slate-300" />
-          <div className="absolute left-0 right-0 top-1/2 h-[1px] bg-slate-300" />
-        </div>
-
-        {/* Lagos Hub Center Marker */}
-        <div className="absolute z-10 flex flex-col items-center pointer-events-none">
-          <div className="w-8 h-8 rounded-xl bg-white border border-slate-300 flex items-center justify-center text-xs text-bayniks-orange font-bold shadow-sm">
-            <svg className="w-5 h-3.5 rounded-xs overflow-hidden" viewBox="0 0 6 4" aria-hidden="true"><rect width="2" height="4" fill="#008751"/><rect x="2" width="2" height="4" fill="#FFFFFF"/><rect x="4" width="2" height="4" fill="#008751"/></svg>
-          </div>
-          <span className="text-[9px] font-mono text-slate-500 font-bold mt-0.5">Lagos Fleet Hub</span>
-        </div>
-
-        {/* Fleet Bike Radar Markers */}
-        {filteredBikes.map((bike, idx) => {
-          // Normalize lat/lng relative to Lagos Central (6.5244, 3.3792) for high-fidelity radar positioning
-          const deltaLat = (bike.lat - 6.5244) * 2600;
-          const deltaLng = (bike.lng - 3.3792) * 2600;
-          // Clamp inside viewport
-          const clampedX = Math.max(-320, Math.min(320, deltaLng));
-          const clampedY = Math.max(-200, Math.min(200, -deltaLat));
-
-          const isSelected = selectedBike?.riderUserId === bike.riderUserId;
-
-          // Color coded marker classes
-          let markerColor = 'bg-slate-600 text-white border-slate-400'; // offline
-          if (bike.isMockLocation) {
-            markerColor = 'bg-rose-600 text-white border-rose-300 animate-bounce shadow-md';
-          } else if (bike.status === 'available') {
-            markerColor = 'bg-emerald-500 text-white border-emerald-200 shadow-md';
-          } else if (bike.status === 'busy') {
-            markerColor = 'bg-bayniks-orange text-white border-orange-200 shadow-bolt-glow';
-          }
-
-          return (
-            <div
-              key={bike.riderUserId}
-              style={{
-                transform: `translate(${clampedX}px, ${clampedY}px)`,
-              }}
-              onClick={() => handleBikeClick(bike)}
-              className="absolute z-20 flex flex-col items-center cursor-pointer group transition-transform duration-300"
-            >
-              {/* Bike Icon Marker with Heading Vector */}
-              <div className="relative">
-                <div
-                  className={`w-8 h-8 rounded-xl border flex items-center justify-center text-xs transition-transform group-hover:scale-125 ${markerColor} ${
-                    isSelected ? 'ring-2 ring-slate-900 scale-110 shadow-lg' : ''
-                  }`}
-                >
-                  <span
-                    style={{ transform: `rotate(${bike.bearing}deg)` }}
-                    className="inline-block transition-transform"
-                  >
-                    <Bike className="w-4 h-4" />
-                  </span>
-                </div>
-
-                {bike.isMockLocation && (
-                  <span className="absolute -top-2 -right-2 text-[10px] bg-rose-600 text-white px-1 rounded-full font-bold animate-ping">
-                    !
-                  </span>
-                )}
-              </div>
-
-              {/* Plate Number & Speed Pill */}
-              <div className="mt-1 px-1.5 py-0.5 rounded bg-white/95 border border-slate-200 text-[9px] font-mono text-slate-700 whitespace-nowrap shadow-sm flex items-center gap-1 font-semibold">
-                <span className="font-bold text-slate-900">{bike.plateNumber}</span>
-                <span className="text-slate-500">({bike.speed}km/h)</span>
-              </div>
+        {webglSupported ? (
+          <div
+            ref={mapContainerRef}
+            className="w-full h-full"
+            data-testid="gods-eye-maplibre-canvas"
+          />
+        ) : (
+          <>
+            <div className="absolute inset-0 opacity-40 pointer-events-none">
+              <div className="absolute inset-0 bg-[radial-gradient(#CBD5E1_1px,transparent_1px)] [background-size:28px_28px]" />
+              <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[300px] h-[300px] rounded-full border border-slate-300" />
+              <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[480px] h-[480px] rounded-full border border-slate-300/80" />
+              <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[660px] h-[660px] rounded-full border border-slate-300/60" />
+              <div className="absolute top-0 bottom-0 left-1/2 w-[1px] bg-slate-300" />
+              <div className="absolute left-0 right-0 top-1/2 h-[1px] bg-slate-300" />
             </div>
-          );
-        })}
 
-        {filteredBikes.length === 0 && (
-          <div className="absolute z-20 p-4 rounded-xl bg-white border border-slate-200 shadow-sm text-center text-xs text-slate-500 font-mono">
-            No bikes match the current filter criteria.
-          </div>
+            <div className="absolute z-10 flex flex-col items-center pointer-events-none">
+              <div className="w-8 h-8 rounded-xl bg-white border border-slate-300 flex items-center justify-center text-xs text-bayniks-orange font-bold shadow-sm">
+                <svg className="w-5 h-3.5 rounded-xs overflow-hidden" viewBox="0 0 6 4" aria-hidden="true">
+                  <rect width="2" height="4" fill="#008751" />
+                  <rect x="2" width="2" height="4" fill="#FFFFFF" />
+                  <rect x="4" width="2" height="4" fill="#008751" />
+                </svg>
+              </div>
+              <span className="text-[9px] font-mono text-slate-500 font-bold mt-0.5">
+                Lagos Fleet Hub
+              </span>
+            </div>
+
+            {filteredBikes.map((bike) => {
+              const deltaLat = (bike.lat - LAGOS_CENTER.lat) * 2600;
+              const deltaLng = (bike.lng - LAGOS_CENTER.lng) * 2600;
+              const clampedX = Math.max(-320, Math.min(320, deltaLng));
+              const clampedY = Math.max(-200, Math.min(200, -deltaLat));
+
+              const isSelected = selectedBike?.riderUserId === bike.riderUserId;
+
+              let markerColor = 'bg-slate-600 text-white border-slate-400';
+              if (bike.isMockLocation) {
+                markerColor = 'bg-rose-600 text-white border-rose-300 animate-bounce shadow-md';
+              } else if (bike.status === 'available') {
+                markerColor = 'bg-emerald-500 text-white border-emerald-200 shadow-md';
+              } else if (bike.status === 'busy') {
+                markerColor = 'bg-bayniks-orange text-white border-orange-200 shadow-bolt-glow';
+              }
+
+              return (
+                <div
+                  key={bike.riderUserId}
+                  data-testid={`godseye-bike-marker-${bike.plateNumber}`}
+                  data-lnglat={`${bike.lng.toFixed(4)},${bike.lat.toFixed(4)}`}
+                  style={{
+                    transform: `translate(${clampedX}px, ${clampedY}px)`,
+                  }}
+                  onClick={() => handleBikeClick(bike)}
+                  className="absolute z-20 flex flex-col items-center cursor-pointer group transition-transform duration-300"
+                >
+                  <div className="relative">
+                    <div
+                      className={`w-8 h-8 rounded-xl border flex items-center justify-center text-xs transition-transform group-hover:scale-125 ${markerColor} ${
+                        isSelected ? 'ring-2 ring-slate-900 scale-110 shadow-lg' : ''
+                      }`}
+                    >
+                      <span
+                        style={{ transform: `rotate(${bike.bearing}deg)` }}
+                        className="inline-block transition-transform"
+                      >
+                        <Bike className="w-4 h-4" />
+                      </span>
+                    </div>
+
+                    {bike.isMockLocation && (
+                      <span className="absolute -top-2 -right-2 text-[10px] bg-rose-600 text-white px-1 rounded-full font-bold animate-ping">
+                        !
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="mt-1 px-1.5 py-0.5 rounded bg-white/95 border border-slate-200 text-[9px] font-mono text-slate-700 whitespace-nowrap shadow-sm flex items-center gap-1 font-semibold">
+                    <span className="font-bold text-slate-900">{bike.plateNumber}</span>
+                    <span className="text-slate-500">({bike.speed}km/h)</span>
+                  </div>
+                </div>
+              );
+            })}
+
+            {filteredBikes.length === 0 && (
+              <div className="absolute z-20 p-4 rounded-xl bg-white border border-slate-200 shadow-sm text-center text-xs text-slate-500 font-mono">
+                No bikes match the current filter criteria.
+              </div>
+            )}
+          </>
         )}
       </div>
 
@@ -275,7 +490,9 @@ export function GodsEyeFleetMap({
               <div className="text-[11px] font-mono text-slate-500 flex items-center gap-3">
                 <span>Phone: {selectedBike.phone}</span>
                 <span>• Speed: {selectedBike.speed} km/h</span>
-                <span>• Coords: {selectedBike.lat.toFixed(4)}, {selectedBike.lng.toFixed(4)}</span>
+                <span>
+                  • Coords: {selectedBike.lat.toFixed(4)}, {selectedBike.lng.toFixed(4)}
+                </span>
                 {selectedBike.activeTrackingCode && (
                   <span className="text-bayniks-orange font-bold">
                     • Order: {selectedBike.activeTrackingCode}
@@ -316,4 +533,3 @@ export function GodsEyeFleetMap({
     </div>
   );
 }
-

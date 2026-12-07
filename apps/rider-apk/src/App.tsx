@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { useRiderStore } from './store/riderStore';
+import { useRiderStore, resolveWsUrl } from './store/riderStore';
 import { nativeLifecycleService } from './services/nativeLifecycle.service';
 import { registerDispatchPushNotifications } from './services/nativeDevice.service';
+import { offlineTelemetryQueue } from './services/offlineTelemetryQueue.service';
 import { io } from 'socket.io-client';
-import { SOCKET_EVENTS, JobNewOffer } from '@logistics/shared-types';
+import { SOCKET_EVENTS, JobNewOffer, getOrderRoom } from '@logistics/shared-types';
 import { MobileAppShell } from './components/MobileAppShell';
 import { HeroEspressoCard } from './components/HeroEspressoCard';
 import { AvailabilityBar } from './components/AvailabilityBar';
@@ -25,17 +26,21 @@ import { RiderInboxScreen } from './components/RiderInboxScreen';
 import { RiderSettingsScreen } from './components/RiderSettingsScreen';
 import { DriverScoreActivityScreen } from './components/DriverScoreActivityScreen';
 import { RiderEarningsDualScreen } from './components/RiderEarningsDualScreen';
+import { RiderEarningsSheet } from './components/RiderEarningsSheet';
+import { RiderSupportSheet } from './components/RiderSupportSheet';
 import { VirtualDebtTopUpModal } from './components/sheets/VirtualDebtTopUpModal';
 import { ScheduledOrdersSheet } from './components/sheets/ScheduledOrdersSheet';
 import { RiderPortalPrivacyModal, InfoSheetMode } from './components/sheets/RiderPortalPrivacyModal';
 import { MockLocationWarningModal } from './components/MockLocationWarningModal';
 import { batteryOptimizationService } from './services/batteryOptimization.service';
+import { backgroundLocationService } from './services/backgroundLocation.service';
 
 export function App() {
   const {
     isLoggedIn,
     riderStatus,
     tripPhase,
+    activeOrder,
     authToken,
     incomingOffer,
     acceptOffer,
@@ -43,6 +48,7 @@ export function App() {
     declineOffer,
     triggerDemoOffer,
     simulationMode,
+    isLowBatteryThrottled,
     activeTab,
     setActiveTab,
     showToast,
@@ -65,29 +71,33 @@ export function App() {
   const [isDebtTopUpOpen, setIsDebtTopUpOpen] = useState(false);
   const [isScheduledOrdersOpen, setIsScheduledOrdersOpen] = useState(false);
   const [infoSheetMode, setInfoSheetMode] = useState<InfoSheetMode>(null);
-  const [isHandoverVerifyOpen, setIsHandoverVerifyOpen] = useState(() => {
-    if (typeof window === 'undefined') return false;
-    return new URLSearchParams(window.location.search).get('view') === 'verify';
-  });
-  const [handoverVerifyMode, setHandoverVerifyMode] = useState<'qr' | 'otp'>(() => {
-    if (typeof window === 'undefined') return 'qr';
-    return new URLSearchParams(window.location.search).get('verifyMode') === 'otp' ? 'otp' : 'qr';
-  });
+  const [isHandoverVerifyOpen, setIsHandoverVerifyOpen] = useState(false);
+  const [handoverVerifyMode, setHandoverVerifyMode] = useState<'qr' | 'otp'>('qr');
   const [isEditProfileOpen, setIsEditProfileOpen] = useState(false);
   const [isDetailSheetOpen, setIsDetailSheetOpen] = useState(false);
+  const [isEarningsSheetOpen, setIsEarningsSheetOpen] = useState(false);
+  const [isSupportSheetOpen, setIsSupportSheetOpen] = useState(false);
   const [detailSheetType, setDetailSheetType] = useState<DynamicDetailSheetType>('personal');
   const [scoreActivityInitialTab, setScoreActivityInitialTab] = useState<'score' | 'activity'>('activity');
   const [authModalMode, setAuthModalMode] = useState<'welcome' | 'login_options' | 'login' | 'register' | 'otp_method' | 'otp'>('login');
   const [forceLandingView, setForceLandingView] = useState(false);
 
-  // Restore saved rider session from localStorage on app boot
+  // Restore saved rider session from localStorage on app boot (ignoring dummy fallback tokens)
   useEffect(() => {
     try {
+      const isTestMode = (import.meta as any).env?.MODE === 'test';
       if (typeof window !== 'undefined' && window.localStorage) {
         const savedAuth = window.localStorage.getItem('bayniks_rider_auth');
         if (savedAuth) {
           const parsed = JSON.parse(savedAuth);
-          if (parsed && parsed.authToken && parsed.riderUser) {
+          const token = String(parsed?.authToken || '');
+          const isDummy =
+            !token ||
+            token === 'jwt-rider-live' ||
+            token === 'jwt-verified-token' ||
+            token.startsWith('jwt-mock-rider-session-') ||
+            token.startsWith('jwt-rider-session-');
+          if (parsed && parsed.riderUser && (isTestMode || !isDummy)) {
             useRiderStore.setState({
               isLoggedIn: true,
               authToken: parsed.authToken,
@@ -103,23 +113,18 @@ export function App() {
     } catch {}
   }, []);
 
-  // URL query parameter support for view deep-linking & QA inspection
+  // URL query parameter support for view deep-linking (unauthenticated auth screens always allowed;
+  // QA mock cockpit overrides require explicit ?qa=1 in development/test only — never active in production).
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
     const viewParam = params.get('view');
     const phaseParam = params.get('phase');
+    const allowQaMockShortcut =
+      ((import.meta as any).env?.MODE === 'test' || Boolean((import.meta as any).env?.DEV)) &&
+      params.get('qa') === '1';
 
-    if (viewParam === 'drawer') {
-      useRiderStore.setState({ isLoggedIn: true });
-      setForceLandingView(false);
-      setActiveTab('home');
-      setDrawerOpen(true);
-    } else if (viewParam === 'home' || viewParam === 'cockpit') {
-      useRiderStore.setState({ isLoggedIn: true });
-      setForceLandingView(false);
-      setActiveTab('home');
-    } else if (viewParam === 'landing' || viewParam === 'welcome') {
+    if (viewParam === 'landing' || viewParam === 'welcome') {
       setForceLandingView(true);
     } else if (viewParam === 'login') {
       setAuthModalMode('login');
@@ -133,106 +138,117 @@ export function App() {
     } else if (viewParam === 'otp') {
       setAuthModalMode('otp');
       setAuthModalOpen(true);
-    } else if (viewParam === 'history') {
-      setActiveTab('history');
-    } else if (viewParam === 'inbox') {
-      setActiveTab('inbox');
-    } else if (viewParam === 'settings') {
-      setActiveTab('settings');
-    } else if (viewParam === 'score') {
-      useRiderStore.setState({ isLoggedIn: true });
-      setForceLandingView(false);
-      const tabQ = params.get('tab');
-      setScoreActivityInitialTab(tabQ === 'activity' ? 'activity' : 'score');
-      setActiveTab('score');
-    } else if (viewParam === 'activity' || viewParam === 'confirm_rate') {
-      useRiderStore.setState({ isLoggedIn: true });
-      setForceLandingView(false);
-      setScoreActivityInitialTab('activity');
-      setActiveTab('score');
-    } else if (viewParam === 'earnings' || viewParam === 'earnings_dual' || viewParam === 'balances') {
-      useRiderStore.setState({ isLoggedIn: true });
-      setForceLandingView(false);
-      setActiveTab('earnings_dual');
-    } else if (viewParam === 'kyc') {
-      setActiveTab('kyc');
-    } else if (viewParam === 'profile') {
-      setActiveTab('profile');
-    } else if (viewParam === 'chat' || viewParam === 'support') {
-      setActiveTab('profile');
-      setDetailSheetType('support_sos');
-      setIsDetailSheetOpen(true);
-    } else if (viewParam === 'map') {
-      setIsFullMapOpen(true);
-    } else if (viewParam === 'verify') {
-      const modeQ = params.get('verifyMode');
-      setHandoverVerifyMode(modeQ === 'otp' ? 'otp' : 'qr');
-      setIsHandoverVerifyOpen(true);
-    } else if (viewParam === 'offer') {
-      useRiderStore.setState({ isLoggedIn: true });
-      setForceLandingView(false);
-      setActiveTab('home');
-      triggerDemoOffer();
-    } else if (viewParam === 'confirm_price') {
-      useRiderStore.setState({
-        isLoggedIn: true,
-        tripPriceConfirmation: {
-          cashKobo: 40000,
-          subsidyKobo: 10000,
-          totalKobo: 50000,
-          customerName: 'Ebi',
-          tripId: 'TRIP-884920',
-        },
-      });
-      setActiveTab('home');
-    } else if (viewParam === 'debt') {
-      setIsDebtTopUpOpen(true);
-    } else if (viewParam === 'mock') {
-      setMockLocation(true, 'Android Fake GPS provider detected');
-    }
-
-    if (phaseParam) {
-      useRiderStore.setState({
-        isLoggedIn: true,
-        tripPhase: phaseParam as any,
-        riderStatus: 'busy',
-        activeOrder: {
-          _id: 'ord-preview-473215090',
-          trackingCode: '#473215090',
-          status:
-            phaseParam === 'arriving_pickup'
-              ? 'rider_assigned'
-              : phaseParam === 'at_pickup'
-              ? 'arrived_pickup'
-              : phaseParam === 'in_transit'
-              ? 'in_transit'
-              : 'at_dropoff',
-          vehicleType: 'bike',
-          paymentMethod: 'wallet',
-          totalFareKobo: 250000,
-          riderEarningKobo: 200000,
-          estimatedDistanceKm: 4.2,
-          pickup: {
-            address: 'Otigba Street, Computer Village, Ikeja, Lagos',
-            landmark: 'Beside slot main building, Yellow canopy',
-            location: { lat: 6.5933, lng: 3.3421 },
-            contactName: 'Sarah Johnson (Sender)',
-            contactPhone: '+2348021112233',
+    } else if (allowQaMockShortcut) {
+      if (viewParam === 'drawer') {
+        useRiderStore.setState({ isLoggedIn: true });
+        setForceLandingView(false);
+        setActiveTab('home');
+        setDrawerOpen(true);
+      } else if (viewParam === 'home' || viewParam === 'cockpit') {
+        useRiderStore.setState({ isLoggedIn: true });
+        setForceLandingView(false);
+        setActiveTab('home');
+      } else if (viewParam === 'history') {
+        setActiveTab('history');
+      } else if (viewParam === 'inbox') {
+        setActiveTab('inbox');
+      } else if (viewParam === 'settings') {
+        setActiveTab('settings');
+      } else if (viewParam === 'score') {
+        useRiderStore.setState({ isLoggedIn: true });
+        setForceLandingView(false);
+        const tabQ = params.get('tab');
+        setScoreActivityInitialTab(tabQ === 'activity' ? 'activity' : 'score');
+        setActiveTab('score');
+      } else if (viewParam === 'activity' || viewParam === 'confirm_rate') {
+        useRiderStore.setState({ isLoggedIn: true });
+        setForceLandingView(false);
+        setScoreActivityInitialTab('activity');
+        setActiveTab('score');
+      } else if (viewParam === 'earnings' || viewParam === 'earnings_dual' || viewParam === 'balances') {
+        useRiderStore.setState({ isLoggedIn: true });
+        setForceLandingView(false);
+        setActiveTab('earnings_dual');
+      } else if (viewParam === 'kyc') {
+        setActiveTab('kyc');
+      } else if (viewParam === 'profile') {
+        setActiveTab('profile');
+      } else if (viewParam === 'chat' || viewParam === 'support') {
+        setActiveTab('profile');
+        setDetailSheetType('support_sos');
+        setIsDetailSheetOpen(true);
+      } else if (viewParam === 'map') {
+        setIsFullMapOpen(true);
+      } else if (viewParam === 'verify') {
+        const modeQ = params.get('verifyMode');
+        setHandoverVerifyMode(modeQ === 'otp' ? 'otp' : 'qr');
+        setIsHandoverVerifyOpen(true);
+      } else if (viewParam === 'offer') {
+        useRiderStore.setState({ isLoggedIn: true });
+        setForceLandingView(false);
+        setActiveTab('home');
+        triggerDemoOffer();
+      } else if (viewParam === 'confirm_price') {
+        useRiderStore.setState({
+          isLoggedIn: true,
+          tripPriceConfirmation: {
+            cashKobo: 40000,
+            subsidyKobo: 10000,
+            totalKobo: 50000,
+            customerName: 'Ebi',
+            tripId: 'TRIP-884920',
           },
-          stops: [
-            {
-              sequenceNumber: 1,
-              recipientName: 'Michael Chen (Recipient)',
-              recipientPhone: '+2348034445566',
-              dropoffAddress: 'Victoria Island Towers, Plot 4, Lagos',
-              dropoffLandmark: 'Beside Civic Centre, Waterfront Gate',
-              dropoffLocation: { lat: 6.4312, lng: 3.4256 },
-              packageDescription: 'Business documents • Express Bike',
-              status: 'pending',
+        });
+        setActiveTab('home');
+      } else if (viewParam === 'debt') {
+        setIsDebtTopUpOpen(true);
+      } else if (viewParam === 'mock') {
+        setMockLocation(true, 'Android Fake GPS provider detected');
+      }
+
+      if (phaseParam) {
+        useRiderStore.setState({
+          isLoggedIn: true,
+          tripPhase: phaseParam as any,
+          riderStatus: 'busy',
+          activeOrder: {
+            _id: 'ord-preview-473215090',
+            trackingCode: '#473215090',
+            status:
+              phaseParam === 'arriving_pickup'
+                ? 'rider_assigned'
+                : phaseParam === 'at_pickup'
+                ? 'arrived_pickup'
+                : phaseParam === 'in_transit'
+                ? 'in_transit'
+                : 'at_dropoff',
+            vehicleType: 'bike',
+            paymentMethod: 'wallet',
+            totalFareKobo: 250000,
+            riderEarningKobo: 200000,
+            estimatedDistanceKm: 4.2,
+            pickup: {
+              address: 'Otigba Street, Computer Village, Ikeja, Lagos',
+              landmark: 'Beside slot main building, Yellow canopy',
+              location: { lat: 6.5933, lng: 3.3421 },
+              contactName: 'Sarah Johnson (Sender)',
+              contactPhone: '+2348021112233',
             },
-          ],
-        },
-      });
+            stops: [
+              {
+                sequenceNumber: 1,
+                recipientName: 'Michael Chen (Recipient)',
+                recipientPhone: '+2348034445566',
+                dropoffAddress: 'Victoria Island Towers, Plot 4, Lagos',
+                dropoffLandmark: 'Beside Civic Centre, Waterfront Gate',
+                dropoffLocation: { lat: 6.4312, lng: 3.4256 },
+                packageDescription: 'Business documents • Express Bike',
+                status: 'pending',
+              },
+            ],
+          },
+        });
+      }
     }
   }, [setActiveTab, setDrawerOpen, setAuthModalOpen, triggerDemoOffer]);
 
@@ -264,26 +280,90 @@ export function App() {
     };
   }, [setBatteryStatus, showToast]);
 
-  // Socket.io real-time dispatch & FCM Push Notifications listener
+  // Socket.io real-time dispatch, offline queue recovery, & FCM Push Notifications listener
   useEffect(() => {
     if (!authToken || simulationMode) return;
 
-    const socketUrl =
-      (import.meta as any).env?.VITE_WS_URL ||
-      (import.meta as any).env?.VITE_API_BASE_URL ||
-      'http://localhost:4000';
+    const socketUrl = resolveWsUrl();
     const socket = io(socketUrl, {
       auth: { token: authToken },
       transports: ['websocket', 'polling'],
       reconnectionAttempts: 10,
     });
 
+    useRiderStore.getState().setActiveSocket(socket);
+
     socket.on('connect', () => {
-      // connected
+      useRiderStore.getState().setSocketConnected(true);
+      useRiderStore.getState().setNetworkConnected(true);
+      void useRiderStore.getState().syncOfflinePings();
+      const currOrder = useRiderStore.getState().activeOrder;
+      if (currOrder?._id) {
+        socket.emit(SOCKET_EVENTS.ROOM_JOIN_PRIVATE, { room: getOrderRoom(currOrder._id) });
+      }
+    });
+
+    socket.on(SOCKET_EVENTS.CHAT_MESSAGE_RECEIVED, (incoming: any) => {
+      if (!incoming || !incoming.text) return;
+      useRiderStore.getState().receiveChatMessage({
+        id: incoming._id || `sock-msg-${Date.now()}`,
+        sender: incoming.senderRole === 'rider' ? 'rider' : 'customer',
+        text: String(incoming.text),
+        time: incoming.createdAt
+          ? new Date(incoming.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+          : new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      });
+    });
+
+    socket.on('disconnect', () => {
+      useRiderStore.getState().setSocketConnected(false);
     });
 
     socket.on(SOCKET_EVENTS.JOB_NEW_OFFER, (offer: JobNewOffer) => {
       receiveJobOffer(offer);
+    });
+
+    socket.on(SOCKET_EVENTS.ORDER_STATUS_UPDATE, (update: { orderId?: string; status?: string }) => {
+      const currOrder = useRiderStore.getState().activeOrder;
+      if (
+        update?.status === 'cancelled' &&
+        currOrder &&
+        (!update.orderId || update.orderId === currOrder._id)
+      ) {
+        backgroundLocationService.stopForegroundDeliveryTracking();
+        useRiderStore.setState({
+          activeOrder: null,
+          tripPhase: 'idle',
+          riderStatus: useRiderStore.getState().isDebtLocked ? 'offline' : 'available',
+          isProximityArrivalPromptOpen: false,
+          tripPriceConfirmation: null,
+        });
+        showToast('Active order was cancelled. Returning to dispatch standby.');
+      }
+    });
+
+    const handleOnline = () => {
+      useRiderStore.getState().setNetworkConnected(true);
+      void useRiderStore.getState().syncOfflinePings();
+    };
+    const handleOffline = () => {
+      useRiderStore.getState().setNetworkConnected(false);
+    };
+    const handleVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        void useRiderStore.getState().syncOfflinePings();
+      }
+    };
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    void offlineTelemetryQueue.startNetworkMonitoring((connected) => {
+      useRiderStore.getState().setNetworkConnected(connected);
+      if (connected) {
+        void useRiderStore.getState().syncOfflinePings();
+      }
     });
 
     registerDispatchPushNotifications({
@@ -299,9 +379,30 @@ export function App() {
     }).catch(() => {});
 
     return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      void offlineTelemetryQueue.stopNetworkMonitoring();
+      useRiderStore.getState().setActiveSocket(null);
+      useRiderStore.getState().setSocketConnected(false);
       socket.disconnect();
     };
   }, [authToken, simulationMode, receiveJobOffer]);
+
+  // Periodic online-idle GPS heartbeat so Redis GEO remains fresh while waiting for orders
+  useEffect(() => {
+    if (!authToken || simulationMode || riderStatus !== 'available' || activeOrder !== null) {
+      return;
+    }
+
+    const intervalMs = isLowBatteryThrottled ? 15000 : 10000;
+    void useRiderStore.getState().emitIdleHeartbeatPing();
+    const timer = setInterval(() => {
+      void useRiderStore.getState().emitIdleHeartbeatPing();
+    }, intervalMs);
+
+    return () => clearInterval(timer);
+  }, [authToken, simulationMode, riderStatus, activeOrder, isLowBatteryThrottled]);
 
   const handleDrawerNavigate = (target: DrawerNavTarget) => {
     if (target === 'home') {
@@ -321,13 +422,9 @@ export function App() {
       setDetailSheetType('vehicle');
       setIsDetailSheetOpen(true);
     } else if (target === 'support_sos') {
-      setActiveTab('profile');
-      setDetailSheetType('support_sos');
-      setIsDetailSheetOpen(true);
+      setIsSupportSheetOpen(true);
     } else if (target === 'chat') {
-      setActiveTab('profile');
-      setDetailSheetType('support_sos');
-      setIsDetailSheetOpen(true);
+      setIsSupportSheetOpen(true);
     } else if (target === 'auth') {
       setAuthModalMode('login');
       setAuthModalOpen(true);
@@ -375,8 +472,7 @@ export function App() {
                 <RiderCockpitMapHome
                   onOpenDrawer={() => setDrawerOpen(true)}
                   onOpenSafety={() => {
-                    setDetailSheetType('support_sos');
-                    setIsDetailSheetOpen(true);
+                    setIsSupportSheetOpen(true);
                   }}
                   onOpenFullMap={() => setIsFullMapOpen(true)}
                   onOpenEarnings={() => {
@@ -411,8 +507,7 @@ export function App() {
               <RiderSettingsScreen
                 onOpenKyc={() => setActiveTab('kyc')}
                 onOpenSupport={() => {
-                  setDetailSheetType('support_sos');
-                  setIsDetailSheetOpen(true);
+                  setIsSupportSheetOpen(true);
                 }}
                 onOpenDrawer={() => setDrawerOpen(true)}
               />
@@ -422,8 +517,7 @@ export function App() {
               <RiderSettingsScreen
                 onOpenKyc={() => setActiveTab('kyc')}
                 onOpenSupport={() => {
-                  setDetailSheetType('support_sos');
-                  setIsDetailSheetOpen(true);
+                  setIsSupportSheetOpen(true);
                 }}
                 onOpenDrawer={() => setDrawerOpen(true)}
               />
@@ -440,8 +534,7 @@ export function App() {
               <RiderEarningsDualScreen
                 onBack={() => setActiveTab('home')}
                 onOpenCashout={() => {
-                  setDetailSheetType('cashout');
-                  setIsDetailSheetOpen(true);
+                  setIsEarningsSheetOpen(true);
                 }}
                 onOpenHistory={() => setActiveTab('history')}
                 onOpenDebtTopUp={() => setIsDebtTopUpOpen(true)}
@@ -535,11 +628,22 @@ export function App() {
           setIsEditProfileOpen(true);
         }}
         onOpenCashout={() => {
-          setDetailSheetType('cashout');
+          setIsDetailSheetOpen(false);
+          setIsEarningsSheetOpen(true);
         }}
         onOpenDebtTopUp={() => {
           setIsDebtTopUpOpen(true);
         }}
+      />
+
+      <RiderEarningsSheet
+        isOpen={isEarningsSheetOpen}
+        onClose={() => setIsEarningsSheetOpen(false)}
+      />
+
+      <RiderSupportSheet
+        isOpen={isSupportSheetOpen}
+        onClose={() => setIsSupportSheetOpen(false)}
       />
 
       {/* Feature 2: In-App Paystack Virtual Debt Clearance Modal */}

@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useRiderStore } from '../store/riderStore';
 import { playKeypadChime } from '../utils/audioChimes';
+import { BAYNIKS_RIDER_APP_VERSION } from '../utils/appConfig';
 
 export interface RiderSettingsScreenProps {
   onOpenKyc: () => void;
@@ -44,7 +45,7 @@ interface VehicleOption {
 }
 
 const INITIAL_VEHICLES: VehicleOption[] = [
-  { id: 'veh-1', plate: 'FST476FB', description: 'Toyota Corolla 2004, Silver' },
+  { id: 'veh-1', plate: 'FST476FB', description: 'Bajaj Boxer 150cc, Matte Black' },
   { id: 'veh-2', plate: 'KJA921BD', description: 'Bajaj Boxer 150cc, Red' },
   { id: 'veh-3', plate: 'LSR304AP', description: 'TVS HLX Plus 125cc, Black' },
 ];
@@ -481,7 +482,7 @@ export const RiderSettingsScreen: React.FC<RiderSettingsScreenProps> = ({
               data-testid="account-driver-portal-row"
               className="w-full px-5 py-4 flex items-center justify-between text-left hover:bg-zinc-50 transition-colors"
             >
-              <span className="text-[15px] font-medium text-[#18181B]">Driver Portal</span>
+              <span className="text-[15px] font-medium text-[#18181B]">Courier Portal</span>
               <ChevronRight size={17} className="text-zinc-400" />
             </button>
           </div>
@@ -502,7 +503,7 @@ export const RiderSettingsScreen: React.FC<RiderSettingsScreenProps> = ({
                 </span>
                 <div>
                   <p className="text-[15px] font-medium text-[#18181B]">
-                    Invite friends to drive
+                    Invite couriers to deliver
                   </p>
                   <p className="text-[12.5px] text-zinc-400 mt-0.5">
                     Share your code {inviteCode}
@@ -549,7 +550,7 @@ export const RiderSettingsScreen: React.FC<RiderSettingsScreenProps> = ({
             </span>
           </div>
           <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-[#FF5722] text-white">
-            Bayniks Driver
+            Bayniks Courier
           </span>
         </header>
 
@@ -557,19 +558,19 @@ export const RiderSettingsScreen: React.FC<RiderSettingsScreenProps> = ({
           <div className="bg-white rounded-2xl p-4 border border-zinc-200/70 space-y-1">
             <h3 className="text-[18px] font-bold text-[#18181B]">My Documents</h3>
             <p className="text-[12.5px] text-zinc-500">
-              Here are documents associated with your driver profile.
+              Here are documents associated with your courier profile.
             </p>
           </div>
 
           {[
             {
-              title: "Driver's License",
-              desc: 'Provide a clear driver license showing license number, full name, and birth date.',
+              title: "Rider's License",
+              desc: 'Provide a clear rider license showing license number, full name, and birth date.',
               file: 'DL-VERIFIED-EFR10537AA03.jpg',
               uploaded: '08/12/2020',
             },
             {
-              title: "Driver's profile photo",
+              title: "Courier's profile photo",
               desc: 'Clear portrait picture of yourself looking forward with good lighting.',
               file: 'SELFIE-PORTRAIT-2026.jpg',
               uploaded: '02/08/2022',
@@ -635,7 +636,7 @@ export const RiderSettingsScreen: React.FC<RiderSettingsScreenProps> = ({
             </span>
           </div>
           <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-[#FF5722] text-white">
-            Bayniks Driver
+            Bayniks Courier
           </span>
         </header>
 
@@ -644,7 +645,7 @@ export const RiderSettingsScreen: React.FC<RiderSettingsScreenProps> = ({
             <div>
               <h3 className="text-[18px] font-bold text-[#18181B]">Profile</h3>
               <p className="text-[12.5px] text-zinc-500">
-                Check your driver profile details associated with Bayniks.
+                Check your courier profile details associated with Bayniks.
               </p>
             </div>
             {[
@@ -994,7 +995,7 @@ export const RiderSettingsScreen: React.FC<RiderSettingsScreenProps> = ({
 
         {/* Centered App Version */}
         <p className="text-center text-[12px] text-zinc-400 font-medium pt-6 pb-4">
-          App version DA.44.1
+          App version {BAYNIKS_RIDER_APP_VERSION}
         </p>
 
         {/* Direct Logout Button Preserved on Settings Page */}
@@ -1024,10 +1025,10 @@ export const RiderSettingsScreen: React.FC<RiderSettingsScreenProps> = ({
         >
           <div>
             <p className="text-[14.5px] font-bold text-white leading-snug">
-              Want to request a trip?
+              Want to send a parcel?
             </p>
             <p className="text-[12.5px] font-medium text-[#FF5722] mt-0.5">
-              Get passenger app
+              Get customer app
             </p>
           </div>
           <ChevronRight size={18} className="text-[#FF5722] shrink-0" />

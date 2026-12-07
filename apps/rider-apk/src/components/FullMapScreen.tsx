@@ -10,7 +10,9 @@ import {
 import { useRiderStore } from '../store/riderStore';
 import { openGoogleMapsNavigation } from '../utils/navigationDeepLink';
 import { requestRealDeviceLocationWithDiagnostics } from '../utils/locationSearch';
+import { resolveLagosCorridorLabel } from '../utils/appConfig';
 import { BayniksLiveMap } from './map/BayniksLiveMap';
+import { PinVerificationModal } from './PinVerificationModal';
 
 export interface FullMapScreenProps {
   isOpen: boolean;
@@ -31,6 +33,8 @@ export const FullMapScreen: React.FC<FullMapScreenProps> = ({
     plateNumber,
     toggleOnlineStatus,
     advanceTripPhase,
+    verifyPickupPin,
+    verifyDeliveryPin,
     triggerDemoOffer,
     showToast,
     riderUser,
@@ -43,9 +47,14 @@ export const FullMapScreen: React.FC<FullMapScreenProps> = ({
     dispatchRadiusKm,
   } = useRiderStore();
   const [recenterNonce, setRecenterNonce] = useState(0);
+  const [isPinModalOpen, setIsPinModalOpen] = useState(false);
+  const [pinModalMode, setPinModalMode] = useState<'pickup' | 'dropoff'>('pickup');
+  const [pinModalError, setPinModalError] = useState<string | null>(null);
+  const [isPinSubmitting, setIsPinSubmitting] = useState(false);
 
-  const displayName = riderName || riderUser?.fullName || (simulationMode ? 'Joseph Okon' : 'Active Rider');
+  const displayName = riderName || riderUser?.fullName || (simulationMode ? 'Joseph Okon' : 'Active Courier');
   const displayPlate = plateNumber || riderUser?.plateNumber || (simulationMode ? 'BLT-4912' : '');
+  const zoneInfo = resolveLagosCorridorLabel(currentLocation);
 
   const hasActiveDelivery = Boolean(activeOrder && tripPhase !== 'idle');
   const isOnline = riderStatus === 'available' || riderStatus === 'busy';
@@ -158,23 +167,23 @@ export const FullMapScreen: React.FC<FullMapScreenProps> = ({
     } catch {}
   };
 
-  const handleMissionCta = () => {
+  const handleMissionCta = async () => {
     if (!hasActiveDelivery) return;
     if (tripPhase === 'arriving_pickup') {
-      advanceTripPhase();
+      await advanceTripPhase();
       showToast('Arrived at Pickup Location');
     } else if (tripPhase === 'at_pickup') {
-      advanceTripPhase();
-      showToast('Cargo secured in 60L courier box');
+      setPinModalError(null);
+      setPinModalMode('pickup');
+      setIsPinModalOpen(true);
     } else if (tripPhase === 'in_transit') {
-      advanceTripPhase();
-      showToast('Arrived at Victoria Island Towers');
+      await advanceTripPhase();
+      showToast('Arrived at Drop-off Destination');
     } else if (tripPhase === 'at_dropoff') {
-      if (onOpenVerification) {
-        onOpenVerification('qr');
-      } else {
-        showToast('Scan QR / OTP Handover verification active');
-      }
+      setPinModalError(null);
+      setPinModalMode('dropoff');
+      setIsPinModalOpen(true);
+      void onOpenVerification;
     }
   };
 
@@ -184,12 +193,12 @@ export const FullMapScreen: React.FC<FullMapScreenProps> = ({
       ? {
           lat: activeOrder?.pickup?.location?.lat || 6.5158,
           lng: activeOrder?.pickup?.location?.lng || 3.3718,
-          address: activeOrder?.pickup?.address || '14 Commercial Ave, Yaba',
+          address: activeOrder?.pickup?.address || 'Pickup Location',
         }
       : {
           lat: activeOrder?.stops?.[0]?.dropoffLocation?.lat || 6.4281,
           lng: activeOrder?.stops?.[0]?.dropoffLocation?.lng || 3.4219,
-          address: activeOrder?.stops?.[0]?.dropoffAddress || 'Victoria Island Towers, Plot 4',
+          address: activeOrder?.stops?.[0]?.dropoffAddress || 'Drop-off Destination',
         };
     openGoogleMapsNavigation(target.lat, target.lng, target.address);
     showToast('Handing off turn-by-turn navigation to Google Maps...');
@@ -198,8 +207,12 @@ export const FullMapScreen: React.FC<FullMapScreenProps> = ({
   const handleCallParty = () => {
     const phone =
       tripPhase === 'in_transit' || tripPhase === 'at_dropoff'
-        ? activeOrder?.stops[0]?.recipientPhone || '+2348034445566'
-        : activeOrder?.pickup.contactPhone || '+2348021112233';
+        ? activeOrder?.stops[0]?.recipientPhone || ''
+        : activeOrder?.pickup.contactPhone || '';
+    if (!phone) {
+      showToast('Contact phone unavailable for this trip');
+      return;
+    }
     showToast(`Calling ${phone}...`);
     if (typeof window !== 'undefined') {
       window.location.href = `tel:${phone}`;
@@ -207,6 +220,17 @@ export const FullMapScreen: React.FC<FullMapScreenProps> = ({
   };
 
   if (!isOpen) return null;
+
+  const pickupShort =
+    activeOrder?.pickup?.address?.split(',')[0] ||
+    (simulationMode ? 'Kuchi Empire' : 'Pickup Point');
+  const dropoffShort =
+    activeOrder?.stops?.[0]?.dropoffAddress?.split(',')[0] ||
+    (simulationMode ? 'Victoria Island Towers' : 'Drop-off Destination');
+  const contactPartyName =
+    tripPhase === 'in_transit' || tripPhase === 'at_dropoff'
+      ? activeOrder?.stops?.[0]?.recipientName || 'Recipient'
+      : activeOrder?.pickup?.contactName || 'Sender';
 
   // Compute active puck coordinate on map based on mission step
   let puckLeft = '336px';
@@ -225,21 +249,21 @@ export const FullMapScreen: React.FC<FullMapScreenProps> = ({
     } else if (tripPhase === 'at_pickup') {
       puckLeft = '322px';
       puckTop = '355px';
-      stepLabel = 'STEP 2 OF 4 • AT KUCHI EMPIRE PICKUP';
+      stepLabel = `STEP 2 OF 4 • AT ${pickupShort.toUpperCase()} PICKUP`;
       etaText = 'At Pickup';
-      ctaText = 'Confirm Collected →';
+      ctaText = 'Verify Sender PIN →';
     } else if (tripPhase === 'in_transit') {
       puckLeft = '432px';
       puckTop = '485px';
-      stepLabel = 'STEP 3 OF 4 • IN TRANSIT (3RD MAINLAND)';
-      etaText = '3.2 km • 12 min';
-      ctaText = 'Arrived at VI Towers →';
+      stepLabel = 'STEP 3 OF 4 • IN TRANSIT TO DROP-OFF';
+      etaText = `${activeOrder?.estimatedDistanceKm || 3.2} km`;
+      ctaText = 'Arrived at Drop-off →';
     } else if (tripPhase === 'at_dropoff') {
       puckLeft = '495px';
       puckTop = '698px';
       stepLabel = 'STEP 4 OF 4 • HANDOVER VERIFICATION';
       etaText = 'At Drop-off';
-      ctaText = 'Verify QR / OTP →';
+      ctaText = 'Verify PIN & POD →';
     }
   }
 
@@ -253,10 +277,14 @@ export const FullMapScreen: React.FC<FullMapScreenProps> = ({
       data-testid="full-map-screen"
     >
       {/* Floating Translucent Top Bar */}
-      <div className="full-map-topbar">
+      <div
+        className="full-map-topbar"
+        style={{ backgroundColor: 'rgba(255, 255, 255, 0.96)', color: '#18181B' }}
+      >
         <button
           type="button"
           className="full-map-back-btn"
+          style={{ backgroundColor: '#F4F4F5', color: '#18181B', borderColor: '#E4E4E7' }}
           onClick={onClose}
           data-testid="full-map-back-btn"
           aria-label="Back to cockpit"
@@ -270,15 +298,16 @@ export const FullMapScreen: React.FC<FullMapScreenProps> = ({
             style={{
               fontSize: '12px',
               fontWeight: 800,
+              color: '#18181B',
               whiteSpace: 'nowrap',
               overflow: 'hidden',
               textOverflow: 'ellipsis',
             }}
           >
-            Yaba • Lagos Mainland
+            {zoneInfo.cityLabel}
           </div>
-          <div style={{ fontSize: '10px', color: 'var(--text-secondary)', fontWeight: 600 }}>
-            4.0 km Corridor Radar
+          <div style={{ fontSize: '10px', color: '#52525B', fontWeight: 600 }}>
+            {(dispatchRadiusKm || 4).toFixed(1)} km Corridor Radar
           </div>
         </div>
 
@@ -369,15 +398,15 @@ export const FullMapScreen: React.FC<FullMapScreenProps> = ({
           riderBearing={currentBearing}
           riderLabel={`${displayName}${displayPlate ? ` • ${displayPlate}` : ''}`}
           pickupLocation={hasActiveDelivery ? activeOrder?.pickup?.location || { lat: 6.5165, lng: 3.3855 } : undefined}
-          pickupLabel={hasActiveDelivery ? 'Pickup: Kuchi Empire, Yaba' : undefined}
+          pickupLabel={hasActiveDelivery ? `Pickup: ${pickupShort}` : undefined}
           dropoffLocation={hasActiveDelivery ? activeOrder?.stops?.[0]?.dropoffLocation || { lat: 6.4281, lng: 3.4219 } : undefined}
-          dropoffLabel={hasActiveDelivery ? 'Drop-off: Victoria Island Towers' : undefined}
+          dropoffLabel={hasActiveDelivery ? `Drop-off: ${dropoffShort}` : undefined}
           routeOrigin={hasActiveDelivery ? activeOrder?.pickup?.location || { lat: 6.5165, lng: 3.3855 } : undefined}
           routeTarget={hasActiveDelivery ? activeOrder?.stops?.[0]?.dropoffLocation || { lat: 6.4281, lng: 3.4219 } : undefined}
           showRadar={isOnline && !hasActiveDelivery}
           radarRadiusKm={dispatchRadiusKm || 4}
           showSurgeZones={showSurge}
-          zoom={Math.max(10, Math.min(18, Math.round((13.5 + (zoom - 0.96) * 5) * 10) / 10))}
+          zoom={Math.max(10, Math.min(18, Math.round((13.0 + (zoom - 0.96) * 5) * 10) / 10))}
           recenterNonce={recenterNonce}
           testId="full-map-live-canvas"
           className="absolute inset-0"
@@ -398,45 +427,6 @@ export const FullMapScreen: React.FC<FullMapScreenProps> = ({
             </>
           )}
 
-          {/* Interactive Surge Hotspot Quick-Triggers */}
-          {showSurge && (
-            <div id="fullMapSurgeLayer" data-testid="full-map-surge-layer" className="pointer-events-auto">
-              <button
-                type="button"
-                className="full-map-surge-pin hot"
-                style={{ left: '295px', top: '270px' }}
-                onClick={() => {
-                  showToast('Yaba Tech Hub (1.4x Surge • +₦1,250 per drop)');
-                  if (!hasActiveDelivery && isOnline) triggerDemoOffer();
-                }}
-              >
-                <span>🔥 Yaba Tech Hub 1.4x • +₦1,250</span>
-              </button>
-              <button
-                type="button"
-                className="full-map-surge-pin hot"
-                style={{ left: '535px', top: '665px' }}
-                onClick={() => {
-                  showToast('VI Towers (1.5x Surge • +₦1,500 per drop)');
-                  if (!hasActiveDelivery && isOnline) triggerDemoOffer();
-                }}
-              >
-                <span>⚡ VI Towers 1.5x • +₦1,500</span>
-              </button>
-              <button
-                type="button"
-                className="full-map-surge-pin"
-                style={{ left: '205px', top: '165px' }}
-                onClick={() => {
-                  showToast('Ikeja Hub (1.2x Surge • +₦850 per drop)');
-                  if (!hasActiveDelivery && isOnline) triggerDemoOffer();
-                }}
-              >
-                <span>🔥 Ikeja Hub 1.2x • +₦850</span>
-              </button>
-            </div>
-          )}
-
           {/* Screen-reader / DOM status badge for active rider */}
           <div
             id="fullMapRiderPuck"
@@ -449,6 +439,46 @@ export const FullMapScreen: React.FC<FullMapScreenProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Interactive Surge Hotspot Quick-Triggers (Viewport-Bound, Non-Clipping) */}
+        {showSurge && (
+          <div
+            id="fullMapSurgeLayer"
+            data-testid="full-map-surge-layer"
+            className="absolute top-[74px] left-3 right-16 flex flex-wrap gap-1.5 z-10 pointer-events-auto"
+          >
+            <button
+              type="button"
+              className="full-map-surge-pin hot !static !transform-none !px-2.5 !py-1 !text-[10.5px]"
+              onClick={() => {
+                showToast('Yaba Tech Hub (1.4x Surge • +₦1,250 per drop)');
+                if (!hasActiveDelivery && isOnline) triggerDemoOffer();
+              }}
+            >
+              <span>🔥 Yaba Tech Hub 1.4x • +₦1,250</span>
+            </button>
+            <button
+              type="button"
+              className="full-map-surge-pin hot !static !transform-none !px-2.5 !py-1 !text-[10.5px]"
+              onClick={() => {
+                showToast('VI Towers (1.5x Surge • +₦1,500 per drop)');
+                if (!hasActiveDelivery && isOnline) triggerDemoOffer();
+              }}
+            >
+              <span>⚡ VI Towers 1.5x • +₦1,500</span>
+            </button>
+            <button
+              type="button"
+              className="full-map-surge-pin !static !transform-none !px-2.5 !py-1 !text-[10.5px]"
+              onClick={() => {
+                showToast('Ikeja Hub (1.2x Surge • +₦850 per drop)');
+                if (!hasActiveDelivery && isOnline) triggerDemoOffer();
+              }}
+            >
+              <span>🔥 Ikeja Hub 1.2x • +₦850</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Collapsible Bottom Floating Status Card / Pill */}
@@ -478,7 +508,7 @@ export const FullMapScreen: React.FC<FullMapScreenProps> = ({
                 textOverflow: 'ellipsis',
               }}
             >
-              {hasActiveDelivery ? '4.8 km • 18 min • ₦3,200' : 'Yaba Tech Hub • +₦1,250/drop'}
+              {hasActiveDelivery ? 'Active Delivery Corridor' : zoneInfo.hubName}
             </span>
           </div>
 
@@ -509,7 +539,7 @@ export const FullMapScreen: React.FC<FullMapScreenProps> = ({
                     marginBottom: '10px',
                   }}
                 >
-                  High courier demand across Yaba Central &amp; Third Mainland corridor. Go online or
+                  {zoneInfo.corridorDesc}. Go online or
                   trigger a dispatch to start earning.
                 </p>
                 <div style={{ display: 'grid', gridTemplateColumns: '1.35fr 1fr', gap: '8px' }}>
@@ -577,7 +607,7 @@ export const FullMapScreen: React.FC<FullMapScreenProps> = ({
                       }}
                       id="fmMissionRouteLabel"
                     >
-                      Kuchi Empire → Victoria Island Towers
+                      {pickupShort} → {dropoffShort}
                     </div>
                   </div>
                   <div style={{ textAlign: 'right', flexShrink: 0 }}>
@@ -627,6 +657,52 @@ export const FullMapScreen: React.FC<FullMapScreenProps> = ({
           </div>
         )}
       </div>
+
+      <PinVerificationModal
+        isOpen={isPinModalOpen}
+        mode={pinModalMode}
+        stopSequenceNumber={1}
+        recipientName={contactPartyName}
+        isSubmitting={isPinSubmitting}
+        errorMessage={pinModalError}
+        onClearError={() => setPinModalError(null)}
+        onClose={() => {
+          setPinModalError(null);
+          setIsPinModalOpen(false);
+        }}
+        onSubmitPickupPin={async (pin) => {
+          setPinModalError(null);
+          setIsPinSubmitting(true);
+          try {
+            const res = await verifyPickupPin(pin);
+            if (res.success) {
+              setIsPinModalOpen(false);
+              showToast('Pickup PIN verified. Trip started toward drop-off.');
+              return true;
+            }
+            setPinModalError(res.error || 'Invalid sender pickup PIN.');
+            return false;
+          } finally {
+            setIsPinSubmitting(false);
+          }
+        }}
+        onSubmitDeliveryPinAndPod={async (pin, photoDataUrl, byteSize) => {
+          setPinModalError(null);
+          setIsPinSubmitting(true);
+          try {
+            const res = await verifyDeliveryPin(pin, photoDataUrl, byteSize, 1);
+            if (res.success) {
+              setIsPinModalOpen(false);
+              showToast('Delivery PIN & POD verified.');
+              return true;
+            }
+            setPinModalError(res.error || 'Delivery verification failed.');
+            return false;
+          } finally {
+            setIsPinSubmitting(false);
+          }
+        }}
+      />
     </div>
   );
 };

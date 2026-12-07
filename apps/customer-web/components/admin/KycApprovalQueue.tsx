@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { ShieldCheck, CheckCircle2, X, FileText, Check } from 'lucide-react';
+import { ShieldCheck, CheckCircle2, X, FileText, Check, AlertTriangle } from 'lucide-react';
 
 export interface PendingKycApplicant {
   id: string; // profile id
@@ -23,39 +23,49 @@ export interface KycApprovalQueueProps {
   isLoading?: boolean;
 }
 
+const PRESET_REJECTION_REASONS = [
+  'Unreadable or blurry Riders Card photo',
+  'Expired or mismatched plate and card particulars',
+  'Selfie portrait does not match ID document',
+  'Invalid or unverified Lagos State Riders Card number',
+] as const;
+
 export function KycApprovalQueue({
   applicants,
   onReviewSuccess,
   isLoading = false,
 }: KycApprovalQueueProps) {
   const [processingId, setProcessingId] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(
+    null
+  );
+  const [rejectTarget, setRejectTarget] = useState<PendingKycApplicant | null>(null);
+  const [rejectionReason, setRejectionReason] = useState<string>(PRESET_REJECTION_REASONS[0]);
+  const [modalError, setModalError] = useState<string | null>(null);
 
-  const handleReview = async (applicantId: string, decision: 'approved' | 'rejected') => {
-    let rejectionReason: string | undefined;
-    if (decision === 'rejected') {
-      const reason = window.prompt('Enter rejection reason for applicant:', 'Invalid document / unreadable Riders Card');
-      if (reason === null) return; // User cancelled
-      rejectionReason = reason;
-    }
-
+  const submitDecision = async (
+    applicantId: string,
+    decision: 'approved' | 'rejected',
+    reasonText?: string
+  ) => {
     setProcessingId(applicantId);
     setFeedback(null);
 
     try {
-      const token = typeof window !== 'undefined' && typeof window.localStorage !== 'undefined'
-        ? window.localStorage.getItem('auth_token')
-        : null;
+      const token =
+        typeof window !== 'undefined' && typeof window.localStorage !== 'undefined'
+          ? window.localStorage.getItem('auth_token')
+          : null;
       const response = await fetch(`/api/v1/admin/kyc/${applicantId}`, {
         method: 'PATCH',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
-        body: JSON.stringify({
-          decision,
-          rejectionReason,
-        }),
+        body: JSON.stringify(
+          decision === 'rejected' ? { decision, rejectionReason: reasonText } : { decision }
+        ),
       });
 
       const data = await response.json();
@@ -67,6 +77,7 @@ export function KycApprovalQueue({
         type: 'success',
         message: `Rider application ${decision === 'approved' ? 'APPROVED' : 'REJECTED'} successfully!`,
       });
+      setRejectTarget(null);
       onReviewSuccess();
     } catch (err: any) {
       setFeedback({
@@ -76,6 +87,24 @@ export function KycApprovalQueue({
     } finally {
       setProcessingId(null);
     }
+  };
+
+  const openRejectionModal = (applicant: PendingKycApplicant) => {
+    setRejectTarget(applicant);
+    setRejectionReason(PRESET_REJECTION_REASONS[0]);
+    setModalError(null);
+  };
+
+  const handleConfirmReject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rejectTarget) return;
+    const trimmed = rejectionReason.trim();
+    if (!trimmed) {
+      setModalError('Please provide a clear rejection reason for the courier.');
+      return;
+    }
+    setModalError(null);
+    await submitDecision(rejectTarget.id, 'rejected', trimmed);
   };
 
   return (
@@ -106,7 +135,11 @@ export function KycApprovalQueue({
           }`}
         >
           <span>{feedback.message}</span>
-          <button type="button" onClick={() => setFeedback(null)} className="text-slate-500 hover:text-slate-900">
+          <button
+            type="button"
+            onClick={() => setFeedback(null)}
+            className="text-slate-500 hover:text-slate-900"
+          >
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
@@ -140,12 +173,12 @@ export function KycApprovalQueue({
                 const isBusy = processingId === applicant.id;
                 return (
                   <tr key={applicant.id} className="hover:bg-slate-50 transition-colors">
-                    <td className="py-3 px-4 font-bold text-slate-900">
-                      {applicant.fullName}
-                    </td>
+                    <td className="py-3 px-4 font-bold text-slate-900">{applicant.fullName}</td>
                     <td className="py-3 px-4 font-mono text-slate-700">
                       <div>{applicant.phone}</div>
-                      {applicant.email && <div className="text-[10px] text-slate-500">{applicant.email}</div>}
+                      {applicant.email && (
+                        <div className="text-[10px] text-slate-500">{applicant.email}</div>
+                      )}
                     </td>
                     <td className="py-3 px-4 font-mono text-bayniks-orange font-bold">
                       {applicant.plateNumber}
@@ -173,7 +206,7 @@ export function KycApprovalQueue({
                         <button
                           type="button"
                           disabled={isBusy || isLoading}
-                          onClick={() => handleReview(applicant.id, 'approved')}
+                          onClick={() => submitDecision(applicant.id, 'approved')}
                           className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs shadow-sm transition-all flex items-center gap-1.5 disabled:opacity-50"
                         >
                           <Check className="w-3.5 h-3.5" />
@@ -183,7 +216,7 @@ export function KycApprovalQueue({
                         <button
                           type="button"
                           disabled={isBusy || isLoading}
-                          onClick={() => handleReview(applicant.id, 'rejected')}
+                          onClick={() => openRejectionModal(applicant)}
                           className="px-3 py-1.5 rounded-xl bg-white border border-rose-200 text-rose-700 hover:bg-rose-50 font-semibold text-xs shadow-sm transition-all flex items-center gap-1.5 disabled:opacity-50"
                         >
                           <X className="w-3.5 h-3.5" />
@@ -198,6 +231,111 @@ export function KycApprovalQueue({
           </tbody>
         </table>
       </div>
+
+      {/* Accessible Structured Rejection Reason Modal */}
+      {rejectTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="kyc-reject-modal-title"
+          data-testid="kyc-rejection-modal"
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <form
+            onSubmit={handleConfirmReject}
+            className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-2xl p-5 space-y-4 text-slate-900"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <span className="text-[10px] font-mono uppercase tracking-wider font-bold text-rose-600 flex items-center gap-1">
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                  <span>KYC Verification Rejection</span>
+                </span>
+                <h4 id="kyc-reject-modal-title" className="text-base font-bold text-slate-900 mt-0.5">
+                  Reject {rejectTarget.fullName}
+                </h4>
+                <p className="text-[11px] font-mono text-slate-500 mt-0.5">
+                  Plate: {rejectTarget.plateNumber} • Card: {rejectTarget.ridersCardNumber}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close rejection modal"
+                onClick={() => setRejectTarget(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-800 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <div className="text-[11px] font-semibold text-slate-600">
+                Select standard compliance reason:
+              </div>
+              <div className="grid grid-cols-1 gap-1.5">
+                {PRESET_REJECTION_REASONS.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => {
+                      setRejectionReason(preset);
+                      setModalError(null);
+                    }}
+                    className={`px-3 py-2 rounded-xl border text-left text-xs font-medium transition-colors ${
+                      rejectionReason === preset
+                        ? 'bg-rose-50 border-rose-400 text-rose-900 font-semibold'
+                        : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="kyc-rejection-reason-input"
+                className="block text-[11px] font-semibold text-slate-600 mb-1"
+              >
+                Rejection feedback shown to courier:
+              </label>
+              <textarea
+                id="kyc-rejection-reason-input"
+                data-testid="kyc-rejection-reason-input"
+                rows={3}
+                value={rejectionReason}
+                onChange={(e) => {
+                  setRejectionReason(e.target.value);
+                  setModalError(null);
+                }}
+                placeholder="Explain exact document correction needed..."
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-bayniks-orange"
+              />
+              {modalError && <p className="text-xs font-semibold text-rose-600 mt-1">{modalError}</p>}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setRejectTarget(null)}
+                disabled={processingId === rejectTarget.id}
+                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={processingId === rejectTarget.id}
+                data-testid="kyc-confirm-reject-btn"
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold shadow-sm disabled:opacity-50"
+              >
+                {processingId === rejectTarget.id ? 'Rejecting...' : 'Confirm Rejection'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">LagosExpress Rider</string>
-    <string name="title_activity_main">LagosExpress Rider</string>
-    <string name="package_name">com.lagosexpress.rider</string>
-    <string name="custom_url_scheme">com.lagosexpress.rider</string>
+    <string name="app_name">Bayniks Rider</string>
+    <string name="title_activity_main">Bayniks Rider</string>
+    <string name="package_name">com.bayniks.rider</string>
+    <string name="custom_url_scheme">com.bayniks.rider</string>
 </resources>

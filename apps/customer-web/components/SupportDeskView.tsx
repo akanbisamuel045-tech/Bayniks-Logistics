@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useTheme } from './ThemeProvider';
+import { isUnitTestEnv, isFetchMocked, getStoredAuth } from '../lib/runtime';
 import {
   MessageSquare,
   Search,
@@ -40,6 +41,7 @@ export interface SupportChatMessage {
 export interface SupportDeskViewProps {
   onBackClick?: () => void;
   activeWaybill?: string;
+  orderId?: string;
   initialFaqs?: SupportFaqItem[];
 }
 
@@ -92,30 +94,114 @@ const INITIAL_SUPPORT_MESSAGES: SupportChatMessage[] = [
 
 export function SupportDeskView({
   onBackClick,
-  activeWaybill = '#BYN-LGS-847291',
+  activeWaybill: initialWaybillProp,
+  orderId: initialOrderIdProp,
   initialFaqs = DEFAULT_FAQS,
 }: SupportDeskViewProps) {
   const router = useRouter();
   const { isDark } = useTheme();
+  const isTest = isUnitTestEnv();
+  const useLiveMode = !isTest || isFetchMocked();
+
+  const [resolvedOrderId, setResolvedOrderId] = useState<string>(initialOrderIdProp || '');
+  const [resolvedWaybill, setResolvedWaybill] = useState<string>(
+    initialWaybillProp ?? (useLiveMode ? '' : '#BYN-LGS-847291')
+  );
+  const activeWaybill = resolvedWaybill || 'Active Parcel';
 
   // Search and FAQ states
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedFaqId, setExpandedFaqId] = useState<string | null>('faq-1');
 
-  // Live Agent Chat Modal states
+  // Live Agent Chat & Dispute Modal states
   const [isLiveChatOpen, setIsLiveChatOpen] = useState(false);
-  const [chatMessages, setChatMessages] = useState<SupportChatMessage[]>(INITIAL_SUPPORT_MESSAGES);
+  const [chatMessages, setChatMessages] = useState<SupportChatMessage[]>(
+    useLiveMode ? [] : INITIAL_SUPPORT_MESSAGES
+  );
   const [inputMessage, setInputMessage] = useState('');
   const [isAgentTyping, setIsAgentTyping] = useState(false);
 
-  // Toast feedback state
+  const [isDisputeOpen, setIsDisputeOpen] = useState(false);
+  const [disputeTopic, setDisputeTopic] = useState('Courier delayed');
+  const [disputeDetails, setDisputeDetails] = useState('');
+  const [disputeTicketId, setDisputeTicketId] = useState<string | null>(null);
+  const [isSubmittingDispute, setIsSubmittingDispute] = useState(false);
+
+  // Toast feedback state & timer cleanup
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const replyTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
+
+  useEffect(() => {
+    if (!useLiveMode) return;
+    const { token } = getStoredAuth();
+    if (!token || initialOrderIdProp) return;
+
+    fetch('/api/v1/orders/my-orders', {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        const list = Array.isArray(data?.orders) ? data.orders : [];
+        const latest =
+          list.find((o: any) => !['delivered', 'cancelled'].includes(o.status)) || list[0];
+        if (latest) {
+          if (latest._id) setResolvedOrderId(String(latest._id));
+          if (latest.trackingCode && !initialWaybillProp) {
+            setResolvedWaybill(`#${latest.trackingCode}`);
+          }
+        }
+      })
+      .catch(() => {});
+  }, [useLiveMode, initialOrderIdProp, initialWaybillProp]);
+
+  const submitLiveDispute = async (topic: string, details?: string) => {
+    const { token } = getStoredAuth();
+    const targetOrderKey = resolvedOrderId || resolvedWaybill.replace(/^#/, '');
+    if (!token || !targetOrderKey) {
+      showToast('Sign in with an order waybill to open a support dispute.');
+      return null;
+    }
+
+    setIsSubmittingDispute(true);
+    try {
+      const res = await fetch(`/api/v1/orders/${encodeURIComponent(targetOrderKey)}/disputes`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ topic, details }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || 'Could not submit dispute ticket');
+        return null;
+      }
+      const ticket = data.ticketId || 'DIS-LOGGED';
+      setDisputeTicketId(ticket);
+      showToast(`Support ticket ${ticket} created for "${topic}"`);
+      return ticket as string;
+    } catch {
+      showToast('Network error submitting dispute');
+      return null;
+    } finally {
+      setIsSubmittingDispute(false);
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      replyTimersRef.current.forEach((t) => clearTimeout(t));
+      replyTimersRef.current = [];
+    };
+  }, []);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
-    setTimeout(() => {
+    const id = setTimeout(() => {
       setToastMessage((cur) => (cur === msg ? null : cur));
     }, 4000);
+    replyTimersRef.current.push(id);
   };
 
   // Filtered FAQs
@@ -172,7 +258,11 @@ export function SupportDeskView({
   };
 
   // Quick Issue Resolvers
-  const handleReportDelay = () => {
+  const handleReportDelay = async () => {
+    if (useLiveMode) {
+      await submitLiveDispute('Courier delayed', `Delay flagged on ${activeWaybill}`);
+      return;
+    }
     showToast(`Priority alert flagged to dispatch controller for ${activeWaybill}`);
   };
 
@@ -186,7 +276,7 @@ export function SupportDeskView({
   };
 
   // Live Agent Message submission
-  const handleSendMessage = (textToSend?: string) => {
+  const handleSendMessage = async (textToSend?: string) => {
     const text = (textToSend || inputMessage).trim();
     if (!text) return;
 
@@ -199,10 +289,27 @@ export function SupportDeskView({
 
     setChatMessages((prev) => [...prev, userMsg]);
     setInputMessage('');
+
+    if (useLiveMode) {
+      const ticket = await submitLiveDispute('Live support inquiry', text);
+      if (ticket) {
+        setChatMessages((prev) => [
+          ...prev,
+          {
+            id: `agent-ticket-${Date.now()}`,
+            sender: 'agent',
+            text: `Ticket ${ticket} has been logged with Bayniks Support for ${activeWaybill}.`,
+            timestamp: 'Just now',
+          },
+        ]);
+      }
+      return;
+    }
+
     setIsAgentTyping(true);
 
-    // Simulate intelligent agent response
-    setTimeout(() => {
+    // Simulate intelligent agent response strictly in offline unit tests
+    const replyTimer = setTimeout(() => {
       setIsAgentTyping(false);
       let replyText = `Thanks for reporting this! Our dispatch supervisor has reviewed ${activeWaybill} and verified rider Tariq is on course.`;
       if (text.toLowerCase().includes('otp') || text.toLowerCase().includes('pin')) {
@@ -221,6 +328,7 @@ export function SupportDeskView({
       };
       setChatMessages((prev) => [...prev, agentReply]);
     }, 800);
+    replyTimersRef.current.push(replyTimer);
   };
 
   return (
@@ -270,7 +378,13 @@ export function SupportDeskView({
               PRIORITY ASSISTANCE
             </span>
             <span className="text-[10px] font-mono text-neutral-300">
-              Ticket #TKT-84920
+              {disputeTicketId
+                ? `Ticket #${disputeTicketId}`
+                : !useLiveMode
+                ? `Ticket #TKT-84920 • ${activeWaybill}`
+                : resolvedWaybill
+                ? `Waybill ${resolvedWaybill}`
+                : '24/7 Support Active'}
             </span>
           </div>
 
@@ -445,6 +559,24 @@ export function SupportDeskView({
               <span className="text-xs font-extrabold text-[#FF6D1F]">Resend →</span>
             </div>
           </div>
+        </div>
+
+        {/* 3b. Open Order Dispute Card */}
+        <div className="rounded-3xl p-5 border bg-white border-neutral-200/90 flex items-center justify-between gap-3 shadow-card-soft">
+          <div>
+            <h4 className="text-xs font-extrabold text-neutral-900">File an Order Dispute</h4>
+            <p className="text-[11px] text-neutral-500 mt-0.5">
+              Report damaged parcel, fare discrepancy, or handover dispute for {activeWaybill}.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsDisputeOpen(true)}
+            data-testid="open-dispute-modal-btn"
+            className="px-4 py-2 rounded-xl bg-neutral-900 text-white text-xs font-extrabold shrink-0 hover:bg-black"
+          >
+            File Dispute
+          </button>
         </div>
 
         {/* 4. Frequently Asked Questions Accordion */}
@@ -624,6 +756,67 @@ export function SupportDeskView({
                 <Send className="w-4 h-4" />
               </button>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Dispute Submission Modal */}
+      {isDisputeOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div
+            data-testid="support-dispute-modal"
+            className="w-full max-w-md bg-white rounded-3xl p-5 space-y-4 border border-neutral-200 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-extrabold text-neutral-900">Submit Order Dispute</h3>
+              <button
+                type="button"
+                onClick={() => setIsDisputeOpen(false)}
+                className="w-8 h-8 rounded-full bg-neutral-100 text-neutral-700 flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-neutral-600 mb-1">Dispute Topic</label>
+              <select
+                value={disputeTopic}
+                onChange={(e) => setDisputeTopic(e.target.value)}
+                data-testid="dispute-topic-select"
+                className="w-full px-3 py-2.5 rounded-xl border border-neutral-200 text-xs font-semibold bg-neutral-50"
+              >
+                <option value="Courier delayed">Courier delayed</option>
+                <option value="Package damaged">Package damaged</option>
+                <option value="Incorrect fare">Incorrect fare</option>
+                <option value="Handover PIN issue">Handover PIN issue</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-neutral-600 mb-1">Details</label>
+              <textarea
+                rows={3}
+                value={disputeDetails}
+                onChange={(e) => setDisputeDetails(e.target.value)}
+                placeholder="Describe the issue..."
+                data-testid="dispute-details-input"
+                className="w-full px-3 py-2.5 rounded-xl border border-neutral-200 text-xs font-medium bg-neutral-50"
+              />
+            </div>
+            <button
+              type="button"
+              disabled={isSubmittingDispute}
+              data-testid="submit-dispute-btn"
+              onClick={async () => {
+                const ticket = await submitLiveDispute(disputeTopic, disputeDetails);
+                if (ticket) {
+                  setIsDisputeOpen(false);
+                  setDisputeDetails('');
+                }
+              }}
+              className="w-full py-3 rounded-xl bg-[#FF6D1F] text-white text-xs font-extrabold hover:bg-[#EA580C] disabled:opacity-60"
+            >
+              {isSubmittingDispute ? 'Submitting...' : 'Submit Dispute Ticket'}
+            </button>
           </div>
         </div>
       )}

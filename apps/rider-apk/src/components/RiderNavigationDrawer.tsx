@@ -113,10 +113,10 @@ export const RiderNavigationDrawer: React.FC<RiderNavigationDrawerProps> = ({
 
             <div className="min-w-0">
               <h2 className="text-base font-black text-zinc-900 truncate tracking-tight">
-                {riderName || 'Bayniks Rider'}
+                {riderName || 'Bayniks Courier'}
               </h2>
               <div className="text-xs font-semibold text-zinc-600 mt-0.5 truncate">
-                Express Bike • {plateNumber || 'Lagos Courier'}
+                {plateNumber ? `Dispatch Bike • ${plateNumber}` : 'Dispatch Motorbike • Verify KYC'}
               </div>
             </div>
           </div>
@@ -126,7 +126,7 @@ export const RiderNavigationDrawer: React.FC<RiderNavigationDrawerProps> = ({
             <div className="bg-white border border-[#E4DFD7] rounded-2xl p-3 shadow-2xs">
               <div className="text-base font-black text-zinc-900 leading-tight">100%</div>
               <div className="text-[11px] font-semibold text-zinc-500 mt-0.5 leading-none">
-                Driver Score
+                Courier Score
               </div>
             </div>
             <div className="bg-white border border-[#E4DFD7] rounded-2xl p-3 shadow-2xs">
@@ -158,7 +158,7 @@ export const RiderNavigationDrawer: React.FC<RiderNavigationDrawerProps> = ({
               </div>
             </button>
 
-            {/* 2. Trip history */}
+            {/* 2. Delivery history */}
             <button
               type="button"
               onClick={() => handleNavClick('history')}
@@ -166,30 +166,30 @@ export const RiderNavigationDrawer: React.FC<RiderNavigationDrawerProps> = ({
             >
               <Clock size={22} className="text-zinc-800 shrink-0" strokeWidth={1.9} />
               <div className="min-w-0 flex-1">
-                <span className="block truncate">Trip history</span>
+                <span className="block truncate">Delivery history</span>
               </div>
             </button>
 
-            {/* 3. Scheduled rides */}
+            {/* 3. Scheduled deliveries */}
             <button
               type="button"
               onClick={() => handleNavClick('scheduled')}
               className="w-full px-5 py-3.5 flex items-center gap-4 text-[15px] font-bold text-zinc-900 hover:bg-zinc-50 active:bg-zinc-100 transition-colors text-left cursor-pointer"
-              aria-label="Scheduled rides"
+              aria-label="Scheduled deliveries"
             >
               <CalendarClock size={22} className="text-zinc-800 shrink-0" strokeWidth={1.9} />
-              <span className="block truncate">Scheduled rides</span>
+              <span className="block truncate">Scheduled deliveries</span>
             </button>
           </div>
 
-          {/* Bottom Links (Driver Portal & Privacy) */}
+          {/* Bottom Links (Courier Portal & Privacy) */}
           <div className="px-5 py-6 space-y-3.5 border-t border-zinc-100">
             <button
               type="button"
               onClick={() => handleNavClick('portal')}
               className="block text-sm font-semibold text-zinc-500 hover:text-zinc-900 transition-colors cursor-pointer text-left"
             >
-              Driver Portal
+              Courier Portal
             </button>
             <button
               type="button"

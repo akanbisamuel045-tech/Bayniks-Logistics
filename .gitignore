@@ -28,3 +28,7 @@ pnpm-debug.log*
 # OS files
 .DS_Store
 Thumbs.db
+
+# Local/test upload storage
+uploads/
+apps/api/uploads/

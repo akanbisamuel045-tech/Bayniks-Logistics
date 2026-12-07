@@ -4,6 +4,8 @@ import { render, screen, fireEvent, act } from '@testing-library/react';
 import { SignInView } from '../components/auth/SignInView';
 import { SignUpView } from '../components/auth/SignUpView';
 import { VerifyOtpView } from '../components/auth/VerifyOtpView';
+import { PortalRoleGuard } from '../components/auth/PortalRoleGuard';
+import { saveStoredAuth, clearStoredAuth } from '../lib/runtime';
 import {
   normalizeNigerianPhone,
   formatNigerianPhoneDisplay,
@@ -22,9 +24,13 @@ vi.mock('next/navigation', () => ({
   }),
 }));
 
-describe('Stage 3: Authentication Suite (SignIn, SignUp & 4-Digit OTP)', () => {
+describe('Stage 3: Authentication Suite (SignIn, SignUp & 6-Digit OTP)', () => {
+  const originalFetch = global.fetch;
+
   beforeEach(() => {
     mockPush.mockClear();
+    clearStoredAuth();
+    global.fetch = originalFetch;
     vi.useRealTimers();
   });
 
@@ -161,8 +167,8 @@ describe('Stage 3: Authentication Suite (SignIn, SignUp & 4-Digit OTP)', () => {
     });
   });
 
-  describe('4. VerifyOtpView Component', () => {
-    it('renders 4 digit inputs and target phone display', () => {
+  describe('4. VerifyOtpView Component (6-Digit Backend Contract)', () => {
+    it('renders 6 digit inputs and target phone display', () => {
       render(
         <ThemeProvider>
           <VerifyOtpView initialPhone="+2348123456789" />
@@ -174,10 +180,20 @@ describe('Stage 3: Authentication Suite (SignIn, SignUp & 4-Digit OTP)', () => {
       expect(screen.getByLabelText('OTP Digit 2')).toBeDefined();
       expect(screen.getByLabelText('OTP Digit 3')).toBeDefined();
       expect(screen.getByLabelText('OTP Digit 4')).toBeDefined();
+      expect(screen.getByLabelText('OTP Digit 5')).toBeDefined();
+      expect(screen.getByLabelText('OTP Digit 6')).toBeDefined();
     });
 
-    it('auto-advances focus and verifies when all 4 digits are entered', () => {
-      vi.useFakeTimers();
+    it('submits 6-digit OTP to backend and stores access + refresh tokens', async () => {
+      const fetchMock = vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          accessToken: 'cust-access-123',
+          refreshToken: 'cust-refresh-456',
+          user: { id: 'u-1', fullName: 'Amina', phone: '+2348123456789', role: 'customer', isVerified: true },
+        }),
+      });
+      global.fetch = fetchMock as any;
       const onSuccessMock = vi.fn();
 
       render(
@@ -186,27 +202,26 @@ describe('Stage 3: Authentication Suite (SignIn, SignUp & 4-Digit OTP)', () => {
         </ThemeProvider>
       );
 
-      const digit1 = screen.getByLabelText('OTP Digit 1');
-      const digit2 = screen.getByLabelText('OTP Digit 2');
-      const digit3 = screen.getByLabelText('OTP Digit 3');
-      const digit4 = screen.getByLabelText('OTP Digit 4');
-
-      fireEvent.change(digit1, { target: { value: '4' } });
-      fireEvent.change(digit2, { target: { value: '8' } });
-      fireEvent.change(digit3, { target: { value: '2' } });
-      fireEvent.change(digit4, { target: { value: '9' } });
-
-      const verifyBtn = screen.getByRole('button', { name: /verify & access account/i });
-      fireEvent.click(verifyBtn);
-
-      act(() => {
-        vi.advanceTimersByTime(1000);
+      const vals = ['1', '2', '3', '4', '5', '6'];
+      vals.forEach((v, idx) => {
+        fireEvent.change(screen.getByLabelText(`OTP Digit ${idx + 1}`), { target: { value: v } });
       });
 
-      expect(onSuccessMock).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => {
+        expect(onSuccessMock).toHaveBeenCalledTimes(1);
+      });
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/v1/auth/verify-otp',
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({ phone: '+2348123456789', otp: '123456' }),
+        })
+      );
+      expect(localStorage.getItem('auth_token')).toBe('cust-access-123');
+      expect(localStorage.getItem('bayniks_refresh_token')).toBe('cust-refresh-456');
     });
 
-    it('handles clipboard paste of full 4-digit OTP code', () => {
+    it('handles clipboard paste of full 6-digit OTP code', () => {
       render(
         <ThemeProvider>
           <VerifyOtpView initialPhone="+2348123456789" />
@@ -214,14 +229,103 @@ describe('Stage 3: Authentication Suite (SignIn, SignUp & 4-Digit OTP)', () => {
       );
 
       const digit1 = screen.getByLabelText('OTP Digit 1') as HTMLInputElement;
+      const digit6 = screen.getByLabelText('OTP Digit 6') as HTMLInputElement;
 
       fireEvent.paste(digit1, {
         clipboardData: {
-          getData: () => '9182',
+          getData: () => '918273',
         },
       });
 
       expect(digit1.value).toBe('9');
+      expect(digit6.value).toBe('3');
+    });
+  });
+
+  describe('5. Stage R1 Contracts (Email Login, Vendor Role SignUp & Portal Role Guard)', () => {
+    it('sends { email, password } on email sign-in and saves vendor role on Business Pro signup', async () => {
+      const fetchMock = vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          accessToken: 'vendor-access-jwt',
+          refreshToken: 'vendor-refresh-jwt',
+          user: { id: 'v-1', fullName: 'Lekki Electronics', role: 'vendor' },
+        }),
+      });
+      global.fetch = fetchMock as any;
+
+      const onSuccess = vi.fn();
+      const { unmount } = render(
+        <ThemeProvider>
+          <SignInView onSuccess={onSuccess} />
+        </ThemeProvider>
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: /email address/i }));
+      fireEvent.click(screen.getByRole('button', { name: /sign in to account/i }));
+
+      await vi.waitFor(() => expect(onSuccess).toHaveBeenCalled());
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/v1/auth/login',
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({
+            email: 'kainul.merchant@bayniks.com',
+            password: 'LagosExpress2026!',
+          }),
+        })
+      );
+      unmount();
+
+      const onProceed = vi.fn();
+      render(
+        <ThemeProvider>
+          <SignUpView onProceedToOtp={onProceed} />
+        </ThemeProvider>
+      );
+      fireEvent.click(screen.getByRole('button', { name: /business pro/i }));
+      fireEvent.change(screen.getByLabelText(/business \/ store brand name/i), {
+        target: { value: 'Lekki Store' },
+      });
+      fireEvent.change(screen.getByLabelText(/mobile phone/i), {
+        target: { value: '08123456789' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /continue to phone verification/i }));
+
+      await vi.waitFor(() => expect(onProceed).toHaveBeenCalledWith('+2348123456789'));
+      const registerCall = fetchMock.mock.calls.find(([u]) => String(u) === '/api/v1/auth/register');
+      expect(JSON.parse(String(registerCall?.[1]?.body)).role).toBe('vendor');
+    });
+
+    it('blocks unauthorized or customer-role sessions on protected Vendor/Admin portals', () => {
+      saveStoredAuth('cust-jwt', { id: 'u1', role: 'customer', fullName: 'Customer' });
+
+      const { rerender } = render(
+        <PortalRoleGuard
+          portalName="Admin Command Center"
+          allowedRoles={['admin', 'fleet_owner']}
+          requiredHint="Admin only"
+          forceEnforce={true}
+        >
+          <div>Sensitive Admin Content</div>
+        </PortalRoleGuard>
+      );
+
+      expect(screen.getByTestId('portal-role-guard-blocked')).toBeDefined();
+      expect(screen.queryByText('Sensitive Admin Content')).toBeNull();
+
+      saveStoredAuth('admin-jwt', { id: 'a1', role: 'admin', fullName: 'Super Admin' });
+      rerender(
+        <PortalRoleGuard
+          portalName="Admin Command Center"
+          allowedRoles={['admin', 'fleet_owner']}
+          requiredHint="Admin only"
+          forceEnforce={true}
+        >
+          <div>Sensitive Admin Content</div>
+        </PortalRoleGuard>
+      );
+      expect(screen.getByText('Sensitive Admin Content')).toBeDefined();
     });
   });
 });

@@ -27,8 +27,8 @@ describe('Stage 5: Nearby Surge Radar & Edge-to-Edge Full-View Lagos Map', () =>
       render(<NearbySurgeRadar onOpenFullMap={handleOpenFullMap} />);
 
       expect(screen.getByText(/NEARBY DELIVERY ZONES/i)).toBeDefined();
-      expect(screen.getByText(/Yaba Tech Hub/i)).toBeDefined();
-      expect(screen.getByText(/1.4x Active/i)).toBeDefined();
+      expect(screen.getByText(/Ikeja Hub/i)).toBeDefined();
+      expect(screen.getByText(/\+₦850\/drop/i)).toBeDefined();
 
       const fullMapBtn = screen.getByTestId('surge-radar-fullmap-btn');
       expect(fullMapBtn).toBeDefined();
@@ -65,8 +65,8 @@ describe('Stage 5: Nearby Surge Radar & Edge-to-Edge Full-View Lagos Map', () =>
       render(<FullMapScreen isOpen={true} onClose={handleClose} />);
 
       expect(screen.getByTestId('full-map-screen')).toBeDefined();
-      expect(screen.getByText(/Yaba • Lagos Mainland/i)).toBeDefined();
-      expect(screen.getByText(/4.0 km Corridor Radar/i)).toBeDefined();
+      expect(screen.getByText(/Ikeja • Lagos Mainland/i)).toBeDefined();
+      expect(screen.getByText(/km Corridor Radar/i)).toBeDefined();
       expect(screen.getByTestId('full-map-gps-badge').textContent).toContain('LIVE GPS');
 
       // Controls

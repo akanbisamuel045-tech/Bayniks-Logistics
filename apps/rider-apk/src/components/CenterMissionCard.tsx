@@ -419,7 +419,10 @@ export const CenterMissionCard: React.FC<CenterMissionCardProps> = ({
       </div>
 
       {/* Cash Collection Prompt for COD Orders */}
-      {activeOrder?.paymentMethod === 'cash' && !isCashCollected && (
+      {(activeOrder?.paymentMethod === 'pay_on_pickup' ||
+        activeOrder?.paymentMethod === 'pay_on_delivery' ||
+        activeOrder?.paymentMethod === 'cash') &&
+        !isCashCollected && (
         <div style={{ marginBottom: '10px' }}>
           <button
             type="button"

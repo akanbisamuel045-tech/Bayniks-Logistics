@@ -91,7 +91,7 @@ export const CashCollectionModal: React.FC<CashCollectionModalProps> = ({
               {formatKoboToNaira(fareKobo)}
             </div>
             <span className="text-[11px] text-neutral-600 mt-1 block font-medium">
-              20% platform commission will be deducted atomically from your wallet ledger.
+              15% platform commission will be deducted atomically from your wallet ledger.
             </span>
           </div>
 

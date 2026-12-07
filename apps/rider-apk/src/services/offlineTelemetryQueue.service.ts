@@ -1,9 +1,12 @@
 import type { RiderLocationPing } from '@logistics/shared-types';
+import { Network } from '@capacitor/network';
 
-const DB_NAME = 'lagosexpress_db';
+export const DB_NAME = 'bayniks_rider_db';
+export const LEGACY_DB_NAME = 'lagosexpress_db';
 const DB_VERSION = 1;
 const STORE_NAME = 'telemetry_queue';
-const QUEUE_STORAGE_KEY = 'lagosexpress:offline_pings_v1';
+export const QUEUE_STORAGE_KEY = 'bayniks_rider:offline_pings_v1';
+export const LEGACY_QUEUE_STORAGE_KEY = 'lagosexpress:offline_pings_v1';
 const MAX_QUEUE_SIZE = 500;
 const BATCH_CHUNK_SIZE = 100;
 
@@ -26,14 +29,16 @@ class MemoryStore {
 export class OfflineTelemetryQueueService {
   private memoryStore = new MemoryStore();
   private isFlushing = false;
+  private hasMigratedLegacyDb = false;
+  private networkListenerHandle: { remove: () => Promise<void> } | null = null;
 
   private isIndexedDbAvailable(): boolean {
     return typeof window !== 'undefined' && typeof window.indexedDB !== 'undefined';
   }
 
-  private openDatabase(): Promise<IDBDatabase> {
+  private openNamedDatabase(name: string): Promise<IDBDatabase> {
     return new Promise((resolve, reject) => {
-      const request = indexedDB.open(DB_NAME, DB_VERSION);
+      const request = indexedDB.open(name, DB_VERSION);
 
       request.onupgradeneeded = () => {
         const db = request.result;
@@ -47,7 +52,119 @@ export class OfflineTelemetryQueueService {
     });
   }
 
+  private openDatabase(): Promise<IDBDatabase> {
+    return this.openNamedDatabase(DB_NAME);
+  }
+
+  /** Safely migrates leftover pings from legacy `lagosexpress_db` to `bayniks_rider_db` once. */
+  public async migrateLegacyQueueIfNeeded(): Promise<void> {
+    if (this.hasMigratedLegacyDb) return;
+    this.hasMigratedLegacyDb = true;
+
+    if (!this.isIndexedDbAvailable()) {
+      const legacyMem = await this.memoryStore.get(LEGACY_QUEUE_STORAGE_KEY);
+      if (Array.isArray(legacyMem) && legacyMem.length > 0) {
+        const currentMem = (await this.memoryStore.get(QUEUE_STORAGE_KEY)) || [];
+        const merged = [...(Array.isArray(currentMem) ? currentMem : []), ...legacyMem]
+          .sort((a, b) => a.timestamp - b.timestamp)
+          .slice(-MAX_QUEUE_SIZE);
+        await this.memoryStore.set(QUEUE_STORAGE_KEY, merged);
+        await this.memoryStore.del(LEGACY_QUEUE_STORAGE_KEY);
+      }
+      return;
+    }
+
+    try {
+      if (typeof indexedDB.databases === 'function') {
+        const dbs = await indexedDB.databases();
+        if (!dbs.some((d) => d.name === LEGACY_DB_NAME)) {
+          return;
+        }
+      }
+
+      const legacyDb = await this.openNamedDatabase(LEGACY_DB_NAME);
+      const legacyPings = await new Promise<RiderLocationPing[]>((resolve) => {
+        if (!legacyDb.objectStoreNames.contains(STORE_NAME)) {
+          resolve([]);
+          return;
+        }
+        const tx = legacyDb.transaction(STORE_NAME, 'readonly');
+        const req = tx.objectStore(STORE_NAME).get(LEGACY_QUEUE_STORAGE_KEY);
+        req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+        req.onerror = () => resolve([]);
+      });
+
+      if (legacyPings.length > 0) {
+        const db = await this.openDatabase();
+        const existingPings = await new Promise<RiderLocationPing[]>((resolve) => {
+          const tx = db.transaction(STORE_NAME, 'readonly');
+          const req = tx.objectStore(STORE_NAME).get(QUEUE_STORAGE_KEY);
+          req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+          req.onerror = () => resolve([]);
+        });
+
+        const mergedMap = new Map<string, RiderLocationPing>();
+        for (const ping of [...existingPings, ...legacyPings]) {
+          mergedMap.set(`${ping.timestamp}:${ping.lat}:${ping.lng}`, ping);
+        }
+        const merged = Array.from(mergedMap.values())
+          .sort((a, b) => a.timestamp - b.timestamp)
+          .slice(-MAX_QUEUE_SIZE);
+
+        await this.setStorageRaw(merged);
+
+        const clearTx = legacyDb.transaction(STORE_NAME, 'readwrite');
+        clearTx.objectStore(STORE_NAME).delete(LEGACY_QUEUE_STORAGE_KEY);
+      }
+      legacyDb.close();
+    } catch {
+      // Non-fatal fallback if IndexedDB legacy lookup is unsupported
+    }
+  }
+
+  /**
+   * Subscribes to native Capacitor `@capacitor/network` connectivity transitions so queued GPS pings
+   * flush immediately when Android cellular/Wi-Fi data restores cleanly.
+   */
+  public async startNetworkMonitoring(
+    onStatusChange: (connected: boolean) => void
+  ): Promise<() => Promise<void>> {
+    await this.stopNetworkMonitoring();
+
+    try {
+      const current = await Network.getStatus();
+      onStatusChange(Boolean(current.connected));
+    } catch {
+      if (typeof navigator !== 'undefined') {
+        onStatusChange(navigator.onLine !== false);
+      }
+    }
+
+    try {
+      this.networkListenerHandle = await Network.addListener('networkStatusChange', (status) => {
+        onStatusChange(Boolean(status.connected));
+      });
+    } catch {
+      this.networkListenerHandle = null;
+    }
+
+    return () => this.stopNetworkMonitoring();
+  }
+
+  public async stopNetworkMonitoring(): Promise<void> {
+    if (this.networkListenerHandle) {
+      try {
+        await this.networkListenerHandle.remove();
+      } catch {
+        // Ignore teardown errors
+      }
+      this.networkListenerHandle = null;
+    }
+  }
+
   private async getStorageRaw(): Promise<RiderLocationPing[]> {
+    await this.migrateLegacyQueueIfNeeded();
+
     if (!this.isIndexedDbAvailable()) {
       const data = await this.memoryStore.get(QUEUE_STORAGE_KEY);
       return Array.isArray(data) ? data : [];

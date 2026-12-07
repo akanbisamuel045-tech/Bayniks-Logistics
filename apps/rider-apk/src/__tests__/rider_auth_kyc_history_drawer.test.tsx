@@ -242,7 +242,7 @@ describe('Rider App: Auth, KYC, Delivery History & Left Drawer Suite', () => {
       expect(screen.getByText(/^Start here$/i)).toBeDefined();
       expect(screen.getByText(/^Personal information$/i)).toBeDefined();
       expect(screen.getByText(/^NIN Slip$/i)).toBeDefined();
-      expect(screen.getByText(/^Driver's profile photo$/i)).toBeDefined();
+      expect(screen.getByText(/^Courier's profile photo$/i)).toBeDefined();
       expect(screen.getByText(/^Vehicle information$/i)).toBeDefined();
       expect(screen.getByText(/^Exterior Photo of your Vehicle$/i)).toBeDefined();
       expect(screen.getByText(/^Payment information$/i)).toBeDefined();
@@ -294,10 +294,10 @@ describe('Rider App: Auth, KYC, Delivery History & Left Drawer Suite', () => {
     it('renders Ride history list with store records formatted in Naira', () => {
       render(<DeliveryHistoryScreen onBack={vi.fn()} />);
 
-      expect(screen.getByText(/^Ride history$/i)).toBeDefined();
+      expect(screen.getByText(/^Delivery history$/i)).toBeDefined();
       expect(screen.getByText(/Otigba Street, Computer Village, Ikeja/i)).toBeDefined();
       expect(screen.getByText(/₦5,000/i)).toBeDefined();
-      expect(screen.getAllByText(/Journey finished/i).length).toBeGreaterThan(0);
+      expect(screen.getAllByText(/Delivery completed/i).length).toBeGreaterThan(0);
     });
 
     it('opens full-screen Trip Detail view on clicking a ride row', () => {
@@ -319,12 +319,12 @@ describe('Rider App: Auth, KYC, Delivery History & Left Drawer Suite', () => {
       fireEvent.click(screen.getByTestId('ride-row-LGS-849201'));
       fireEvent.click(screen.getByTestId('get-help-with-ride-btn'));
 
-      expect(screen.getByText(/^Ride issues$/i)).toBeDefined();
-      expect(screen.getByText(/My Bayniks Driver app crashed/i)).toBeDefined();
+      expect(screen.getByText(/^Delivery issues$/i)).toBeDefined();
+      expect(screen.getByText(/My Bayniks Courier app crashed/i)).toBeDefined();
 
       fireEvent.click(screen.getByTestId('support-issue-other'));
       expect(screen.getByText(/Get help with something else/i)).toBeDefined();
-      expect(screen.getByText(/Driving with Bayniks/i)).toBeDefined();
+      expect(screen.getByText(/Delivering with Bayniks/i)).toBeDefined();
     });
   });
 
@@ -359,9 +359,9 @@ describe('Rider App: Auth, KYC, Delivery History & Left Drawer Suite', () => {
       expect(screen.getByText(/BAYNIKS COURIER/i)).toBeDefined();
       expect(screen.getByText(/Babajide Adeleke/i)).toBeDefined();
       expect(screen.getByText(/^Earnings$/i)).toBeDefined();
-      expect(screen.getByText(/Trip history/i)).toBeDefined();
-      expect(screen.getByText(/Scheduled rides/i)).toBeDefined();
-      expect(screen.getByText(/Driver Portal/i)).toBeDefined();
+      expect(screen.getByText(/Delivery history/i)).toBeDefined();
+      expect(screen.getByText(/Scheduled deliveries/i)).toBeDefined();
+      expect(screen.getByText(/Courier Portal/i)).toBeDefined();
       expect(screen.getByText(/Privacy/i)).toBeDefined();
 
       expect(screen.queryByText(/^Settings$/i)).toBeNull();
@@ -381,7 +381,7 @@ describe('Rider App: Auth, KYC, Delivery History & Left Drawer Suite', () => {
         />
       );
 
-      const historyLink = screen.getByRole('button', { name: /Trip history/i });
+      const historyLink = screen.getByRole('button', { name: /Delivery history/i });
       fireEvent.click(historyLink);
 
       expect(handleClose).toHaveBeenCalled();

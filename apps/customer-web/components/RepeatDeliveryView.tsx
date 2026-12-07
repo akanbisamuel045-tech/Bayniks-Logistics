@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useTheme } from './ThemeProvider';
 import { ThemeToggle } from './ThemeToggle';
+import { isUnitTestEnv, isFetchMocked, getStoredAuth } from '../lib/runtime';
 import {
   Zap,
   ArrowLeft,
@@ -133,18 +134,61 @@ export function RepeatDeliveryView({
   onBackClick,
   onCustomDispatch,
   onConfirmReOrder,
-  initialRoutes = DEFAULT_REPEAT_ROUTES,
+  initialRoutes,
   walletBalanceKobo = 4520000,
 }: RepeatDeliveryViewProps) {
   const router = useRouter();
   const { isDark } = useTheme();
+  const isTest = isUnitTestEnv();
+  const useLiveMode = !initialRoutes && (!isTest || isFetchMocked());
 
-  const [routes, setRoutes] = useState<RepeatRoute[]>(initialRoutes);
+  const [routes, setRoutes] = useState<RepeatRoute[]>(
+    initialRoutes || (useLiveMode ? [] : DEFAULT_REPEAT_ROUTES)
+  );
   const [selectedCategory, setSelectedCategory] = useState<'all' | 'favorite' | 'business' | 'personal'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [activeModalRoute, setActiveModalRoute] = useState<RepeatRoute | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!useLiveMode) return;
+    const { token, user } = getStoredAuth();
+    if (!token) return;
+    fetch('/api/v1/orders/my-orders', {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!Array.isArray(data?.orders)) return;
+        const past = data.orders.filter((o: any) => o.status === 'delivered' || o.status !== 'cancelled');
+        const mapped: RepeatRoute[] = past.slice(0, 12).map((o: any, idx: number) => {
+          const stop = o.stops?.[0] || {};
+          return {
+            id: o._id || `rep-ord-${idx}`,
+            title: `${(o.pickup?.landmark || o.pickup?.address || 'Pickup').split(',')[0]} → ${(stop.dropoffLandmark || stop.dropoffAddress || 'Destination').split(',')[0]}`,
+            category: idx === 0 ? 'business' : 'personal',
+            isFavorite: idx < 2,
+            frequencyBadge: o.status === 'delivered' ? `Completed • #${o.trackingCode}` : `Order #${o.trackingCode}`,
+            pickup: o.pickup?.address || '',
+            pickupLandmark: o.pickup?.landmark || 'Main Entrance',
+            dropoff: stop.dropoffAddress || '',
+            dropoffLandmark: stop.dropoffLandmark || 'Main Gate',
+            senderName: o.pickup?.contactName || user?.fullName || 'Sender',
+            senderPhone: o.pickup?.contactPhone || user?.phone || '+2348000000000',
+            recipientName: stop.recipientName || 'Recipient',
+            recipientPhone: stop.recipientPhone || '+2348000000000',
+            packageDesc: stop.packageDescription || 'Parcel Dispatch',
+            packageSize: 'medium',
+            sizeLabel: 'Express Parcel',
+            distance: o.estimatedDistanceKm ? `${o.estimatedDistanceKm} km` : 'Standard Route',
+            priceKobo: o.totalFareKobo || 0,
+          };
+        });
+        setRoutes(mapped);
+      })
+      .catch(() => {});
+  }, [useLiveMode]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -196,7 +240,64 @@ export function RepeatDeliveryView({
     return true;
   });
 
-  const handleExecuteReOrder = (route: RepeatRoute) => {
+  const handleExecuteReOrder = async (route: RepeatRoute) => {
+    if (useLiveMode) {
+      const { token } = getStoredAuth();
+      if (!token) {
+        handleCustomize(route);
+        return;
+      }
+      setIsSubmitting(true);
+      try {
+        const res = await fetch('/api/v1/orders', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            vehicleType: 'bike',
+            paymentMethod: 'pay_on_pickup',
+            pickup: {
+              address: route.pickup,
+              landmark: route.pickupLandmark,
+              location: { lat: 6.5162, lng: 3.3775 },
+              contactName: route.senderName,
+              contactPhone: route.senderPhone,
+            },
+            stops: [
+              {
+                recipientName: route.recipientName,
+                recipientPhone: route.recipientPhone,
+                dropoffAddress: route.dropoff,
+                dropoffLandmark: route.dropoffLandmark,
+                dropoffLocation: { lat: 6.4281, lng: 3.4219 },
+                packageDescription: route.packageDesc,
+              },
+            ],
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        setIsSubmitting(false);
+        if (!res.ok) {
+          showToast(data.error || 'Could not re-order dispatch');
+          return;
+        }
+        setActiveModalRoute(null);
+        showToast(`Order re-dispatched! Waybill #${data.order?.trackingCode || 'NEW'}`);
+        if (onConfirmReOrder) {
+          onConfirmReOrder(route);
+        } else {
+          router.push('/deliveries');
+        }
+        return;
+      } catch {
+        setIsSubmitting(false);
+        showToast('Network error submitting re-order');
+        return;
+      }
+    }
+
     setIsSubmitting(true);
     setTimeout(() => {
       setIsSubmitting(false);

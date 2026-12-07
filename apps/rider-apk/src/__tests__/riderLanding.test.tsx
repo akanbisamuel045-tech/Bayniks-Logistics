@@ -9,11 +9,11 @@ describe('RiderLandingScreen (Minimalist Bottom-Action Welcome Screen)', () => {
     cleanup();
   });
 
-  it('renders Bayniks Driver logo without hero image, tagline, or partner badge', () => {
+  it('renders Bayniks Courier logo without hero image, tagline, or partner badge', () => {
     render(<RiderLandingScreen onSignIn={vi.fn()} onRegister={vi.fn()} />);
 
     expect(screen.getByText('Bayniks')).toBeDefined();
-    expect(screen.getByText('Driver')).toBeDefined();
+    expect(screen.getByText('Courier')).toBeDefined();
     expect(screen.getByTestId('landing-bottom-actions')).toBeDefined();
 
     // Ensure removed copy and hero image are absent

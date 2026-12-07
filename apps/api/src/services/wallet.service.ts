@@ -79,7 +79,8 @@ export class WalletService {
       const dva = await paystack.assignDedicatedVirtualAccount(
         uid.toString(),
         user?.phone || '+2348000000000',
-        user?.fullName || 'Logistics Customer'
+        user?.fullName || 'Logistics Customer',
+        user?.email
       );
 
       wallet = await Wallet.create({
@@ -95,7 +96,8 @@ export class WalletService {
       const dva = await paystack.assignDedicatedVirtualAccount(
         uid.toString(),
         user?.phone || '+2348000000000',
-        user?.fullName || 'Logistics Customer'
+        user?.fullName || 'Logistics Customer',
+        user?.email
       );
       wallet.paystackDedicatedAccountNumber = dva.accountNumber;
       wallet.paystackBankName = dva.bankName;
@@ -187,9 +189,11 @@ export class WalletService {
   async lockOrderEscrowFromWallet(params: {
     userId: string | Types.ObjectId;
     orderId: string | Types.ObjectId;
+    paymentMethod?: 'wallet' | 'card_bank';
   }): Promise<{ order: IOrder; wallet: IWallet }> {
     const uid = typeof params.userId === 'string' ? new Types.ObjectId(params.userId) : params.userId;
     const oid = typeof params.orderId === 'string' ? new Types.ObjectId(params.orderId) : params.orderId;
+    const resolvedPaymentMethod = params.paymentMethod || 'wallet';
 
     return this.executeInTransaction(async (session) => {
       // 1. Fetch Order
@@ -244,7 +248,7 @@ export class WalletService {
       );
 
       // 4. Update Order State to Searching Rider
-      order.paymentMethod = 'wallet';
+      order.paymentMethod = resolvedPaymentMethod;
       order.paymentStatus = 'paid';
       order.status = 'searching_rider';
       await order.save({ session });
@@ -314,7 +318,7 @@ export class WalletService {
         )[0]!;
       }
 
-      // 3. Credit rider's balance with their exact 80% earning (riderEarningKobo)
+      // 3. Credit rider's balance with their exact 85% earning (riderEarningKobo)
       const updatedRiderWallet = await Wallet.findOneAndUpdate(
         { userId: order.riderId },
         { $inc: { balanceKobo: order.riderEarningKobo } },

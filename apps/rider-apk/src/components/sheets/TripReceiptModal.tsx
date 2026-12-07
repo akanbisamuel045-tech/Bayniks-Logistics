@@ -34,22 +34,22 @@ export interface TripReceiptModalProps {
 type SupportStage = 'none' | 'issues' | 'other' | 'submitted';
 
 const RIDE_ISSUE_OPTIONS = [
-  { id: 'underpaid', label: 'Passenger did not pay or paid less' },
-  { id: 'fare_low', label: 'Price lower than expected' },
-  { id: 'conduct', label: "I have a complaint about passenger's behaviour" },
-  { id: 'lost_item', label: 'Passenger left an item in a vehicle' },
+  { id: 'underpaid', label: 'Customer did not pay or paid less' },
+  { id: 'fare_low', label: 'Payout lower than expected' },
+  { id: 'conduct', label: "I have a complaint about customer's behaviour" },
+  { id: 'lost_item', label: 'Customer left an extra item at handover' },
   { id: 'balance_issue', label: 'I have issues with my balance' },
-  { id: 'app_crash', label: 'My Bayniks Driver app crashed' },
+  { id: 'app_crash', label: 'My Bayniks Courier app crashed' },
   { id: 'other', label: 'Other' },
 ] as const;
 
 const GENERAL_HELP_CATEGORIES = [
   { id: 'account', label: 'Account' },
   { id: 'earnings_payments', label: 'Earnings and payments' },
-  { id: 'trip_issues', label: 'Trip issues' },
+  { id: 'trip_issues', label: 'Delivery issues' },
   { id: 'using_app', label: 'Using Bayniks app' },
-  { id: 'driving_with_bayniks', label: 'Driving with Bayniks' },
-  { id: 'requirements', label: 'Driver and vehicle requirements' },
+  { id: 'driving_with_bayniks', label: 'Delivering with Bayniks' },
+  { id: 'requirements', label: 'Courier and vehicle requirements' },
   { id: 'about', label: 'About Bayniks' },
 ] as const;
 
@@ -183,10 +183,10 @@ export const TripReceiptModal: React.FC<TripReceiptModalProps> = ({
           {supportStage === 'issues' && (
             <div data-testid="support-ride-issues">
               <h1 className="text-[24px] font-bold text-[#18181B] tracking-tight">
-                Ride issues
+                Delivery issues
               </h1>
               <p className="mt-2 text-[13.5px] text-zinc-500 leading-relaxed">
-                Browse common ride-related issues and get in touch with our Support team below:
+                Browse common delivery-related issues and get in touch with our Support team below:
               </p>
 
               <div className="mt-6 divide-y divide-zinc-100">
@@ -213,7 +213,7 @@ export const TripReceiptModal: React.FC<TripReceiptModalProps> = ({
               <button
                 type="button"
                 onClick={() => setSupportStage('issues')}
-                aria-label="Back to ride issues"
+                aria-label="Back to delivery issues"
                 data-testid="support-back-issues-btn"
                 className="w-9 h-9 -ml-2 mb-3 rounded-full flex items-center justify-center text-[#18181B] hover:bg-zinc-100 active:scale-95 transition-all"
               >
@@ -256,7 +256,7 @@ export const TripReceiptModal: React.FC<TripReceiptModalProps> = ({
                   Topic: <span className="font-semibold text-[#18181B]">{selectedSupportTopic}</span>
                 </p>
                 <p className="text-[12.5px] text-zinc-400">
-                  Trip {currentTrip.date}, {currentTrip.time} ({currentTrip.id})
+                  Delivery {currentTrip.date}, {currentTrip.time} ({currentTrip.id})
                   {disputeTicketId ? ` • Ref ${disputeTicketId}` : ''}
                 </p>
               </div>
@@ -266,7 +266,7 @@ export const TripReceiptModal: React.FC<TripReceiptModalProps> = ({
                   onClick={() => setSupportStage('none')}
                   className="w-full py-3.5 rounded-full bg-[#18181B] text-white text-[14px] font-semibold active:scale-[0.98] transition-all"
                 >
-                  Back to trip details
+                  Back to delivery details
                 </button>
                 <button
                   type="button"
@@ -293,7 +293,7 @@ export const TripReceiptModal: React.FC<TripReceiptModalProps> = ({
         <button
           type="button"
           onClick={onClose}
-          aria-label="Back to ride history"
+          aria-label="Back to delivery history"
           data-testid="trip-detail-back-btn"
           className="w-9 h-9 -ml-1.5 rounded-full flex items-center justify-center text-[#18181B] hover:bg-zinc-100 active:scale-95 transition-all"
         >
@@ -419,7 +419,7 @@ export const TripReceiptModal: React.FC<TripReceiptModalProps> = ({
           ) : (
             <div className="flex items-center justify-between">
               <span className="text-[14.5px] font-semibold text-[#FF5722]">
-                Passenger cancelled
+                Customer cancelled
               </span>
               <span className="text-[15px] font-bold text-[#18181B] tabular-nums">
                 ₦0

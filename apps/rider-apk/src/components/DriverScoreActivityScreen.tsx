@@ -141,25 +141,25 @@ const PRO_TIPS = [
   {
     id: 'call',
     title: 'Call before you cancel',
-    body: 'Your passenger might be waiting for you around the corner.',
+    body: 'Your customer might be waiting at the handover point.',
   },
   {
     id: 'pickup',
-    title: 'Drive straight to pickup',
-    body: 'After confirming a trip take the fastest route to pickup pin.',
+    title: 'Head straight to pickup',
+    body: 'After confirming a delivery take the fastest route to the pickup pin.',
   },
   {
     id: 'ready',
-    title: 'Be ready to accept bookings',
-    body: "Be online only when you're ready to confirm trips.",
+    title: 'Be ready to accept deliveries',
+    body: "Be online only when you're ready to confirm deliveries.",
   },
 ];
 
 const CANCEL_REASONS = [
   { label: 'You cancelled', pct: 16, color: '#FF5722' },
   { label: 'You did not confirm', pct: 4, color: '#71717A' },
-  { label: 'Passenger cancelled', pct: 80, color: '#F59E0B' },
-  { label: 'Passenger did not show', pct: 0, color: '#18181B' },
+  { label: 'Customer cancelled', pct: 80, color: '#F59E0B' },
+  { label: 'Customer unavailable', pct: 0, color: '#18181B' },
 ];
 
 export const DriverScoreActivityScreen: React.FC<DriverScoreActivityScreenProps> = ({
@@ -268,7 +268,7 @@ export const DriverScoreActivityScreen: React.FC<DriverScoreActivityScreenProps>
                   : 'text-zinc-500 hover:text-zinc-800'
               }`}
             >
-              Driver Score
+              Courier Score
             </button>
             <button
               type="button"
@@ -326,7 +326,7 @@ export const DriverScoreActivityScreen: React.FC<DriverScoreActivityScreenProps>
               Rating: 4.92 ★ • Verified Courier
             </div>
             <div className="text-xs text-zinc-500 font-medium mt-1">
-              Calculated dynamically based on your past 100 journeys
+              Calculated dynamically based on your past 100 deliveries
             </div>
           </div>
 
@@ -345,7 +345,7 @@ export const DriverScoreActivityScreen: React.FC<DriverScoreActivityScreenProps>
 
             <div className="flex items-center justify-between text-sm py-1.5 border-b border-zinc-100">
               <div>
-                <div className="font-bold text-zinc-800">Passenger cancelled before pickup</div>
+                <div className="font-bold text-zinc-800">Customer cancelled before pickup</div>
                 <div className="text-[11px] text-zinc-400">Arrived late to pickup location</div>
               </div>
               <span className="font-mono font-bold text-zinc-700">1%</span>
@@ -353,8 +353,8 @@ export const DriverScoreActivityScreen: React.FC<DriverScoreActivityScreenProps>
 
             <div className="flex items-center justify-between text-sm py-1.5 border-b border-zinc-100">
               <div>
-                <div className="font-bold text-zinc-800">Passenger feedback</div>
-                <div className="text-[11px] text-zinc-400">Reports on vehicle cleanliness or route</div>
+                <div className="font-bold text-zinc-800">Customer feedback</div>
+                <div className="text-[11px] text-zinc-400">Reports on parcel handling or route</div>
               </div>
               <span className="font-mono font-bold text-zinc-700">1%</span>
             </div>

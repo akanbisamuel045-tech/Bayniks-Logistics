@@ -32,6 +32,7 @@ export const DynamicDetailSheet: React.FC<DynamicDetailSheetProps> = ({
   const {
     todayEarningsKobo,
     tripsCompletedToday,
+    distanceCoveredKm,
     chatMessages,
     sendChatMessage,
     showToast,
@@ -39,6 +40,13 @@ export const DynamicDetailSheet: React.FC<DynamicDetailSheetProps> = ({
     isDebtLocked,
     riderName,
     plateNumber,
+    homeDepot,
+    bankDetails,
+    todayBreakdown,
+    recentPayouts,
+    liveEarningsPeriods,
+    requestInstantCashout,
+    triggerEmergencySos,
     riderUser,
     simulationMode,
   } = useRiderStore();
@@ -46,12 +54,18 @@ export const DynamicDetailSheet: React.FC<DynamicDetailSheetProps> = ({
   const displayName = riderName || riderUser?.fullName || (simulationMode ? 'Joseph Okon' : 'Courier Rider');
   const displayPlate = plateNumber || riderUser?.plateNumber || (simulationMode ? 'BLT-4912' : 'No Plate Linked');
   const displayEmail = riderUser?.email || (riderName ? `${riderName.toLowerCase().replace(/\s+/g, '.')}@bayniks.ng` : (simulationMode ? 'joseph.okon@bayniks.ng' : 'rider@bayniks.ng'));
+  const resolvedBankName = simulationMode ? 'Guaranty Trust Bank' : (bankDetails?.bankName || 'No Bank Linked');
+  const resolvedBankAcct = simulationMode ? '0148298291' : (bankDetails?.accountNumber || '');
 
-  const [walletBalance, setWalletBalance] = useState(92300);
-  const [cashoutAmount, setCashoutAmount] = useState('25000');
+  const availableNaira = Math.max(0, Math.floor((walletBalanceKobo || 0) / 100));
+  const [cashoutAmount, setCashoutAmount] = useState(() =>
+    availableNaira > 0 ? String(Math.min(availableNaira, 25000)) : '5000'
+  );
+  const [isCashoutBusy, setIsCashoutBusy] = useState(false);
+  const [cashoutError, setCashoutError] = useState<string | null>(null);
   const [chatInput, setChatInput] = useState('');
   const [selectedChartDay, setSelectedChartDay] = useState(5); // Saturday
-  const [payouts, setPayouts] = useState<{ bank: string; date: string; amount: number }[]>(
+  const [simPayouts, setSimPayouts] = useState<{ bank: string; date: string; amount: number }[]>(
     simulationMode
       ? [
           { bank: 'Guaranty Trust Bank •••• 8291', date: 'Yesterday • 18:40', amount: 24500 },
@@ -62,47 +76,84 @@ export const DynamicDetailSheet: React.FC<DynamicDetailSheetProps> = ({
 
   if (!isOpen) return null;
 
-  const currentWalletKobo = walletBalanceKobo !== undefined ? walletBalanceKobo : walletBalance * 100;
+  const currentWalletKobo = walletBalanceKobo;
   const isWalletNegative = currentWalletKobo < 0;
   const todayFormatted = `₦${(todayEarningsKobo / 100).toLocaleString()}`;
   const walletFormatted = isWalletNegative
     ? `-₦${Math.floor(Math.abs(currentWalletKobo) / 100).toLocaleString('en-NG')}.00`
     : `₦${Math.floor(currentWalletKobo / 100).toLocaleString('en-NG')}.00`;
 
-  const weekChart = [
-    { day: 'Mon', pct: 45, val: 14200 },
-    { day: 'Tue', pct: 60, val: 19500 },
-    { day: 'Wed', pct: 35, val: 11000 },
-    { day: 'Thu', pct: 70, val: 22400 },
-    { day: 'Fri', pct: 85, val: 26800 },
-    { day: 'Sat', pct: 65, val: todayEarningsKobo / 100 || 18450 },
-    { day: 'Sun', pct: 20, val: 6200 },
-  ];
+  const liveWeekBars =
+    !simulationMode && liveEarningsPeriods && liveEarningsPeriods.length > 0
+      ? liveEarningsPeriods[liveEarningsPeriods.length - 1]!.bars.map((b) => ({
+          day: b.label,
+          pct: Math.max(8, Math.min(100, Math.round((b.totalNaira / Math.max(10000, liveEarningsPeriods[liveEarningsPeriods.length - 1]!.yMaxNaira)) * 100))),
+          val: b.totalNaira,
+        }))
+      : null;
 
-  const handleProcessCashout = () => {
+  const weekChart = liveWeekBars || (simulationMode
+    ? [
+        { day: 'Mon', pct: 45, val: 14200 },
+        { day: 'Tue', pct: 60, val: 19500 },
+        { day: 'Wed', pct: 35, val: 11000 },
+        { day: 'Thu', pct: 70, val: 22400 },
+        { day: 'Fri', pct: 85, val: 26800 },
+        { day: 'Sat', pct: 65, val: todayEarningsKobo / 100 || 18450 },
+        { day: 'Sun', pct: 20, val: 6200 },
+      ]
+    : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => ({ day: d, pct: 8, val: 0 })));
+  const weekVelocityTotal = weekChart.reduce((s, d) => s + d.val, 0);
+
+  const displayedPayouts = !simulationMode
+    ? recentPayouts.map((p) => ({
+        bank: `${p.bankName} • ${p.accountNumber}`,
+        date: new Date(p.createdAt).toLocaleDateString('en-NG', { day: '2-digit', month: 'short' }),
+        amount: Math.round(p.amountKobo / 100),
+      }))
+    : simPayouts;
+
+  const handleProcessCashout = async () => {
     const amt = Number(cashoutAmount);
-    if (!amt || amt < 1000) {
+    setCashoutError(null);
+    if (!amt || amt < 500) {
       playErrorChime();
-      showToast('Minimum cash-out amount is ₦1,000');
+      const msg = 'Minimum cash-out amount is ₦500';
+      setCashoutError(msg);
+      showToast(msg);
       return;
     }
-    if (amt > walletBalance) {
+    if (amt > availableNaira) {
       playErrorChime();
-      showToast('Amount exceeds available wallet balance');
+      const msg = 'Amount exceeds available wallet balance';
+      setCashoutError(msg);
+      showToast(msg);
       return;
     }
 
-    setWalletBalance((prev) => prev - amt);
-    setPayouts((prev) => [
+    if (!simulationMode) {
+      setIsCashoutBusy(true);
+      const res = await requestInstantCashout(Math.round(amt * 100));
+      setIsCashoutBusy(false);
+      if (!res.success) {
+        setCashoutError(res.message);
+        return;
+      }
+      onClose();
+      return;
+    }
+
+    setSimPayouts((prev) => [
       {
-        bank: 'Guaranty Trust Bank •••• 8291',
+        bank: `${resolvedBankName} • ${resolvedBankAcct || '0148298291'}`,
         date: 'Just now • Instant Settlement',
         amount: amt,
       },
       ...prev,
     ]);
+    void requestInstantCashout(Math.round(amt * 100));
     playMissionAcceptChime();
-    showToast(`₦${amt.toLocaleString()} transferred to GTBank 0148298291 ⚡`);
+    showToast(`₦${amt.toLocaleString()} transferred to GTBank ${resolvedBankAcct || '0148298291'} ⚡`);
     onClose();
   };
 
@@ -200,7 +251,7 @@ export const DynamicDetailSheet: React.FC<DynamicDetailSheetProps> = ({
             </div>
             <div className="sub-card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <span style={{ fontSize: '12px', color: 'var(--text-secondary)', fontWeight: 600 }}>Home Depot</span>
-              <span style={{ fontSize: '12px', fontWeight: 700 }}>Yaba Central</span>
+              <span style={{ fontSize: '12px', fontWeight: 700 }}>{homeDepot || 'Yaba Central'}</span>
             </div>
             <button
               type="button"
@@ -309,7 +360,7 @@ export const DynamicDetailSheet: React.FC<DynamicDetailSheetProps> = ({
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span className="micro-label">WEEKLY EARNINGS VELOCITY</span>
                 <span className="tabular-num" style={{ fontSize: '11px', color: 'var(--accent-orange)' }}>
-                  ₦92,300/wk
+                  ₦{(simulationMode ? 92300 : weekVelocityTotal).toLocaleString('en-NG')}/wk
                 </span>
               </div>
               <div className="chart-7-grid">
@@ -352,19 +403,27 @@ export const DynamicDetailSheet: React.FC<DynamicDetailSheetProps> = ({
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '12px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                   <span>Base Delivery Fares</span>
-                  <span className="tabular-num">₦11,200</span>
+                  <span className="tabular-num">
+                    ₦{Math.round((todayBreakdown ? todayBreakdown.baseFaresKobo : simulationMode ? 1120000 : todayEarningsKobo) / 100).toLocaleString('en-NG')}
+                  </span>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                  <span>Distance Pay (38.4 km)</span>
-                  <span className="tabular-num">₦4,250</span>
+                  <span>Distance Pay ({simulationMode ? '38.4' : distanceCoveredKm} km)</span>
+                  <span className="tabular-num">
+                    ₦{Math.round((todayBreakdown ? todayBreakdown.distancePayKobo : simulationMode ? 425000 : 0) / 100).toLocaleString('en-NG')}
+                  </span>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--accent-orange)' }}>
                   <span>Peak Surge Multipliers</span>
-                  <span className="tabular-num">+₦2,200</span>
+                  <span className="tabular-num">
+                    +₦{Math.round((todayBreakdown ? todayBreakdown.surgeKobo : simulationMode ? 220000 : 0) / 100).toLocaleString('en-NG')}
+                  </span>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--accent-emerald-text)' }}>
                   <span>Customer Tips</span>
-                  <span className="tabular-num">+₦800</span>
+                  <span className="tabular-num">
+                    +₦{Math.round((todayBreakdown ? todayBreakdown.tipsKobo : simulationMode ? 80000 : 0) / 100).toLocaleString('en-NG')}
+                  </span>
                 </div>
               </div>
             </div>
@@ -374,12 +433,12 @@ export const DynamicDetailSheet: React.FC<DynamicDetailSheetProps> = ({
                 RECENT PAYOUTS
               </span>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                {payouts.length === 0 ? (
+                {displayedPayouts.length === 0 ? (
                   <div style={{ fontSize: '11px', color: 'var(--text-secondary)', padding: '6px 0' }}>
                     No recent bank settlements yet.
                   </div>
                 ) : (
-                  payouts.map((p, idx) => (
+                  displayedPayouts.map((p, idx) => (
                     <div
                       key={idx}
                       style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
@@ -407,9 +466,9 @@ export const DynamicDetailSheet: React.FC<DynamicDetailSheetProps> = ({
                 <span className="micro-label">VERIFIED BANK</span>
                 <span className="live-chip">Instant ⚡</span>
               </div>
-              <div style={{ fontSize: '15px', fontWeight: 800 }}>Guaranty Trust Bank</div>
+              <div style={{ fontSize: '15px', fontWeight: 800 }}>{resolvedBankName}</div>
               <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                Account Name: {displayName.toUpperCase()}
+                Account Name: {(bankDetails?.accountName || displayName).toUpperCase()}
               </div>
               <div
                 style={{
@@ -422,7 +481,7 @@ export const DynamicDetailSheet: React.FC<DynamicDetailSheetProps> = ({
                 }}
               >
                 <span className="tabular-num" style={{ fontSize: '18px', letterSpacing: '0.06em' }}>
-                  0148298291
+                  {resolvedBankAcct || 'Not linked'}
                 </span>
                 <button
                   type="button"
@@ -498,9 +557,9 @@ export const DynamicDetailSheet: React.FC<DynamicDetailSheetProps> = ({
               type="button"
               className="sub-card"
               style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center', textAlign: 'left' }}
-              onClick={() => showToast("Driver's License (Class A) valid till Nov 2028")}
+              onClick={() => showToast("Rider's License (Class A) valid till Nov 2028")}
             >
-              <span style={{ fontSize: '12.5px', fontWeight: 700 }}>🪪 Driver&apos;s License</span>
+              <span style={{ fontSize: '12.5px', fontWeight: 700 }}>🪪 Rider&apos;s License</span>
               <span style={{ fontSize: '11px', fontWeight: 800, color: 'var(--accent-emerald-text)' }}>
                 Verified ›
               </span>
@@ -560,6 +619,7 @@ export const DynamicDetailSheet: React.FC<DynamicDetailSheetProps> = ({
                   }}
                   onClick={() => {
                     playErrorChime();
+                    void triggerEmergencySos();
                     showToast('🚨 SOS broadcasted to BAYNIKS Emergency Rapid Response Unit');
                   }}
                   data-testid="btn-broadcast-sos"
@@ -667,12 +727,29 @@ export const DynamicDetailSheet: React.FC<DynamicDetailSheetProps> = ({
             <div className="sub-card">
               <span className="micro-label">DESTINATION ACCOUNT</span>
               <div style={{ fontSize: '13px', fontWeight: 800, marginTop: '2px' }}>
-                Guaranty Trust Bank • 0148298291
+                {resolvedBankName}{resolvedBankAcct ? ` • ${resolvedBankAcct}` : ' (Link in Settings)'}
               </div>
               <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>
-                {displayName} • Zero Transfer Fee
+                {bankDetails?.accountName || displayName} • NIP Instant Transfer
               </div>
             </div>
+
+            {cashoutError && (
+              <div
+                data-testid="cashout-error-banner"
+                style={{
+                  padding: '8px 12px',
+                  borderRadius: '12px',
+                  background: '#FEF2F2',
+                  border: '1px solid #FCA5A5',
+                  color: '#B91C1C',
+                  fontSize: '11px',
+                  fontWeight: 700,
+                }}
+              >
+                {cashoutError}
+              </div>
+            )}
 
             <div>
               <span className="micro-label" style={{ marginBottom: '4px' }}>
@@ -683,8 +760,8 @@ export const DynamicDetailSheet: React.FC<DynamicDetailSheetProps> = ({
                 id="inpCashoutAmt"
                 className="field-input tabular-num"
                 value={cashoutAmount}
-                min={1000}
-                max={walletBalance}
+                min={500}
+                max={availableNaira}
                 onChange={(e) => setCashoutAmount(e.target.value)}
                 data-testid="cashout-amount-input"
               />
@@ -692,11 +769,12 @@ export const DynamicDetailSheet: React.FC<DynamicDetailSheetProps> = ({
 
             <button
               type="button"
+              disabled={isCashoutBusy}
               className="btn-orange-xl"
               onClick={handleProcessCashout}
               data-testid="btn-cashout-submit"
             >
-              <span>Transfer Now ⚡</span>
+              <span>{isCashoutBusy ? 'Disbursing...' : 'Transfer Now ⚡'}</span>
             </button>
           </div>
         )}

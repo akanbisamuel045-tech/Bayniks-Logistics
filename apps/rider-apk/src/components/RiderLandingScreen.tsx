@@ -22,7 +22,7 @@ export const RiderLandingScreen: React.FC<RiderLandingScreenProps> = ({
             Bayniks
           </span>
           <span className="text-4xl font-black text-[#18181B] tracking-tight">
-            Driver
+            Courier
           </span>
         </div>
       </div>

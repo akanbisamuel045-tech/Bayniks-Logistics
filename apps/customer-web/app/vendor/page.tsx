@@ -1,19 +1,24 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
+import { io, Socket } from 'socket.io-client';
 import {
   VendorCsvRow,
   VendorBatchSummaryResponse,
   OrderPickupInput,
+  SOCKET_EVENTS,
+  getVendorRoom,
   formatNaira,
 } from '@logistics/shared-types';
 import { VendorBulkUploader } from '../../components/vendor/VendorBulkUploader';
 import { VendorBatchCheckoutCard } from '../../components/vendor/VendorBatchCheckoutCard';
 import { VendorMultiBikeMap, VendorDispatchedOrder } from '../../components/vendor/VendorMultiBikeMap';
+import { PortalRoleGuard } from '../../components/auth/PortalRoleGuard';
+import { getStoredAuth, resolveApiOrigin } from '../../lib/runtime';
 import { Zap, CheckCircle2, AlertTriangle, X, FileSpreadsheet, Radio, Building2, Bike, Key, ArrowLeft, ArrowRight } from 'lucide-react';
 
-export default function VendorWorkstationPage() {
+function VendorWorkstationContent() {
   const [activeTab, setActiveTab] = useState<'upload' | 'manifest'>('upload');
   const [pickup, setPickup] = useState<OrderPickupInput>({
     address: 'Warehouse Hub, 10 Mobolaji Bank Anthony Way, Ikeja, Lagos',
@@ -25,7 +30,8 @@ export default function VendorWorkstationPage() {
 
   const [rows, setRows] = useState<VendorCsvRow[]>([]);
   const [summary, setSummary] = useState<VendorBatchSummaryResponse | null>(null);
-  const [walletBalanceKobo, setWalletBalanceKobo] = useState<number>(5000000); // Default ₦50,000 for merchants
+  const [walletBalanceKobo, setWalletBalanceKobo] = useState<number>(0);
+  const [isLoadingWallet, setIsLoadingWallet] = useState<boolean>(true);
   const [paymentMethod, setPaymentMethod] = useState<'wallet' | 'pay_on_pickup'>('wallet');
 
   const [isEstimating, setIsEstimating] = useState(false);
@@ -34,15 +40,38 @@ export default function VendorWorkstationPage() {
 
   const [dispatchedOrders, setDispatchedOrders] = useState<VendorDispatchedOrder[]>([]);
   const [isLoadingOrders, setIsLoadingOrders] = useState(false);
+  const [isSocketLive, setIsSocketLive] = useState(false);
+  const socketRef = useRef<Socket | null>(null);
+
+  // Fetch Live Vendor Wallet Balance from /api/v1/wallet/me
+  const fetchWalletBalance = useCallback(async () => {
+    setIsLoadingWallet(true);
+    try {
+      const { token } = getStoredAuth();
+      const res = await fetch('/api/v1/wallet/me', {
+        credentials: 'include',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (typeof data.balanceKobo === 'number') {
+          setWalletBalanceKobo(data.balanceKobo);
+        }
+      }
+    } catch {
+      // Non-fatal offline fallback
+    } finally {
+      setIsLoadingWallet(false);
+    }
+  }, []);
 
   // Fetch Vendor Orders Manifest
   const fetchVendorOrders = useCallback(async () => {
     setIsLoadingOrders(true);
     try {
-      const token = typeof window !== 'undefined' && typeof window.localStorage !== 'undefined'
-        ? window.localStorage.getItem('auth_token')
-        : null;
+      const { token } = getStoredAuth();
       const res = await fetch('/api/v1/vendor/orders', {
+        credentials: 'include',
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
       if (res.ok) {
@@ -57,8 +86,116 @@ export default function VendorWorkstationPage() {
   }, []);
 
   useEffect(() => {
+    fetchWalletBalance();
     fetchVendorOrders();
-  }, [fetchVendorOrders]);
+  }, [fetchWalletBalance, fetchVendorOrders]);
+
+  // Subscribe to Socket.io vendor:<id> room + active waybill tracking streams
+  useEffect(() => {
+    const { token, user } = getStoredAuth();
+    const vendorUserId = user?.id || user?._id;
+    if (!token || !vendorUserId) return;
+
+    let socket: Socket | null = null;
+    try {
+      socket = io(resolveApiOrigin(), {
+        auth: { token },
+        transports: ['websocket', 'polling'],
+      });
+      socketRef.current = socket;
+
+      socket.on('connect', () => {
+        setIsSocketLive(true);
+        socket?.emit(SOCKET_EVENTS.ROOM_JOIN_PRIVATE, {
+          room: getVendorRoom(vendorUserId),
+        });
+      });
+
+      socket.on('disconnect', () => {
+        setIsSocketLive(false);
+      });
+
+      socket.on(SOCKET_EVENTS.ORDER_STATUS_UPDATE, (payload: any) => {
+        if (!payload) return;
+        const code = payload.trackingCode ? String(payload.trackingCode).toUpperCase() : '';
+        setDispatchedOrders((prev) =>
+          prev.map((order) => {
+            if (order.trackingCode.toUpperCase() === code || order.id === payload.orderId) {
+              return {
+                ...order,
+                status: payload.status || order.status,
+              };
+            }
+            return order;
+          })
+        );
+        if (payload.status === 'rider_assigned' || payload.status === 'delivered') {
+          void fetchVendorOrders();
+          void fetchWalletBalance();
+        }
+      });
+
+      socket.on(SOCKET_EVENTS.TRACKING_UPDATE, (update: any) => {
+        if (!update || typeof update.lat !== 'number' || typeof update.lng !== 'number') return;
+        const code = update.trackingCode ? String(update.trackingCode).toUpperCase() : '';
+        setDispatchedOrders((prev) =>
+          prev.map((order) => {
+            if (order.trackingCode.toUpperCase() !== code) return order;
+            return {
+              ...order,
+              status: update.status || order.status,
+              rider: order.rider
+                ? {
+                    ...order.rider,
+                    currentLocation: {
+                      lat: update.lat,
+                      lng: update.lng,
+                      heading: update.bearing,
+                      speedKph: update.speed,
+                    },
+                  }
+                : {
+                    id: update.riderId || 'live-rider',
+                    fullName: 'Assigned Courier',
+                    phone: '',
+                    plateNumber: 'BIKE',
+                    currentLocation: {
+                      lat: update.lat,
+                      lng: update.lng,
+                      heading: update.bearing,
+                      speedKph: update.speed,
+                    },
+                  },
+            };
+          })
+        );
+      });
+    } catch {
+      // Ignore socket failures in offline test environments
+    }
+
+    return () => {
+      if (socket) {
+        socket.disconnect();
+      }
+      socketRef.current = null;
+      setIsSocketLive(false);
+    };
+  }, [fetchVendorOrders, fetchWalletBalance]);
+
+  // Subscribe active vendor tracking codes for sub-second telemetry updates
+  useEffect(() => {
+    const socket = socketRef.current;
+    if (!socket || dispatchedOrders.length === 0) return;
+
+    const activeCodes = dispatchedOrders
+      .filter((o) => !['delivered', 'cancelled', 'failed'].includes(o.status))
+      .map((o) => o.trackingCode.toUpperCase());
+
+    activeCodes.forEach((code) => {
+      socket.emit(SOCKET_EVENTS.TRACK_SUBSCRIBE, { trackingCode: code });
+    });
+  }, [dispatchedOrders]);
 
   // Recalculate Batch Estimate when rows change
   const handleRowsValidated = async (validRows: VendorCsvRow[]) => {
@@ -138,9 +275,10 @@ export default function VendorWorkstationPage() {
         text: `Successfully created and dispatched ${data.summary.totalRunsCount} bike runs (${data.summary.totalStopsCount} stops) with escrow locked!`,
       });
 
-      // Deduct simulated or real balance
+      // Sync live escrow balance and orders from server
       if (paymentMethod === 'wallet') {
         setWalletBalanceKobo((prev) => Math.max(0, prev - data.summary.grandTotalFareKobo));
+        void fetchWalletBalance();
       }
 
       // Refresh dispatched orders list
@@ -184,9 +322,14 @@ export default function VendorWorkstationPage() {
 
         <div className="flex items-center space-x-3">
           {/* Wallet Balance Badge */}
-          <div className="px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center space-x-2 text-xs font-mono">
+          <div
+            data-testid="vendor-wallet-badge"
+            className="px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center space-x-2 text-xs font-mono"
+          >
             <span className="text-slate-500 font-medium">Escrow Balance:</span>
-            <span className="font-black text-emerald-600">{formatNaira(walletBalanceKobo)}</span>
+            <span className="font-black text-emerald-600">
+              {isLoadingWallet ? 'Loading...' : formatNaira(walletBalanceKobo)}
+            </span>
           </div>
 
           <Link
@@ -363,6 +506,7 @@ export default function VendorWorkstationPage() {
               orders={dispatchedOrders}
               onRefresh={fetchVendorOrders}
               isLoading={isLoadingOrders}
+              isSocketLive={isSocketLive}
             />
 
             {/* Manifest Table */}
@@ -446,6 +590,18 @@ export default function VendorWorkstationPage() {
         )}
       </main>
     </div>
+  );
+}
+
+export default function VendorWorkstationPage() {
+  return (
+    <PortalRoleGuard
+      portalName="Vendor Portal"
+      allowedRoles={['vendor', 'admin']}
+      requiredHint="Sign in with a verified Business Pro (Vendor) or Admin account to upload bulk dispatches and view merchant manifests."
+    >
+      <VendorWorkstationContent />
+    </PortalRoleGuard>
   );
 }
 

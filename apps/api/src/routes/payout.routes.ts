@@ -11,6 +11,7 @@ import { InsufficientBalanceError } from '../services/wallet.service';
 import { FleetSplitRule } from '../models';
 
 export const payoutRouter = Router();
+export const fleetSplitRouter = Router();
 
 /**
  * GET /api/v1/payout/banks
@@ -125,79 +126,105 @@ payoutRouter.get(
   }
 );
 
+async function handleUpsertFleetSplitRule(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const parsed = FleetSplitRuleSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: 'Validation failed',
+        issues: parsed.error.issues,
+      });
+      return;
+    }
+
+    const { fleetOwnerId, riderUserId, riderSharePercent, fleetOwnerSharePercent } = parsed.data;
+
+    // Authorization guard: fleet owners can only manage their own rules
+    if (req.user!.role === 'fleet_owner' && fleetOwnerId !== req.user!.id) {
+      res.status(403).json({
+        error: 'Unauthorized: Fleet owner can only manage split rules for their own fleet',
+      });
+      return;
+    }
+
+    const rule = await payoutService.setFleetSplitRule({
+      fleetOwnerId,
+      riderUserId,
+      riderSharePercent,
+      fleetOwnerSharePercent,
+    });
+
+    res.status(200).json({
+      message: 'Fleet split rule updated successfully',
+      rule,
+    });
+  } catch (err) {
+    if (err instanceof PayoutServiceError) {
+      res.status(err.statusCode).json({
+        error: err.message,
+        code: err.code,
+      });
+      return;
+    }
+    next(err);
+  }
+}
+
+async function handleListFleetSplitRules(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const filter = req.user!.role === 'fleet_owner' ? { fleetOwnerId: req.user!.id } : {};
+    const rules = await FleetSplitRule.find(filter)
+      .populate('riderUserId', 'fullName phone')
+      .sort({ updatedAt: -1 })
+      .lean();
+
+    res.json({ rules });
+  } catch (err) {
+    next(err);
+  }
+}
+
 /**
  * POST /api/v1/fleet/split-rules
  * Protected: Fleet Owner or Admin sets revenue split ratio for a rider.
  */
-payoutRouter.post(
-  '/fleet/split-rules',
+fleetSplitRouter.post(
+  '/split-rules',
   requireAuth,
   requireRoles('fleet_owner', 'admin'),
-  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-    try {
-      const parsed = FleetSplitRuleSchema.safeParse(req.body);
-      if (!parsed.success) {
-        res.status(400).json({
-          error: 'Validation failed',
-          issues: parsed.error.issues,
-        });
-        return;
-      }
-
-      const { fleetOwnerId, riderUserId, riderSharePercent, fleetOwnerSharePercent } = parsed.data;
-
-      // Authorization guard: fleet owners can only manage their own rules
-      if (req.user!.role === 'fleet_owner' && fleetOwnerId !== req.user!.id) {
-        res.status(403).json({
-          error: 'Unauthorized: Fleet owner can only manage split rules for their own fleet',
-        });
-        return;
-      }
-
-      const rule = await payoutService.setFleetSplitRule({
-        fleetOwnerId,
-        riderUserId,
-        riderSharePercent,
-        fleetOwnerSharePercent,
-      });
-
-      res.status(200).json({
-        message: 'Fleet split rule updated successfully',
-        rule,
-      });
-    } catch (err) {
-      if (err instanceof PayoutServiceError) {
-        res.status(err.statusCode).json({
-          error: err.message,
-          code: err.code,
-        });
-        return;
-      }
-      next(err);
-    }
-  }
+  handleUpsertFleetSplitRule
 );
 
 /**
  * GET /api/v1/fleet/split-rules
  * Protected: Fleet Owner or Admin lists revenue split rules.
  */
+fleetSplitRouter.get(
+  '/split-rules',
+  requireAuth,
+  requireRoles('fleet_owner', 'admin'),
+  handleListFleetSplitRules
+);
+
+// Legacy alias preserved under /api/v1/payout/fleet/split-rules for existing callers
+payoutRouter.post(
+  '/fleet/split-rules',
+  requireAuth,
+  requireRoles('fleet_owner', 'admin'),
+  handleUpsertFleetSplitRule
+);
 payoutRouter.get(
   '/fleet/split-rules',
   requireAuth,
   requireRoles('fleet_owner', 'admin'),
-  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-    try {
-      const filter = req.user!.role === 'fleet_owner' ? { fleetOwnerId: req.user!.id } : {};
-      const rules = await FleetSplitRule.find(filter)
-        .populate('riderUserId', 'fullName phone')
-        .sort({ updatedAt: -1 })
-        .lean();
-
-      res.json({ rules });
-    } catch (err) {
-      next(err);
-    }
-  }
+  handleListFleetSplitRules
 );
 

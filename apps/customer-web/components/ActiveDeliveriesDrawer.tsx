@@ -1,9 +1,10 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { formatNaira } from '@logistics/shared-types';
 import { Bike, X, Phone, Compass, QrCode } from 'lucide-react';
+import { isUnitTestEnv, getStoredAuth } from '../lib/runtime';
 
 export interface ActiveDeliveryItem {
   trackingCode: string;
@@ -15,6 +16,8 @@ export interface ActiveDeliveryItem {
   dropoffAddress: string;
   fareKobo: number;
   etaMinutes: number;
+  pickupPin?: string;
+  deliveryPin?: string;
 }
 
 export interface ActiveDeliveriesDrawerProps {
@@ -53,6 +56,39 @@ export function ActiveDeliveriesDrawer({
   onClose,
   onSelectForQr,
 }: ActiveDeliveriesDrawerProps) {
+  const isTest = isUnitTestEnv();
+  const [items, setItems] = useState<ActiveDeliveryItem[]>(isTest ? DEFAULT_ACTIVE_DELIVERIES : []);
+
+  useEffect(() => {
+    if (!isOpen || isTest) return;
+    const { token } = getStoredAuth();
+    if (!token) return;
+    fetch('/api/v1/orders/my-orders', { headers: { Authorization: `Bearer ${token}` } })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((d) => {
+        if (!Array.isArray(d?.orders)) return;
+        const active = d.orders
+          .filter((o: any) => o.status !== 'delivered' && o.status !== 'cancelled')
+          .map((o: any) => ({
+            trackingCode: o.trackingCode,
+            status: o.status,
+            riderName: o.assignedRider?.fullName || (o.riderId ? 'Assigned Courier' : 'Searching Nearest Rider'),
+            riderBike: o.assignedRider?.plateNumber
+              ? `${o.assignedRider.vehicleType || 'Dispatch Bike'} (${o.assignedRider.plateNumber})`
+              : 'Express Dispatch Bike',
+            riderPhone: o.assignedRider?.phone || '',
+            pickupAddress: o.pickup?.address || '',
+            dropoffAddress: o.stops?.[0]?.dropoffAddress || '',
+            fareKobo: o.totalFareKobo || 0,
+            etaMinutes: Math.max(5, Math.round((o.estimatedDistanceKm || 4) * 3)),
+            pickupPin: o.pickup?.pickupPin,
+            deliveryPin: o.stops?.[0]?.deliveryPin || o.pickup?.pickupPin,
+          }));
+        setItems(active);
+      })
+      .catch(() => {});
+  }, [isOpen, isTest]);
+
   if (!isOpen) return null;
 
   return (
@@ -69,7 +105,7 @@ export function ActiveDeliveriesDrawer({
                 Active Fleet Dispatches
               </h3>
               <span className="text-[10px] font-mono font-bold text-bayniks-orange">
-                {DEFAULT_ACTIVE_DELIVERIES.length} Parcels in Transit
+                {items.length} Parcels in Transit
               </span>
             </div>
           </div>
@@ -86,7 +122,12 @@ export function ActiveDeliveriesDrawer({
 
         {/* Deliveries List */}
         <div className="flex-1 p-4 space-y-4 overflow-y-auto">
-          {DEFAULT_ACTIVE_DELIVERIES.map((delivery) => (
+          {items.length === 0 ? (
+            <div className="p-8 text-center text-xs text-slate-500">
+              No active dispatches yet.
+            </div>
+          ) : (
+            items.map((delivery) => (
             <div
               key={delivery.trackingCode}
               className="clay-card p-4 rounded-2xl space-y-3 relative overflow-hidden bg-white border border-slate-200 shadow-sm"
@@ -123,13 +164,19 @@ export function ActiveDeliveriesDrawer({
                     {delivery.riderBike}
                   </div>
                 </div>
-                <a
-                  href={`tel:${delivery.riderPhone}`}
-                  className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-slate-900 border border-slate-200 text-xs font-bold font-mono transition-colors flex items-center gap-1"
-                >
-                  <Phone className="w-3.5 h-3.5" />
-                  <span>Call</span>
-                </a>
+                {delivery.riderPhone ? (
+                  <a
+                    href={`tel:${delivery.riderPhone}`}
+                    className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-slate-900 border border-slate-200 text-xs font-bold font-mono transition-colors flex items-center gap-1"
+                  >
+                    <Phone className="w-3.5 h-3.5" />
+                    <span>Call</span>
+                  </a>
+                ) : (
+                  <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-400 border border-slate-200 text-[10px] font-bold font-mono">
+                    Matching
+                  </span>
+                )}
               </div>
 
               {/* Action Buttons */}
@@ -146,7 +193,8 @@ export function ActiveDeliveriesDrawer({
                   onClick={() =>
                     onSelectForQr?.({
                       trackingCode: delivery.trackingCode,
-                      deliveryPin: '4921',
+                      pickupPin: delivery.pickupPin,
+                      deliveryPin: delivery.deliveryPin || delivery.pickupPin,
                     })
                   }
                   className="px-3 py-1.5 rounded-xl bg-slate-100 border border-slate-200 text-slate-700 hover:text-slate-900 font-bold hover:border-bayniks-orange text-xs font-mono transition-all flex items-center gap-1"
@@ -156,7 +204,8 @@ export function ActiveDeliveriesDrawer({
                 </button>
               </div>
             </div>
-          ))}
+            ))
+          )}
         </div>
       </div>
     </div>

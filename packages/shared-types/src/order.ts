@@ -64,6 +64,10 @@ export const CreateOrderRequestSchema = z.object({
     .array(OrderStopCreateInputSchema)
     .min(1, 'At least 1 delivery stop is required')
     .max(10, 'Maximum 10 delivery stops allowed'),
+  scheduledFor: z
+    .string()
+    .refine((val) => !Number.isNaN(Date.parse(val)), 'Invalid scheduledFor date/time')
+    .optional(),
 });
 export type CreateOrderRequest = z.infer<typeof CreateOrderRequestSchema>;
 
@@ -79,6 +83,7 @@ export const PublicOrderStopSchema = z.object({
   dropoffLocation: LatLngSchema,
   packageDescription: z.string(),
   status: OrderStopStatusSchema,
+  proofOfDeliveryPhotoUrl: z.string().optional(),
   deliveredAt: z.string().optional(),
 });
 export type PublicOrderStop = z.infer<typeof PublicOrderStopSchema>;
@@ -115,6 +120,13 @@ export const PublicTrackingResponseSchema = z.object({
   }),
   stops: z.array(PublicOrderStopSchema),
   encodedRoutePolyline: z.string().optional(),
+  riderRating: z
+    .object({
+      rating: z.number().min(1).max(5),
+      comment: z.string().optional(),
+      ratedAt: z.string().optional(),
+    })
+    .optional(),
   createdAt: z.string(),
 });
 export type PublicTrackingResponse = z.infer<typeof PublicTrackingResponseSchema>;

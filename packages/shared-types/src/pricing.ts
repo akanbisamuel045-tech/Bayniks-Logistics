@@ -71,13 +71,30 @@ export interface VehicleRateCard {
   minimumFareKobo: number;
 }
 
+/** Authoritative Bayniks platform share (15%) and rider earning share (85%). */
+export const PLATFORM_COMMISSION_RATE = 0.15;
+export const RIDER_EARNING_RATE = 0.85;
+
+/** Computes exact integer Kobo platform commission (15%) and rider net share (85%) with zero float drift. */
+export function calculateCommissionSplitKobo(totalFareKobo: number): {
+  platformCommissionKobo: number;
+  riderEarningKobo: number;
+} {
+  const safeTotal = Math.max(0, Math.round(totalFareKobo));
+  const platformCommissionKobo = Math.round(safeTotal * PLATFORM_COMMISSION_RATE);
+  return {
+    platformCommissionKobo,
+    riderEarningKobo: safeTotal - platformCommissionKobo,
+  };
+}
+
 export const NIGERIAN_RATE_CARDS: Record<z.infer<typeof VehicleTypeSchema>, VehicleRateCard> = {
   bike: {
-    baseFareKobo: 150000,       // ₦1,500.00
-    perKmKobo: 25000,           // ₦250.00 / km
-    perMinuteKobo: 3000,        // ₦30.00 / min
+    baseFareKobo: 100000,       // ₦1,000.00
+    perKmKobo: 18000,           // ₦180.00 / km
+    perMinuteKobo: 2500,        // ₦25.00 / min
     extraStopSurchargeKobo: 50000, // ₦500.00 per extra stop
-    minimumFareKobo: 250000,    // ₦2,500.00 floor
+    minimumFareKobo: 180000,    // ₦1,800.00 floor
   },
   van: {
     baseFareKobo: 500000,       // ₦5,000.00
@@ -94,4 +111,52 @@ export const NIGERIAN_RATE_CARDS: Record<z.infer<typeof VehicleTypeSchema>, Vehi
     minimumFareKobo: 2000000,   // ₦20,000.00 floor
   },
 };
+
+/**
+ * Computes full integer Kobo fare breakdown, ₦50 rounding, minimum floor, and 15%/85% split
+ * for a route distance, duration, vehicle rate card, and optional extra stops / surge multiplier.
+ */
+export function computeFareEstimateFromRoute(params: {
+  vehicleType: z.infer<typeof VehicleTypeSchema>;
+  distanceKm: number;
+  durationMinutes: number;
+  extraStopsCount?: number;
+  surgeMultiplier?: number;
+  encodedPolyline?: string;
+}): FareEstimateResponse {
+  const rateCard = NIGERIAN_RATE_CARDS[params.vehicleType];
+  const surgeMultiplier = Math.max(1, params.surgeMultiplier ?? 1.0);
+  const extraStops = Math.max(0, Math.floor(params.extraStopsCount ?? 0));
+
+  const baseFareKobo = rateCard.baseFareKobo;
+  const distanceFareKobo = Math.round(params.distanceKm * rateCard.perKmKobo);
+  const durationTrafficFareKobo = Math.round(params.durationMinutes * rateCard.perMinuteKobo);
+  const multiStopSurchargeKobo = extraStops * rateCard.extraStopSurchargeKobo;
+
+  const subtotalKobo =
+    baseFareKobo + distanceFareKobo + durationTrafficFareKobo + multiStopSurchargeKobo;
+  const surgedSubtotalKobo = Math.round(subtotalKobo * surgeMultiplier);
+  const flooredKobo = Math.max(surgedSubtotalKobo, rateCard.minimumFareKobo);
+  const roundedKobo = Math.round(flooredKobo / 5000) * 5000;
+  const totalFareKobo = Math.max(roundedKobo, rateCard.minimumFareKobo);
+
+  const { platformCommissionKobo, riderEarningKobo } =
+    calculateCommissionSplitKobo(totalFareKobo);
+
+  return {
+    vehicleType: params.vehicleType,
+    estimatedDistanceKm: Number(params.distanceKm.toFixed(1)),
+    estimatedDurationMinutes: Math.max(1, Math.round(params.durationMinutes)),
+    baseFareKobo,
+    distanceFareKobo,
+    durationTrafficFareKobo,
+    multiStopSurchargeKobo,
+    surgeMultiplier,
+    totalFareKobo,
+    platformCommissionKobo,
+    riderEarningKobo,
+    encodedPolyline: params.encodedPolyline ?? '',
+    cached: false,
+  };
+}
 

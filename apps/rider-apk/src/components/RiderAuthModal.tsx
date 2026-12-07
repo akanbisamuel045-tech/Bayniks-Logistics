@@ -174,43 +174,9 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
     const normalizedPhone = phone.startsWith('+234')
       ? phone
       : `+234${phone.replace(/^0/, '') || '9160575724'}`;
-    const generatedOtp = Math.floor(100000 + Math.random() * 900000).toString();
-    useRiderStore.getState().setActiveOtpCode(generatedOtp);
-
-    if (channel === 'sms') {
-      const termiiApiKey = (import.meta as any).env?.VITE_TERMII_API_KEY || '';
-      if (termiiApiKey && (import.meta as any).env?.MODE !== 'test') {
-        const termiiTo = normalizedPhone.replace(/^\+/, '');
-        const senderId = (import.meta as any).env?.VITE_TERMII_SENDER_ID || 'BAYNIKS';
-        const baseUrl = (import.meta as any).env?.VITE_TERMII_BASE_URL || 'https://api.ng.termii.com';
-
-        try {
-          const res = await fetch(`${baseUrl}/api/sms/send`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              to: termiiTo,
-              from: senderId,
-              sms: `Your Bayniks verification code is: ${generatedOtp}. Valid for 5 minutes. Do not share.`,
-              type: 'plain',
-              channel: 'dnd',
-              api_key: termiiApiKey,
-            }),
-          });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) {
-            console.warn('[Termii SMS Dispatch Gateway]', data);
-          } else {
-            showToast(`Verification SMS sent to ${normalizedPhone}`);
-          }
-        } catch (err: any) {
-          console.warn('[Termii SMS Dispatch Network Error]', err);
-        }
-      } else {
-        showToast(`Verification SMS sent to ${normalizedPhone}`);
-      }
-    } else {
-      showToast(`Verification code sent via WhatsApp to ${normalizedPhone}`);
+    const res = await useRiderStore.getState().requestRiderOtp(normalizedPhone, channel);
+    if (!res.success && res.error) {
+      setErrorMsg(res.error);
     }
   };
 
@@ -222,39 +188,10 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
     const normalizedPhone = phone.startsWith('+234')
       ? phone
       : `+234${phone.replace(/^0/, '') || '9160575724'}`;
-    const generatedOtp = Math.floor(100000 + Math.random() * 900000).toString();
-    useRiderStore.getState().setActiveOtpCode(generatedOtp);
-
-    const termiiApiKey = (import.meta as any).env?.VITE_TERMII_API_KEY || '';
-    if (termiiApiKey && (import.meta as any).env?.MODE !== 'test') {
-      const termiiTo = normalizedPhone.replace(/^\+/, '');
-      const senderId = (import.meta as any).env?.VITE_TERMII_SENDER_ID || 'BAYNIKS';
-      const baseUrl = (import.meta as any).env?.VITE_TERMII_BASE_URL || 'https://api.ng.termii.com';
-
-      try {
-        const res = await fetch(`${baseUrl}/api/sms/send`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            to: termiiTo,
-            from: senderId,
-            sms: `Your Bayniks verification code is: ${generatedOtp}. Valid for 5 minutes. Do not share.`,
-            type: 'plain',
-            channel: 'dnd',
-            api_key: termiiApiKey,
-          }),
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          console.warn('[Termii SMS Dispatch Gateway]', data);
-        } else {
-          showToast(`Verification code resent via ${otpMethod.toUpperCase()} to ${normalizedPhone}`);
-        }
-      } catch (err: any) {
-        console.warn('[Termii SMS Dispatch Network Error]', err);
-      }
-    } else {
-      showToast(`Verification code resent via ${otpMethod.toUpperCase()} to ${normalizedPhone}`);
+    const res = await useRiderStore.getState().requestRiderOtp(normalizedPhone, otpMethod);
+    if (!res.success && res.error) {
+      setErrorMsg(res.error);
+      showToast(res.error);
     }
   };
   const handleOtpInputChange = async (val: string) => {
@@ -427,6 +364,9 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
                     <span>🇳🇬</span> +234
                   </span>
                   <input
+                    id="rider-login-phone"
+                    name="phone"
+                    autoComplete="tel-national"
                     type="tel"
                     value={phone.replace(/^\+234/, '').replace(/^0/, '')}
                     onChange={(e) => setPhone(e.target.value)}
@@ -439,10 +379,16 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
 
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="block text-xs font-bold text-zinc-700">Password</label>
+                  <label htmlFor="rider-login-password" className="block text-xs font-bold text-zinc-700">Password</label>
                   <button
                     type="button"
-                    onClick={() => showToast('Password reset link sent to registered email')}
+                    onClick={async () => {
+                      if (!phone.trim()) {
+                        showToast('Enter your phone number above to request a reset OTP');
+                        return;
+                      }
+                      await useRiderStore.getState().requestRiderOtp(phone, 'sms');
+                    }}
                     className="text-xs font-bold text-[#FF5722] hover:underline"
                   >
                     Forgot?
@@ -450,6 +396,9 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
                 </div>
                 <div className="relative">
                   <input
+                    id="rider-login-password"
+                    name="password"
+                    autoComplete="current-password"
                     type={showPassword ? 'text' : 'password'}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
@@ -459,6 +408,7 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
                   />
                   <button
                     type="button"
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
                     onClick={() => setShowPassword(!showPassword)}
                     className="absolute right-3.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-600"
                   >
@@ -484,11 +434,13 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
                 )}
               </button>
 
-              {/* Alternate Social Sign-ins (Bolt image 13 styling) */}
+              {/* Alternate Sign-in options */}
               <div className="pt-2 space-y-2.5">
                 <button
                   type="button"
-                  onClick={() => showToast('Google sign-in initialized')}
+                  onClick={() =>
+                    showToast('Direct Google OAuth is unavailable in local mode. Sign in with your phone number.')
+                  }
                   className="w-full h-12 px-4 rounded-full bg-white border border-zinc-200 hover:bg-zinc-50 active:scale-[0.98] text-zinc-800 font-bold text-xs flex items-center justify-center gap-2.5 transition-all shadow-xs"
                 >
                   <svg className="w-4 h-4" viewBox="0 0 24 24">
@@ -514,7 +466,9 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => showToast('Email verification route active')}
+                  onClick={() =>
+                    showToast('Rider login requires your registered Nigerian phone number above.')
+                  }
                   className="w-full h-12 px-4 rounded-full bg-white border border-zinc-200 hover:bg-zinc-50 active:scale-[0.98] text-zinc-800 font-bold text-xs flex items-center justify-center gap-2 transition-all shadow-xs"
                 >
                   <Mail size={15} className="text-zinc-500" />
@@ -728,7 +682,7 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
               <div className="flex items-center justify-between pb-1 border-b border-zinc-100">
                 <div className="flex items-center gap-1">
                   <span className="text-2xl font-black text-[#FF5722] tracking-tight">Bayniks</span>
-                  <span className="text-2xl font-black text-[#18181B] tracking-tight">Driver</span>
+                  <span className="text-2xl font-black text-[#18181B] tracking-tight">Courier</span>
                 </div>
                 <button
                   type="button"
@@ -800,7 +754,7 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
               <div className="flex items-center justify-between pb-1 border-b border-zinc-100">
                 <div className="flex items-center gap-1">
                   <span className="text-2xl font-black text-[#FF5722] tracking-tight">Bayniks</span>
-                  <span className="text-2xl font-black text-[#18181B] tracking-tight">Driver</span>
+                  <span className="text-2xl font-black text-[#18181B] tracking-tight">Courier</span>
                 </div>
                 <button
                   type="button"

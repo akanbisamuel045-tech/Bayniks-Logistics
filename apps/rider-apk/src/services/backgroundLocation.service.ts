@@ -17,8 +17,12 @@ export interface ForegroundTrackingOptions {
   trackingCode: string;
   authToken?: string | null;
   socket?: Socket | null;
+  getSocket?: () => Socket | null;
   apiBaseUrl?: string;
+  getBatteryLevel?: () => number;
+  getMinEmitIntervalMs?: () => number;
   onLocation?: (ping: RiderLocationPing) => void;
+  onTransmissionResult?: (result: TelemetryTransmissionResult) => void;
   onError?: (error: any) => void;
 }
 
@@ -33,6 +37,7 @@ export class BackgroundLocationService {
   private activeWatcherId: string | null = null;
   private browserWatchId: number | null = null;
   private currentOptions: ForegroundTrackingOptions | null = null;
+  private lastTransmitAt = 0;
 
   /**
    * Transforms raw native Android/iOS location into standardized RiderLocationPing.
@@ -138,11 +143,42 @@ export class BackgroundLocationService {
     };
   }
 
+  private async handleRawLocationUpdate(
+    rawLoc: NativeLocation,
+    options: ForegroundTrackingOptions
+  ): Promise<void> {
+    const batteryLevel = options.getBatteryLevel ? options.getBatteryLevel() : 90;
+    const ping = this.transformNativeLocation(
+      rawLoc,
+      options.orderId,
+      options.trackingCode,
+      batteryLevel
+    );
+    options.onLocation?.(ping);
+
+    const minIntervalMs = options.getMinEmitIntervalMs ? options.getMinEmitIntervalMs() : 0;
+    const now = Date.now();
+    if (minIntervalMs > 0 && this.lastTransmitAt > 0 && now - this.lastTransmitAt < minIntervalMs) {
+      return;
+    }
+
+    this.lastTransmitAt = now;
+    const activeSocket = options.getSocket ? options.getSocket() : options.socket;
+    const result = await this.transmitTelemetryPing(
+      ping,
+      activeSocket,
+      options.authToken,
+      options.apiBaseUrl ?? ''
+    );
+    options.onTransmissionResult?.(result);
+  }
+
   /**
    * Starts persistent Android Foreground Geolocation Service with sticky notification.
    */
   public async startForegroundDeliveryTracking(options: ForegroundTrackingOptions): Promise<string> {
     this.currentOptions = options;
+    this.lastTransmitAt = 0;
 
     // Check if running on native Capacitor platform
     const isNative = Capacitor.isNativePlatform();
@@ -163,18 +199,7 @@ export class BackgroundLocationService {
               return;
             }
             if (location) {
-              const ping = this.transformNativeLocation(
-                location,
-                options.orderId,
-                options.trackingCode
-              );
-              options.onLocation?.(ping);
-              await this.transmitTelemetryPing(
-                ping,
-                options.socket,
-                options.authToken,
-                options.apiBaseUrl
-              );
+              await this.handleRawLocationUpdate(location, options);
             }
           }
         );
@@ -202,18 +227,7 @@ export class BackgroundLocationService {
             speed: pos.coords.speed,
             time: pos.timestamp,
           };
-          const ping = this.transformNativeLocation(
-            simulatedNative,
-            options.orderId,
-            options.trackingCode
-          );
-          options.onLocation?.(ping);
-          await this.transmitTelemetryPing(
-            ping,
-            options.socket,
-            options.authToken,
-            options.apiBaseUrl
-          );
+          await this.handleRawLocationUpdate(simulatedNative, options);
         },
         (err) => options.onError?.(err),
         { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 }
@@ -230,6 +244,7 @@ export class BackgroundLocationService {
    * Stops persistent foreground tracking and dismisses Android notification.
    */
   public async stopForegroundDeliveryTracking(): Promise<void> {
+    this.lastTransmitAt = 0;
     if (this.activeWatcherId) {
       if (Capacitor.isNativePlatform() && !this.activeWatcherId.startsWith('browser-')) {
         try {

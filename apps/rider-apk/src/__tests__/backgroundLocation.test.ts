@@ -225,13 +225,14 @@ describe('Stage 12: CapacitorJS Android Packaging & Background Geolocation Servi
 
   // SUITE 4: Capacitor Configuration & AndroidManifest.xml Integrity Check
   describe('Suite 4: Capacitor Configuration & AndroidManifest.xml Integrity Check', () => {
-    it('verifies capacitor.config.ts has useLegacyBridge: true and androidScheme: https', () => {
-      expect(capacitorConfig.appId).toBe('com.lagosexpress.rider');
-      expect(capacitorConfig.appName).toBe('LagosExpress Rider');
+    it('verifies capacitor.config.ts enforces com.bayniks.rider identity, https scheme, and non-debug cleartext safety', () => {
+      expect(capacitorConfig.appId).toBe('com.bayniks.rider');
+      expect(capacitorConfig.appName).toBe('Bayniks Rider');
       expect(capacitorConfig.webDir).toBe('dist');
       expect(capacitorConfig.server?.androidScheme).toBe('https');
+      expect(capacitorConfig.server?.cleartext).toBe(false);
       expect(capacitorConfig.android?.useLegacyBridge).toBe(true);
-      expect(capacitorConfig.android?.allowMixedContent).toBe(true);
+      expect(capacitorConfig.android?.allowMixedContent).toBe(false);
     });
 
     it('verifies AndroidManifest.xml declares all required foreground and location permissions', () => {
@@ -254,6 +255,51 @@ describe('Stage 12: CapacitorJS Android Packaging & Background Geolocation Servi
       expect(manifestContent).toContain('android.permission.POST_NOTIFICATIONS');
       expect(manifestContent).toContain('android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS');
       expect(manifestContent).toContain('foregroundServiceType="location"');
+    });
+  });
+
+  // SUITE 5: Stage R2 Battery-Saver 15s Throttle & Dynamic Socket Provider
+  describe('Suite 5: Stage R2 Low-Battery Throttling & Dynamic Socket Attachment', () => {
+    it('throttles rapid telemetry transmissions when getMinEmitIntervalMs returns 15000ms while updating UI', async () => {
+      let watcherCb: ((loc?: NativeLocation, err?: any) => void) | null = null;
+      vi.spyOn(BackgroundGeolocation, 'addWatcher').mockImplementation(async (_opts, cb) => {
+        watcherCb = cb;
+        return 'watcher-throttle-1';
+      });
+
+      const mockSocket: any = {
+        connected: true,
+        emit: vi.fn((_ev: string, _p: RiderLocationPing, ack: any) => ack?.({ ok: true, accepted: true })),
+      };
+      const onLocation = vi.fn();
+
+      await service.startForegroundDeliveryTracking({
+        orderId: 'order-thr-1',
+        trackingCode: 'LGS-THR-1',
+        getSocket: () => mockSocket,
+        getBatteryLevel: () => 12,
+        getMinEmitIntervalMs: () => 15000,
+        onLocation,
+      });
+
+      const sampleLoc: NativeLocation = {
+        latitude: 6.5933,
+        longitude: 3.3421,
+        bearing: 45,
+        speed: 8,
+        accuracy: 5,
+        altitude: 20,
+        altitudeAccuracy: 2,
+        simulated: false,
+        time: Date.now(),
+      };
+
+      // First update emits immediately; immediate second update (<15s) updates onLocation UI but throttles socket emit
+      await watcherCb!(sampleLoc);
+      await watcherCb!({ ...sampleLoc, latitude: 6.5938 });
+
+      expect(onLocation).toHaveBeenCalledTimes(2);
+      expect(mockSocket.emit).toHaveBeenCalledTimes(1);
     });
   });
 });

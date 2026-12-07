@@ -12,6 +12,7 @@ import { createApp } from './app';
 import { connectMongo } from './config/db';
 import { getRedisClient } from './config/redis';
 import { initSocketGateway } from './socket/socket.gateway';
+import { startQueueWorkers } from './queues';
 
 export function processTelemetryPing(rawPayload: unknown): {
   validPing: RiderLocationPing;
@@ -52,6 +53,7 @@ export function sampleBootstrap(): void {
 export async function startServer(port: number = Number(process.env.PORT) || 4000) {
   await connectMongo();
   getRedisClient();
+  startQueueWorkers();
 
   const app = createApp();
   const server = http.createServer(app);
@@ -83,6 +85,7 @@ export * from './routes/pricing.routes';
 export * from './routes/order.routes';
 export * from './routes/wallet.routes';
 export * from './socket/socket.gateway';
+export * from './queues';
 
 if (process.env.NODE_ENV !== 'test' && !process.env.VITEST) {
   sampleBootstrap();

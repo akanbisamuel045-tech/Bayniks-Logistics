@@ -26,17 +26,17 @@ describe('Trip Page Redesign (Video-Matched Ride history -> Trip Detail -> Suppo
     });
   });
 
-  it('renders Ride history header, Warri sample rides, finished prices, and omits fare for cancelled trips', () => {
+  it('renders Delivery history header, sample deliveries, completed prices, and omits fare for cancelled deliveries', () => {
     render(<DeliveryHistoryScreen />);
 
-    expect(screen.getByText('Ride history')).toBeDefined();
+    expect(screen.getByText('Delivery history')).toBeDefined();
     expect(screen.getByText('1 Airport Road, Warri 330102')).toBeDefined();
     expect(screen.getByText('₦600')).toBeDefined();
-    expect(screen.getAllByText('Journey finished').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Delivery completed').length).toBeGreaterThan(0);
 
     const cancelledRow = screen.getByTestId('ride-row-TRIP-884911');
     expect(cancelledRow.textContent).toContain('Orhuwhorun Road, Ovwian 330103');
-    expect(cancelledRow.textContent).toContain('Passenger cancelled');
+    expect(cancelledRow.textContent).toContain('Customer cancelled');
     expect(cancelledRow.textContent).not.toContain('₦');
   });
 
@@ -71,32 +71,32 @@ describe('Trip Page Redesign (Video-Matched Ride history -> Trip Detail -> Suppo
     fireEvent.click(screen.getByTestId('get-help-with-ride-btn'));
 
     expect(screen.getByTestId('support-ride-issues')).toBeDefined();
-    expect(screen.getByText('Passenger did not pay or paid less')).toBeDefined();
-    expect(screen.getByText('Price lower than expected')).toBeDefined();
-    expect(screen.getByText("I have a complaint about passenger's behaviour")).toBeDefined();
-    expect(screen.getByText('Passenger left an item in a vehicle')).toBeDefined();
+    expect(screen.getByText('Customer did not pay or paid less')).toBeDefined();
+    expect(screen.getByText('Payout lower than expected')).toBeDefined();
+    expect(screen.getByText("I have a complaint about customer's behaviour")).toBeDefined();
+    expect(screen.getByText('Customer left an extra item at handover')).toBeDefined();
     expect(screen.getByText('I have issues with my balance')).toBeDefined();
-    expect(screen.getByText('My Bayniks Driver app crashed')).toBeDefined();
+    expect(screen.getByText('My Bayniks Courier app crashed')).toBeDefined();
 
     fireEvent.click(screen.getByTestId('support-issue-other'));
     expect(screen.getByTestId('support-other-help')).toBeDefined();
     expect(screen.getByText('Get help with something else')).toBeDefined();
     expect(screen.getByText('Account')).toBeDefined();
     expect(screen.getByText('Earnings and payments')).toBeDefined();
-    expect(screen.getByText('Trip issues')).toBeDefined();
+    expect(screen.getByText('Delivery issues')).toBeDefined();
     expect(screen.getByText('Using Bayniks app')).toBeDefined();
-    expect(screen.getByText('Driving with Bayniks')).toBeDefined();
-    expect(screen.getByText('Driver and vehicle requirements')).toBeDefined();
+    expect(screen.getByText('Delivering with Bayniks')).toBeDefined();
+    expect(screen.getByText('Courier and vehicle requirements')).toBeDefined();
     expect(screen.getByText('About Bayniks')).toBeDefined();
     expect(screen.queryByText(/Bolt/i)).toBeNull();
 
-    // Navigate back to Ride issues and submit an issue
+    // Navigate back to Delivery issues and submit an issue
     fireEvent.click(screen.getByTestId('support-back-issues-btn'));
     expect(screen.getByTestId('support-ride-issues')).toBeDefined();
 
     fireEvent.click(screen.getByTestId('support-issue-underpaid'));
     expect(screen.getByTestId('support-submitted-view')).toBeDefined();
-    expect(useRiderStore.getState().toastMessage).toContain('Passenger did not pay or paid less');
+    expect(useRiderStore.getState().toastMessage).toContain('Customer did not pay or paid less');
   });
 
   it('uses strict Black (#18181B) and Atomic Orange (#FF5722) palette with zero green/blue utility classes', () => {

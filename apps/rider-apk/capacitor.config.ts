@@ -1,16 +1,18 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
+const isDebugCleartext = process.env.CAPACITOR_DEBUG_CLEARTEXT === 'true';
+
 const config: CapacitorConfig = {
-  appId: 'com.lagosexpress.rider',
-  appName: 'LagosExpress Rider',
+  appId: 'com.bayniks.rider',
+  appName: 'Bayniks Rider',
   webDir: 'dist',
   server: {
     androidScheme: 'https',
-    cleartext: true,
+    cleartext: isDebugCleartext,
   },
   android: {
     useLegacyBridge: true,
-    allowMixedContent: true,
+    allowMixedContent: isDebugCleartext,
   },
   plugins: {
     SplashScreen: {
@@ -30,4 +32,3 @@ const config: CapacitorConfig = {
 };
 
 export default config;
-

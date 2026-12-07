@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { LayoutDashboard, Package, Plus, Compass, User } from 'lucide-react';
+import { Home, Package, CircleUserRound } from 'lucide-react';
 
 export interface MobileBottomNavProps {
   activeTab: string;
@@ -16,80 +16,84 @@ export function MobileBottomNav({
   onOpenDeliveries,
   onOpenCreate,
 }: MobileBottomNavProps) {
+  const isHomeActive = activeTab === 'dashboard' || activeTab === 'new_delivery';
+  const isDeliveriesActive =
+    activeTab === 'active_deliveries' ||
+    activeTab === 'schedule' ||
+    activeTab === 'repeat' ||
+    activeTab === 'archive';
+  const isAccountActive =
+    activeTab === 'profile' ||
+    activeTab === 'settings' ||
+    activeTab === 'support' ||
+    activeTab === 'notifications' ||
+    activeTab === 'rider_chat' ||
+    activeTab === 'saved_addresses';
+
   return (
-    <nav className="fixed bottom-5 left-1/2 -translate-x-1/2 w-[92%] max-w-sm z-50 lg:hidden liquid-glass-dock rounded-[32px] px-3.5 py-2 flex items-center justify-between gap-1 shadow-2xl transition-all">
-      {/* Home / Dashboard */}
-      <button
-        type="button"
-        onClick={() => onSelectTab('dashboard')}
-        className={`flex flex-col items-center justify-center space-y-1 py-1.5 px-3.5 rounded-2xl transition-all ${
-          activeTab === 'dashboard'
-            ? 'text-bayniks-orange bg-orange-500/15 border border-orange-500/30 font-bold shadow-xs'
-            : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
+    <nav
+      aria-label="Mobile Primary Navigation"
+      className="fixed bottom-0 inset-x-0 z-50 lg:hidden bg-white border-t border-zinc-200 px-6 h-[64px] flex items-center justify-around"
+    >
+      {/* Tab 1: Home */}
+        <button
+          type="button"
+          onClick={() => {
+            if (isHomeActive && onOpenCreate) {
+              onOpenCreate();
+            } else {
+              onSelectTab('dashboard');
+            }
+          }}
+        aria-current={isHomeActive ? 'page' : undefined}
+        className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-5 transition-colors ${
+          isHomeActive ? 'text-[#18181B] font-bold' : 'text-zinc-500 font-medium hover:text-[#18181B]'
         }`}
       >
-        <LayoutDashboard className="w-5 h-5 stroke-[2.2]" />
-        <span className="text-[10px] tracking-tight font-medium">Home</span>
+        <Home
+          className={`w-[22px] h-[22px] ${
+            isHomeActive ? 'fill-[#18181B] text-[#18181B] stroke-[2]' : 'stroke-[1.9]'
+          }`}
+        />
+        <span className="text-[11px] tracking-tight leading-tight">Home</span>
       </button>
 
-      {/* Parcels / Active Deliveries */}
+      {/* Tab 2: Deliveries */}
       <button
         type="button"
         onClick={() => {
           onSelectTab('active_deliveries');
           onOpenDeliveries?.();
         }}
-        className={`flex flex-col items-center justify-center space-y-1 py-1.5 px-3.5 rounded-2xl transition-all ${
-          activeTab === 'active_deliveries'
-            ? 'text-bayniks-orange bg-orange-500/15 border border-orange-500/30 font-bold shadow-xs'
-            : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
+        aria-current={isDeliveriesActive ? 'page' : undefined}
+        className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-5 transition-colors ${
+          isDeliveriesActive ? 'text-[#18181B] font-bold' : 'text-zinc-500 font-medium hover:text-[#18181B]'
         }`}
       >
-        <Package className="w-5 h-5 stroke-[2.2]" />
-        <span className="text-[10px] tracking-tight font-medium">Parcels</span>
+        <Package
+          className={`w-[22px] h-[22px] ${
+            isDeliveriesActive ? 'text-[#FF5722] stroke-[2.3]' : 'stroke-[1.9]'
+          }`}
+        />
+        <span className="text-[11px] tracking-tight leading-tight">Deliveries</span>
       </button>
 
-      {/* Prominent Action Button: Book (Liquid Glass Action Orb) */}
+      {/* Tab 3: Account */}
       <button
         type="button"
-        onClick={() => {
-          onSelectTab('new_delivery');
-          onOpenCreate?.();
-        }}
-        aria-label="Book Express Dispatch"
-        className="w-14 h-14 -mt-7 rounded-2xl liquid-glass-action text-white flex items-center justify-center cursor-pointer active:scale-95 transition-transform shadow-lg group"
-      >
-        <Plus className="w-7 h-7 stroke-[3] group-hover:rotate-90 transition-transform duration-300" />
-      </button>
-
-      {/* Track */}
-      <button
-        type="button"
-        onClick={() => onSelectTab('track')}
-        className={`flex flex-col items-center justify-center space-y-1 py-1.5 px-3.5 rounded-2xl transition-all ${
-          activeTab === 'track'
-            ? 'text-bayniks-orange bg-orange-500/15 border border-orange-500/30 font-bold shadow-xs'
-            : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
+        onClick={() => onSelectTab('profile')}
+        aria-current={isAccountActive ? 'page' : undefined}
+        className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-5 transition-colors ${
+          isAccountActive ? 'text-[#18181B] font-bold' : 'text-zinc-500 font-medium hover:text-[#18181B]'
         }`}
       >
-        <Compass className="w-5 h-5 stroke-[2.2]" />
-        <span className="text-[10px] tracking-tight font-medium">Track</span>
-      </button>
-
-      {/* Profile / Support */}
-      <button
-        type="button"
-        onClick={() => onSelectTab('support')}
-        className={`flex flex-col items-center justify-center space-y-1 py-1.5 px-3.5 rounded-2xl transition-all ${
-          activeTab === 'support'
-            ? 'text-bayniks-orange bg-orange-500/15 border border-orange-500/30 font-bold shadow-xs'
-            : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
-        }`}
-      >
-        <User className="w-5 h-5 stroke-[2.2]" />
-        <span className="text-[10px] tracking-tight font-medium">Profile</span>
+        <CircleUserRound
+          className={`w-[22px] h-[22px] ${
+            isAccountActive ? 'text-[#FF5722] stroke-[2.3]' : 'stroke-[1.9]'
+          }`}
+        />
+        <span className="text-[11px] tracking-tight leading-tight">Account</span>
       </button>
     </nav>
   );
 }
-

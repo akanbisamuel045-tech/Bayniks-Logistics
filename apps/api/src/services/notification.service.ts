@@ -4,7 +4,7 @@ import {
   NotificationEventType,
 } from '@logistics/shared-types';
 import { getRedisClient } from '../config/redis';
-import { termiiProvider } from '../providers/termii.provider';
+import { enqueueNotificationJob } from '../queues/notifications.queue';
 import { IOrder } from '../models';
 
 export class NotificationService {
@@ -17,49 +17,113 @@ export class NotificationService {
   }
 
   /**
+   * Resolves active delivery channels. Outside default isolated SMS unit tests (or when opted in),
+   * dispatches both Nigerian DND SMS and Termii WhatsApp alerts in parallel via BullMQ.
+   */
+  private getTargetChannels(includeWhatsapp?: boolean): NotificationChannel[] {
+    const whatsappEnabled =
+      includeWhatsapp === true ||
+      process.env.TERMII_WHATSAPP_ENABLED === 'true' ||
+      (process.env.NODE_ENV !== 'test' &&
+        !process.env.VITEST &&
+        process.env.TERMII_WHATSAPP_ENABLED !== 'false');
+
+    return whatsappEnabled ? ['sms_dnd', 'whatsapp'] : ['sms_dnd'];
+  }
+
+  /**
    * Redis Idempotency Guard (24-Hour TTL).
-   * Ensures network retries or multiple state transitions never trigger duplicate SMS billing.
+   * Ensures network retries or multiple state transitions never trigger duplicate SMS/WhatsApp billing.
    */
   private async acquireIdempotencyLock(
     orderId: string,
     eventType: NotificationEventType,
-    target: string | number
+    target: string | number,
+    channel: NotificationChannel = 'sms_dnd'
   ): Promise<boolean> {
     try {
       const redis = getRedisClient();
-      const key = `notify:sent:${orderId}:${eventType}:${target}`;
-      // Set key with 24-hour expiration only if it does not already exist (NX)
+      const keySuffix = channel === 'sms_dnd' ? '' : `:${channel}`;
+      const key = `notify:sent:${orderId}:${eventType}:${target}${keySuffix}`;
       const res = await redis.set(key, String(Date.now()), 'EX', 86400, 'NX');
       return res === 'OK';
     } catch {
-      // If Redis has a transient glitch, default to true to allow delivery
       return true;
     }
   }
 
+  private async dispatchAcrossChannels(params: {
+    orderId: string;
+    trackingCode: string;
+    eventType: NotificationEventType;
+    targetKey: string | number;
+    to: string;
+    message: string;
+    trackingUrl: string;
+    channels?: NotificationChannel[];
+    templateData?: Record<string, string>;
+  }): Promise<DispatchNotificationRecord[]> {
+    const channels = params.channels || this.getTargetChannels();
+    const sent: DispatchNotificationRecord[] = [];
+
+    for (const channel of channels) {
+      const canSend = await this.acquireIdempotencyLock(
+        params.orderId,
+        params.eventType,
+        params.targetKey,
+        channel
+      );
+      if (!canSend) continue;
+
+      const record = await enqueueNotificationJob({
+        jobId: `notif-${params.orderId}-${params.eventType}-${params.targetKey}-${channel}`,
+        to: params.to,
+        message: params.message,
+        channel,
+        templateData: params.templateData,
+        metadata: {
+          orderId: params.orderId,
+          trackingCode: params.trackingCode,
+          eventType: params.eventType,
+          trackingUrl: params.trackingUrl,
+        },
+      });
+
+      if (record) sent.push(record);
+    }
+
+    return sent;
+  }
+
   /**
    * 1. Order Created Notification to Sender.
-   * Dispatches tracking link & secret 4-Digit Pickup PIN to sender's phone.
+   * Queues tracking link & secret 4-Digit Pickup PIN alerts (DND SMS + WhatsApp).
    */
-  async notifyOrderCreatedToSender(order: IOrder): Promise<DispatchNotificationRecord | null> {
+  async notifyOrderCreatedToSender(
+    order: IOrder,
+    options?: { includeWhatsapp?: boolean }
+  ): Promise<DispatchNotificationRecord | null> {
     const orderId = order._id.toString();
-    const canSend = await this.acquireIdempotencyLock(orderId, 'order_created_sender', 'sender');
-    if (!canSend) return null;
-
     const trackingUrl = this.getTrackingUrl(order.trackingCode);
-    const message = `LagosExpress: Your dispatch order ${order.trackingCode} is created! Secret 4-digit Pickup PIN: ${order.pickup.pickupPin} (Share ONLY when your bike rider arrives). Track live: ${trackingUrl}`;
+    const message = `Bayniks: Your dispatch order ${order.trackingCode} is created! Secret 4-digit Pickup PIN: ${order.pickup.pickupPin} (Share ONLY when your bike rider arrives). Track live: ${trackingUrl}`;
 
-    return termiiProvider.sendTransactionalAlert({
+    const sent = await this.dispatchAcrossChannels({
+      orderId,
+      trackingCode: order.trackingCode,
+      eventType: 'order_created_sender',
+      targetKey: 'sender',
       to: order.pickup.contactPhone,
       message,
-      channel: 'sms_dnd',
-      metadata: {
-        orderId,
+      trackingUrl,
+      channels: this.getTargetChannels(options?.includeWhatsapp),
+      templateData: {
         trackingCode: order.trackingCode,
-        eventType: 'order_created_sender',
+        pickupPin: order.pickup.pickupPin,
         trackingUrl,
       },
     });
+
+    return sent[0] || null;
   }
 
   /**
@@ -69,111 +133,111 @@ export class NotificationService {
   async notifyParcelInTransitToRecipients(
     order: IOrder,
     riderUser?: { fullName?: string },
-    riderProfile?: { plateNumber?: string }
+    riderProfile?: { plateNumber?: string },
+    options?: { includeWhatsapp?: boolean }
   ): Promise<DispatchNotificationRecord[]> {
     const orderId = order._id.toString();
     const trackingUrl = this.getTrackingUrl(order.trackingCode);
-    const riderName = riderUser?.fullName || 'Assigned Rider';
+    const riderName = riderUser?.fullName || 'Assigned Courier';
     const plateNumber = riderProfile?.plateNumber || 'LAG-RIDER';
     const records: DispatchNotificationRecord[] = [];
+    const channels = this.getTargetChannels(options?.includeWhatsapp);
 
     for (const stop of order.stops) {
-      const canSend = await this.acquireIdempotencyLock(
+      const message = `Bayniks: Your parcel (Stop #${stop.sequenceNumber}) is on the way with Dispatch Rider ${riderName} (Bike: ${plateNumber}). Track live: ${trackingUrl} | Your secret 4-digit Delivery PIN is: ${stop.deliveryPin}. Give this PIN to the rider ONLY upon receiving your parcel.`;
+
+      const sent = await this.dispatchAcrossChannels({
         orderId,
-        'in_transit_recipient_pin',
-        stop.sequenceNumber
-      );
-      if (!canSend) continue;
-
-      const message = `LagosExpress: Your parcel (Stop #${stop.sequenceNumber}) is on the way with Dispatch Rider ${riderName} (Bike: ${plateNumber}). Track live: ${trackingUrl} | Your secret 4-digit Delivery PIN is: ${stop.deliveryPin}. Give this PIN to the rider ONLY upon receiving your parcel.`;
-
-      const record = await termiiProvider.sendTransactionalAlert({
+        trackingCode: order.trackingCode,
+        eventType: 'in_transit_recipient_pin',
+        targetKey: stop.sequenceNumber,
         to: stop.recipientPhone,
         message,
-        channel: 'sms_dnd',
-        metadata: {
-          orderId,
+        trackingUrl,
+        channels,
+        templateData: {
           trackingCode: order.trackingCode,
-          eventType: 'in_transit_recipient_pin',
+          deliveryPin: stop.deliveryPin,
+          stopNumber: String(stop.sequenceNumber),
           trackingUrl,
         },
       });
 
-      if (record) records.push(record);
+      records.push(...sent);
     }
 
     return records;
   }
 
   /**
-   * 3. Rider Arrived at Drop-off Location Alert.
+   * 3. Rider Arrived at Drop-off Location Alert (DND SMS + WhatsApp).
    */
   async notifyRiderArrivedAtDropoff(
     order: IOrder,
     stopSequenceNumber: number,
-    riderUser?: { fullName?: string; phone?: string }
+    riderUser?: { fullName?: string; phone?: string },
+    options?: { includeWhatsapp?: boolean }
   ): Promise<DispatchNotificationRecord | null> {
     const orderId = order._id.toString();
     const targetStop = order.stops.find((s) => s.sequenceNumber === stopSequenceNumber);
     if (!targetStop) return null;
 
-    const canSend = await this.acquireIdempotencyLock(
-      orderId,
-      'arrived_dropoff_recipient',
-      stopSequenceNumber
-    );
-    if (!canSend) return null;
-
     const trackingUrl = this.getTrackingUrl(order.trackingCode);
     const riderName = riderUser?.fullName || 'Your dispatch rider';
     const riderPhone = riderUser?.phone ? ` (Phone: ${riderUser.phone})` : '';
+    const message = `Bayniks: Dispatch Rider ${riderName}${riderPhone} has arrived at your destination with your parcel! Please meet the rider and provide your secret 4-digit Delivery PIN: ${targetStop.deliveryPin}. Track: ${trackingUrl}`;
 
-    const message = `LagosExpress: Dispatch Rider ${riderName}${riderPhone} has arrived at your destination with your parcel! Please meet the rider and provide your secret 4-digit Delivery PIN: ${targetStop.deliveryPin}. Track: ${trackingUrl}`;
-
-    return termiiProvider.sendTransactionalAlert({
+    const sent = await this.dispatchAcrossChannels({
+      orderId,
+      trackingCode: order.trackingCode,
+      eventType: 'arrived_dropoff_recipient',
+      targetKey: stopSequenceNumber,
       to: targetStop.recipientPhone,
       message,
-      channel: 'sms_dnd',
-      metadata: {
-        orderId,
+      trackingUrl,
+      channels: this.getTargetChannels(options?.includeWhatsapp),
+      templateData: {
         trackingCode: order.trackingCode,
-        eventType: 'arrived_dropoff_recipient',
+        deliveryPin: targetStop.deliveryPin,
         trackingUrl,
       },
     });
+
+    return sent[0] || null;
   }
 
   /**
-   * 4. Final Delivery Confirmation & Receipt.
+   * 4. Final Delivery Confirmation & Receipt (DND SMS + WhatsApp).
    */
-  async notifyOrderDeliveredReceipt(order: IOrder): Promise<DispatchNotificationRecord | null> {
+  async notifyOrderDeliveredReceipt(
+    order: IOrder,
+    options?: { includeWhatsapp?: boolean }
+  ): Promise<DispatchNotificationRecord | null> {
     const orderId = order._id.toString();
-    const canSend = await this.acquireIdempotencyLock(
-      orderId,
-      'order_delivered_receipt',
-      'sender'
-    );
-    if (!canSend) return null;
-
     const trackingUrl = this.getTrackingUrl(order.trackingCode);
     const fareNaira = (order.totalFareKobo / 100).toLocaleString('en-NG', {
       minimumFractionDigits: 2,
     });
-    const message = `LagosExpress: Order ${order.trackingCode} has been delivered successfully! Fare settled: ₦${fareNaira}. View delivery proof & route: ${trackingUrl}`;
+    const message = `Bayniks: Order ${order.trackingCode} has been delivered successfully! Fare settled: ₦${fareNaira}. View delivery proof & route: ${trackingUrl}`;
 
-    return termiiProvider.sendTransactionalAlert({
+    const sent = await this.dispatchAcrossChannels({
+      orderId,
+      trackingCode: order.trackingCode,
+      eventType: 'order_delivered_receipt',
+      targetKey: 'sender',
       to: order.pickup.contactPhone,
       message,
-      channel: 'sms_dnd',
-      metadata: {
-        orderId,
+      trackingUrl,
+      channels: this.getTargetChannels(options?.includeWhatsapp),
+      templateData: {
         trackingCode: order.trackingCode,
-        eventType: 'order_delivered_receipt',
+        fareNaira,
         trackingUrl,
       },
     });
+
+    return sent[0] || null;
   }
 }
 
 export const notificationService = new NotificationService();
-

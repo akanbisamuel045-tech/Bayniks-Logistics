@@ -51,14 +51,14 @@ describe('Rider App Bayniks Design System & Customer Parity Suite', () => {
       // Verify Rider name, courier badge, and score stats
       expect(screen.getByText('Tariq Danladi')).toBeDefined();
       expect(screen.getByText(/BAYNIKS COURIER/i)).toBeDefined();
-      expect(screen.getByText(/Driver Score/i)).toBeDefined();
+      expect(screen.getByText(/Courier Score/i)).toBeDefined();
       expect(screen.getByText(/Acceptance rate/i)).toBeDefined();
 
       // Verify permitted sidebar navigation items
       expect(screen.getByText(/^Earnings$/i)).toBeDefined();
-      expect(screen.getByText(/Trip history/i)).toBeDefined();
-      expect(screen.getByText(/Scheduled rides/i)).toBeDefined();
-      expect(screen.getByText(/Driver Portal/i)).toBeDefined();
+      expect(screen.getByText(/Delivery history/i)).toBeDefined();
+      expect(screen.getByText(/Scheduled deliveries/i)).toBeDefined();
+      expect(screen.getByText(/Courier Portal/i)).toBeDefined();
       expect(screen.getByText(/Privacy/i)).toBeDefined();
 
       // Verify Settings, Campaigns, and Bronze bonus tier are removed from sidebar

@@ -1,0 +1,576 @@
+'use client';
+
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  Search,
+  CalendarClock,
+  ShieldCheck,
+  X,
+  Package,
+  Building2,
+  ShoppingBag,
+  CalendarPlus,
+  ChevronRight,
+  ChevronDown,
+  MapPin,
+  Loader2,
+} from 'lucide-react';
+import { MobileCustomerMap, CustomerMapStyleId } from './MobileCustomerMap';
+import { LatLng, PlacePrediction } from '@logistics/shared-types';
+import {
+  matchCuratedPlaces,
+  searchCustomerLocations,
+  ResolvedPinAddress,
+} from '../lib/locationSearch';
+
+export interface SuggestedDestination {
+  id: string;
+  name: string;
+  address: string;
+  icon: 'hub' | 'office' | 'mall';
+  location: LatLng;
+}
+
+export interface MobileCustomerHomeProps {
+  initialExpanded?: boolean;
+  onSelectDestination?: (destination: {
+    address: string;
+    landmark?: string;
+    location?: LatLng;
+  }) => void;
+  onOpenSend?: () => void;
+  onOpenSchedule?: () => void;
+  onOpenVerifyIdentity?: () => void;
+  onLocationUpdated?: (coords: LatLng) => void;
+  onPickupPinChange?: (pin: ResolvedPinAddress) => void;
+  initialPickup?: ResolvedPinAddress | null;
+}
+
+const LAGOS_SUGGESTED_DESTINATIONS: SuggestedDestination[] = [
+  {
+    id: 'ikeja-cv-hub',
+    name: 'Computer Village Express Parcel Hub',
+    address: 'Otigba Street, Ikeja',
+    icon: 'hub',
+    location: { lat: 6.5933, lng: 3.3421 },
+  },
+  {
+    id: 'vi-adeola-hub',
+    name: 'Victoria Island Corporate Dispatch Desk',
+    address: 'Plot 4, Adeola Odeku, VI',
+    icon: 'office',
+    location: { lat: 6.4281, lng: 3.4219 },
+  },
+  {
+    id: 'ikeja-mall',
+    name: 'Shoprite Ikeja City Mall',
+    address: 'Obafemi Awolowo Way, Ikeja',
+    icon: 'mall',
+    location: { lat: 6.6198, lng: 3.3587 },
+  },
+];
+
+export function MobileCustomerHome({
+  initialExpanded = false,
+  onSelectDestination,
+  onOpenSend,
+  onOpenSchedule,
+  onOpenVerifyIdentity,
+  onLocationUpdated,
+  onPickupPinChange,
+  initialPickup = null,
+}: MobileCustomerHomeProps) {
+  const [isExpanded, setIsExpanded] = useState(initialExpanded);
+  const [isAdjustingPin, setIsAdjustingPin] = useState(false);
+  const [selectedMapStyle, setSelectedMapStyle] = useState<CustomerMapStyleId>('street');
+  const [showVerifyCard, setShowVerifyCard] = useState(true);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<PlacePrediction[]>([]);
+  const [isSearching, setIsSearching] = useState(false);
+  const [resolvedPickup, setResolvedPickup] = useState<ResolvedPinAddress | null>(initialPickup);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const shouldFocusSearchRef = useRef(false);
+
+  const trimmedQuery = searchQuery.trim();
+  const isActivelySearching = trimmedQuery.length >= 2;
+
+  useEffect(() => {
+    if (isExpanded && shouldFocusSearchRef.current) {
+      shouldFocusSearchRef.current = false;
+      searchInputRef.current?.focus();
+    }
+  }, [isExpanded]);
+
+  useEffect(() => {
+    if (trimmedQuery.length < 2) {
+      setSearchResults([]);
+      setIsSearching(false);
+      return;
+    }
+
+    // Populate instant curated matches immediately while fetching live Nominatim results
+    setSearchResults(matchCuratedPlaces(trimmedQuery));
+    setIsSearching(true);
+
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const results = await searchCustomerLocations(trimmedQuery, controller.signal);
+        if (!controller.signal.aborted) {
+          setSearchResults(results);
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setIsSearching(false);
+        }
+      }
+    }, 220);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [trimmedQuery]);
+
+  return (
+    <div className="relative w-full h-[calc(100dvh-64px)] bg-white overflow-hidden lg:hidden flex flex-col">
+      {/* Collapsed Map Layer (Screenshot 4) */}
+      {!isExpanded && (
+        <>
+          <div className="relative flex-1 w-full">
+            <MobileCustomerMap
+              center={resolvedPickup?.location}
+              initialMapStyle={selectedMapStyle}
+              onMapStyleChange={setSelectedMapStyle}
+              isAdjustingPin={isAdjustingPin}
+              onConfirmAdjustedPin={() => {
+                setIsAdjustingPin(false);
+                setIsExpanded(true);
+              }}
+              onCancelAdjustPin={() => {
+                setIsAdjustingPin(false);
+                setIsExpanded(true);
+              }}
+              onLocationChange={onLocationUpdated}
+              onResolvedPinChange={(pin) => {
+                setResolvedPickup(pin);
+                onPickupPinChange?.(pin);
+              }}
+            />
+          </div>
+
+          {/* Draggable / Tap-to-Expand White Sheet (Screenshot 4 bottom) */}
+          <div
+            data-testid="mobile-home-collapsed-sheet"
+            className="bg-white rounded-t-[24px] -mt-5 relative z-20 px-4 pt-2.5 pb-4 shadow-[0_-8px_28px_rgba(0,0,0,0.08)]"
+          >
+            <button
+              type="button"
+              onClick={() => setIsExpanded(true)}
+              aria-label="Expand dispatch and destination menu"
+              className="w-full flex justify-center py-1 mb-2.5 group"
+            >
+              <span className="w-10 h-1 rounded-full bg-zinc-300 group-hover:bg-[#FF5722] transition-colors" />
+            </button>
+
+            <div className="bg-[#F4F4F5] rounded-2xl px-3.5 py-2 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  shouldFocusSearchRef.current = true;
+                  setIsExpanded(true);
+                }}
+                className="flex items-center gap-3 flex-1 py-1.5 text-left"
+              >
+                <Search className="w-5 h-5 text-[#18181B] stroke-[2.2] shrink-0" />
+                <span className="text-[16px] font-bold text-[#18181B]">Where to?</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onOpenSchedule?.()}
+                className="bg-white hover:bg-zinc-50 rounded-full px-3 py-1.5 shadow-xs border border-zinc-100 flex items-center gap-1.5 text-xs font-bold text-[#18181B] shrink-0 active:scale-95 transition"
+              >
+                <CalendarClock className="w-4 h-4 text-[#18181B]" />
+                <span>Later</span>
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* Expanded Sheet State (Screenshot 5: Choose your adventure.) */}
+      {isExpanded && (
+        <div
+          data-testid="mobile-home-expanded-sheet"
+          className="flex-1 overflow-y-auto bg-white px-4 pt-3 pb-6"
+        >
+          {/* Top bar with collapse back to map control */}
+          <div className="flex items-center justify-between mb-2">
+            <button
+              type="button"
+              onClick={() => setIsExpanded(false)}
+              aria-label="Back to live map"
+              className="inline-flex items-center gap-1 text-xs font-bold text-zinc-500 hover:text-[#18181B] py-1"
+            >
+              <ChevronDown className="w-4 h-4" />
+              <span>Map</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsExpanded(false)}
+              aria-label="Collapse menu"
+              className="w-10 h-1 rounded-full bg-zinc-300"
+            />
+            <div className="w-10" />
+          </div>
+
+          {/* Horizontal Promo Carousel (Screenshot 5 top: Verify your identity) */}
+          {showVerifyCard && (
+            <div className="flex items-stretch gap-3 overflow-x-auto hide-scrollbar pb-2 -mx-4 px-4">
+              <div className="rounded-2xl border border-zinc-200 bg-white px-3.5 py-3 flex items-center gap-3 shrink-0 w-[86%] shadow-2xs">
+                <button
+                  type="button"
+                  onClick={() => onOpenVerifyIdentity?.()}
+                  className="flex items-center gap-3 flex-1 text-left"
+                >
+                  <div className="w-11 h-11 rounded-full bg-[#FF5722] flex items-center justify-center text-white shrink-0">
+                    <ShieldCheck className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[14px] font-bold text-[#18181B] leading-tight">
+                      Verify your identity
+                    </p>
+                    <p className="text-xs text-zinc-600 mt-0.5 truncate">
+                      This helps keep deliveries safe
+                    </p>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowVerifyCard(false)}
+                  aria-label="Dismiss identity verification card"
+                  className="p-1 text-zinc-500 hover:text-[#18181B] shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Second peek card */}
+              <div className="rounded-2xl border border-zinc-200 bg-white px-3.5 py-3 flex items-center gap-3 shrink-0 w-[80%] shadow-2xs">
+                <div className="w-11 h-11 rounded-full bg-[#18181B] flex items-center justify-center text-[#FF5722] shrink-0">
+                  <ShieldCheck className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[14px] font-bold text-[#18181B] leading-tight">
+                    Bayniks Shield Active
+                  </p>
+                  <p className="text-xs text-zinc-600 mt-0.5 truncate">
+                    Escrow & QR handover protected
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Heading */}
+          <h1 className="text-[22px] font-extrabold tracking-tight text-[#18181B] mt-3 mb-3.5">
+            Send a parcel reliably.
+          </h1>
+
+          {/* 3-Column Dispatch Grid: Dispatch | Schedule | Bayniks Send */}
+          <div className="grid grid-cols-3 gap-2.5">
+            {/* Tile 1: Dispatch */}
+            <button
+              type="button"
+              onClick={() => onSelectDestination?.({ address: '' })}
+              className="bg-[#F4F4F5] hover:bg-zinc-200/70 rounded-2xl px-2 py-3 flex flex-col items-center text-center transition active:scale-[0.98]"
+            >
+              <svg className="w-14 h-11 mb-1.5" viewBox="0 0 64 44" aria-hidden="true">
+                <ellipse cx="32" cy="36" rx="22" ry="4.5" fill="#E4E4E7" />
+                {/* Dispatch Motorcycle Courier (Black + Atomic Orange) */}
+                <circle cx="19" cy="31" r="5" fill="#18181B" />
+                <circle cx="19" cy="31" r="2.1" fill="#E4E4E7" />
+                <circle cx="46" cy="31" r="5" fill="#18181B" />
+                <circle cx="46" cy="31" r="2.1" fill="#E4E4E7" />
+                {/* Rear delivery box */}
+                <rect x="11" y="14" width="14" height="11" rx="2.5" fill="#FF5722" stroke="#18181B" strokeWidth="1.2" />
+                {/* Frame & tank */}
+                <path
+                  d="M19 31 L27 22 L38 22 L46 31 M34 22 L39 14 H44"
+                  fill="none"
+                  stroke="#18181B"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <path d="M26 21 H38 L42 25 H24 Z" fill="#18181B" />
+                <circle cx="44.5" cy="17.5" r="2" fill="#FF5722" />
+              </svg>
+              <span className="text-[13px] font-bold text-[#18181B] leading-tight">Dispatch</span>
+              <span className="text-[11px] text-zinc-500 mt-0.5 leading-tight">
+                Instant pickup
+              </span>
+            </button>
+
+            {/* Tile 2: Schedule */}
+            <button
+              type="button"
+              onClick={() => onOpenSchedule?.()}
+              className="bg-[#F4F4F5] hover:bg-zinc-200/70 rounded-2xl px-2 py-3 flex flex-col items-center text-center transition active:scale-[0.98]"
+            >
+              <svg className="w-14 h-11 mb-1.5" viewBox="0 0 64 44" aria-hidden="true">
+                <ellipse cx="34" cy="36" rx="20" ry="4.5" fill="#E4E4E7" />
+                {/* Scheduled parcel crate behind */}
+                <rect x="30" y="16" width="22" height="17" rx="3" fill="#18181B" />
+                <rect x="37" y="16" width="8" height="6" fill="#FF5722" />
+                {/* Calendar block */}
+                <rect x="13" y="13" width="22" height="20" rx="4" fill="#FFFFFF" stroke="#D4D4D8" />
+                <rect x="13" y="13" width="22" height="6" rx="2" fill="#18181B" />
+                <rect x="27" y="22" width="5" height="5" rx="1" fill="#FF5722" />
+                {/* Clock badge */}
+                <circle cx="15" cy="14" r="7.5" fill="#FF5722" />
+                <path d="M15 10.5 V14.5 L17.8 16" stroke="#FFFFFF" strokeWidth="1.8" strokeLinecap="round" fill="none" />
+              </svg>
+              <span className="text-[13px] font-bold text-[#18181B] leading-tight">Schedule</span>
+              <span className="text-[11px] text-zinc-500 mt-0.5 leading-tight">Book ahead</span>
+            </button>
+
+            {/* Tile 3: Bayniks Send */}
+            <button
+              type="button"
+              onClick={() => onOpenSend?.()}
+              className="bg-[#F4F4F5] hover:bg-zinc-200/70 rounded-2xl px-2 py-3 flex flex-col items-center text-center transition active:scale-[0.98]"
+            >
+              <svg className="w-14 h-11 mb-1.5" viewBox="0 0 64 44" aria-hidden="true">
+                <ellipse cx="32" cy="37" rx="18" ry="4" fill="#E4E4E7" />
+                {/* Isometric parcel box */}
+                <polygon points="32,7 48,14 32,21 16,14" fill="#FF8A50" />
+                <polygon points="16,14 32,21 32,35 16,28" fill="#FF5722" />
+                <polygon points="32,21 48,14 48,28 32,35" fill="#E64A19" />
+                <polygon points="29,10 35,12.6 25,18 20,15.8" fill="#18181B" opacity="0.18" />
+                {/* Up arrows */}
+                <path d="M22 25 V21 M22 21 L20.5 22.5 M22 21 L23.5 22.5" stroke="#18181B" strokeWidth="1.4" strokeLinecap="round" />
+                <path d="M26 26.5 V22.5 M26 22.5 L24.5 24 M26 22.5 L27.5 24" stroke="#18181B" strokeWidth="1.4" strokeLinecap="round" />
+              </svg>
+              <span className="text-[13px] font-bold text-[#18181B] leading-tight">
+                Bayniks Send
+              </span>
+              <span className="text-[11px] text-zinc-500 mt-0.5 leading-tight">
+                Send or receive
+              </span>
+            </button>
+          </div>
+
+          {/* Current Exact Pinpoint Pickup Summary + Edit on Map */}
+          <div
+            data-testid="mobile-pickup-pin-bar"
+            className="mt-4 px-3.5 py-2 rounded-2xl bg-zinc-50 border border-zinc-200 flex items-center justify-between gap-2"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#FF5722] shrink-0" />
+              <div className="min-w-0">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 block leading-none">
+                  Pickup Pinpoint (Default)
+                </span>
+                <span className="text-xs font-bold text-[#18181B] truncate block mt-0.5">
+                  {resolvedPickup?.address || 'Your current GPS location'}
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              data-testid="adjust-pin-button"
+              onClick={() => {
+                setIsAdjustingPin(true);
+                setIsExpanded(false);
+              }}
+              className="text-[11px] font-bold text-[#FF5722] hover:underline shrink-0"
+            >
+              Adjust pin
+            </button>
+          </div>
+
+          {/* Search Bar + Later Pill */}
+          <div className="bg-[#F4F4F5] rounded-2xl px-3.5 py-2 flex items-center justify-between gap-2 mt-2.5">
+            <div className="flex items-center gap-3 flex-1 min-w-0">
+              {isSearching ? (
+                <Loader2 className="w-5 h-5 text-[#FF5722] animate-spin shrink-0" />
+              ) : (
+                <Search className="w-5 h-5 text-[#18181B] stroke-[2.2] shrink-0" />
+              )}
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && trimmedQuery) {
+                    const topMatch = searchResults[0];
+                    if (topMatch) {
+                      onSelectDestination?.({
+                        address: topMatch.mainText,
+                        landmark: topMatch.secondaryText,
+                        location:
+                          topMatch.lat !== undefined && topMatch.lng !== undefined
+                            ? { lat: topMatch.lat, lng: topMatch.lng }
+                            : undefined,
+                      });
+                    } else {
+                      onSelectDestination?.({ address: trimmedQuery });
+                    }
+                  }
+                }}
+                placeholder="Where to?"
+                aria-label="Where to destination search"
+                className="w-full bg-transparent text-[15px] font-bold text-[#18181B] placeholder:text-[#18181B] focus:outline-none py-1"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear destination search"
+                  className="p-1 text-zinc-500 hover:text-[#18181B] shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onOpenSchedule?.()}
+              className="bg-white hover:bg-zinc-50 rounded-full px-3 py-1.5 shadow-xs border border-zinc-100 flex items-center gap-1.5 text-xs font-bold text-[#18181B] shrink-0 active:scale-95 transition"
+            >
+              <CalendarClock className="w-4 h-4 text-[#18181B]" />
+              <span>Later</span>
+            </button>
+          </div>
+
+          {/* Search Results / Lagos Suggested Destinations + Calendar Connection Row */}
+          <div className="mt-3 divide-y divide-zinc-100" data-testid="mobile-search-results">
+            {isActivelySearching ? (
+              <>
+                {isSearching && (
+                  <div className="py-2.5 px-1 flex items-center gap-2 text-xs font-semibold text-zinc-500">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#FF5722]" />
+                    <span>Searching places across Nigeria...</span>
+                  </div>
+                )}
+
+                {searchResults.map((place) => (
+                  <button
+                    key={place.placeId}
+                    type="button"
+                    onClick={() =>
+                      onSelectDestination?.({
+                        address: place.mainText,
+                        landmark: place.secondaryText,
+                        location:
+                          place.lat !== undefined && place.lng !== undefined
+                            ? { lat: place.lat, lng: place.lng }
+                            : undefined,
+                      })
+                    }
+                    className="w-full py-3.5 flex items-center gap-3.5 text-left hover:bg-zinc-50/70 transition rounded-xl px-1"
+                  >
+                    <div className="w-10 h-10 rounded-xl bg-[#F4F4F5] flex items-center justify-center text-[#FF5722] shrink-0">
+                      <MapPin className="w-5 h-5 stroke-[2]" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-[14px] font-semibold text-[#18181B] leading-snug truncate">
+                        {place.mainText}
+                      </p>
+                      <p className="text-xs text-zinc-500 mt-0.5 truncate">
+                        {place.secondaryText}
+                      </p>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-zinc-400 shrink-0" />
+                  </button>
+                ))}
+
+                {!isSearching && searchResults.length === 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onSelectDestination?.({ address: trimmedQuery })}
+                    className="w-full py-3.5 flex items-center gap-3.5 text-left hover:bg-zinc-50/70 transition rounded-xl px-1"
+                  >
+                    <div className="w-10 h-10 rounded-xl bg-[#F4F4F5] flex items-center justify-center text-[#18181B] shrink-0">
+                      <MapPin className="w-5 h-5 stroke-[1.9]" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-[14px] font-semibold text-[#18181B] leading-snug truncate">
+                        Use &ldquo;{trimmedQuery}&rdquo;
+                      </p>
+                      <p className="text-xs text-zinc-500 mt-0.5">
+                        Continue with custom drop-off address
+                      </p>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-zinc-400 shrink-0" />
+                  </button>
+                )}
+              </>
+            ) : (
+              LAGOS_SUGGESTED_DESTINATIONS.filter(
+                (d) =>
+                  !trimmedQuery ||
+                  d.name.toLowerCase().includes(trimmedQuery.toLowerCase()) ||
+                  d.address.toLowerCase().includes(trimmedQuery.toLowerCase())
+              ).map((dest) => (
+                <button
+                  key={dest.id}
+                  type="button"
+                  onClick={() =>
+                    onSelectDestination?.({
+                      address: `${dest.name}, ${dest.address}`,
+                      landmark: dest.address,
+                      location: dest.location,
+                    })
+                  }
+                  className="w-full py-3.5 flex items-center gap-3.5 text-left hover:bg-zinc-50/70 transition rounded-xl px-1"
+                >
+                  <div className="w-10 h-10 rounded-xl bg-[#F4F4F5] flex items-center justify-center text-[#18181B] shrink-0">
+                    {dest.icon === 'hub' ? (
+                      <Package className="w-5 h-5 stroke-[1.9]" />
+                    ) : dest.icon === 'office' ? (
+                      <Building2 className="w-5 h-5 stroke-[1.9]" />
+                    ) : (
+                      <ShoppingBag className="w-5 h-5 stroke-[1.9]" />
+                    )}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-[14px] font-semibold text-[#18181B] leading-snug">
+                      {dest.name}
+                    </p>
+                    <p className="text-xs text-zinc-500 mt-0.5 truncate">{dest.address}</p>
+                  </div>
+                </button>
+              ))
+            )}
+
+            {/* Highlighted Calendar CTA Row (Screenshot 5 bottom) */}
+            <button
+              type="button"
+              onClick={() => onOpenSchedule?.()}
+              className="w-full py-3.5 flex items-center gap-3.5 text-left hover:bg-zinc-50/70 transition rounded-xl px-1"
+            >
+              <div className="w-10 h-10 rounded-xl bg-[#FF5722] flex items-center justify-center text-white shrink-0">
+                <CalendarPlus className="w-5 h-5 stroke-[2]" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="text-[14px] font-semibold text-[#FF5722] leading-snug">
+                  Always arrive on time
+                </p>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  Schedule pickup & drop-off windows ahead
+                </p>
+              </div>
+              <ChevronRight className="w-4 h-4 text-zinc-400 shrink-0" />
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+

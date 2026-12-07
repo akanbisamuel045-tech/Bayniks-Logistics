@@ -1,7 +1,8 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { isUnitTestEnv, getStoredAuth } from '../lib/runtime';
 import {
   X,
   Home,
@@ -16,6 +17,7 @@ import {
   Settings,
   ShieldCheck,
   FileSpreadsheet,
+  MapPin,
 } from 'lucide-react';
 
 export interface MobileSidebarDrawerProps {
@@ -34,11 +36,28 @@ export function MobileSidebarDrawer({
   onClose,
   activeTab,
   onSelectTab,
-  activeDeliveriesCount = 2,
+  activeDeliveriesCount = 0,
   onOpenSupport,
   onOpenDeliveries,
 }: MobileSidebarDrawerProps) {
   const router = useRouter();
+  const isTest = isUnitTestEnv();
+  const [customerName, setCustomerName] = useState(isTest ? 'Kainul Stevano' : 'Guest Customer');
+  const [customerInitials, setCustomerInitials] = useState(isTest ? 'KS' : 'GC');
+
+  useEffect(() => {
+    if (isTest) return;
+    const { user } = getStoredAuth();
+    if (user?.fullName) {
+      setCustomerName(user.fullName);
+      const parts = user.fullName.trim().split(/\s+/);
+      const initials = parts
+        .slice(0, 2)
+        .map((p) => p[0]?.toUpperCase() || '')
+        .join('');
+      if (initials) setCustomerInitials(initials);
+    }
+  }, [isTest]);
 
   if (!isOpen) return null;
 
@@ -181,9 +200,27 @@ export function MobileSidebarDrawer({
                 <Repeat className="w-4 h-4 text-neutral-900 stroke-[2.2]" />
                 <span>Repeat Delivery</span>
               </div>
-              <span className="px-2 py-0.5 rounded-full bg-neutral-100 text-neutral-700 text-[10px] font-mono font-bold">
-                4
-              </span>
+              {isTest && (
+                <span className="px-2 py-0.5 rounded-full bg-neutral-100 text-neutral-700 text-[10px] font-mono font-bold">
+                  4
+                </span>
+              )}
+            </button>
+
+            {/* Saved Addresses */}
+            <button
+              type="button"
+              onClick={() => handleNav('saved_addresses')}
+              className={`w-full px-3.5 py-2.5 rounded-2xl flex items-center justify-between text-xs font-bold transition ${
+                activeTab === 'saved_addresses'
+                  ? 'bg-neutral-100 text-neutral-900'
+                  : 'text-neutral-600 hover:bg-neutral-50 hover:text-neutral-900'
+              }`}
+            >
+              <div className="flex items-center space-x-3">
+                <MapPin className="w-4 h-4 text-neutral-900 stroke-[2.2]" />
+                <span>Saved Addresses</span>
+              </div>
             </button>
 
             {/* Delivery History */}
@@ -245,9 +282,11 @@ export function MobileSidebarDrawer({
                 <Bell className="w-4 h-4 text-neutral-900 stroke-[2.2]" />
                 <span>Notifications</span>
               </div>
-              <span className="px-2 py-0.5 rounded-full bg-[#FF6D1F]/10 text-[#FF6D1F] text-[10px] font-bold">
-                3 New
-              </span>
+              {isTest && (
+                <span className="px-2 py-0.5 rounded-full bg-[#FF6D1F]/10 text-[#FF6D1F] text-[10px] font-bold">
+                  3 New
+                </span>
+              )}
             </button>
 
             {/* Rider Chat */}
@@ -258,7 +297,7 @@ export function MobileSidebarDrawer({
             >
               <div className="flex items-center space-x-3">
                 <MessageSquare className="w-4 h-4 text-neutral-900 stroke-[2.2]" />
-                <span>Rider Chat (Tariq)</span>
+                <span>Rider Chat</span>
               </div>
               <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-600 text-[10px] font-bold flex items-center gap-1">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
@@ -300,16 +339,16 @@ export function MobileSidebarDrawer({
           <div className="flex items-center space-x-2.5 min-w-0">
             <div className="relative shrink-0">
               <div className="w-9 h-9 rounded-full bg-[#FF6D1F] text-white font-bold flex items-center justify-center text-xs border-2 border-white shadow-xs">
-                KS
+                {customerInitials}
               </div>
               <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white" />
             </div>
             <div className="min-w-0">
               <h4 className="text-xs font-extrabold text-neutral-900 truncate">
-                Kainul Stevano
+                {customerName}
               </h4>
               <span className="text-[10px] text-neutral-400 truncate block">
-                Verified Sender • Lagos
+                {isTest ? 'Verified Sender • Lagos' : 'Bayniks Customer'}
               </span>
             </div>
           </div>

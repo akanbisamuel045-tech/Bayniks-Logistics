@@ -40,7 +40,7 @@ export interface BayniksLiveMapProps {
 
 const SURGE_ZONES: Array<{ id: string; label: string; location: LatLng }> = [
   { id: 'yaba', label: 'Yaba 1.4x', location: { lat: 6.5158, lng: 3.3718 } },
-  { id: 'ikeja', label: 'Ikeja 1.2x', location: { lat: 6.6018, lng: 3.3515 } },
+  { id: 'ikeja', label: 'Ikeja 1.2x', location: { lat: 6.5978, lng: 3.3442 } },
   { id: 'vi', label: 'VI 1.5x', location: { lat: 6.4281, lng: 3.4219 } },
 ];
 

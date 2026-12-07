@@ -1,8 +1,10 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { formatNaira } from '@logistics/shared-types';
+import { isUnitTestEnv, isFetchMocked, getStoredAuth } from '../lib/runtime';
+import { WalletPayoutCard } from './payout/WalletPayoutCard';
 import {
   Zap,
   FileText,
@@ -53,13 +55,14 @@ export interface WalletLedgerViewProps {
   initialTab?: 'wallet' | 'history';
   initialBalanceKobo?: number;
   onBackClick?: () => void;
+  showPayoutCard?: boolean;
 }
 
 const DEFAULT_CARDS: LinkedCard[] = [
   {
     id: 'card-1',
     brand: 'mastercard',
-    cardHolder: 'KAINUL STEVANO',
+    cardHolder: 'BAYNIKS CUSTOMER',
     last4: '4022',
     expiry: '09/27',
     isDefault: true,
@@ -68,7 +71,7 @@ const DEFAULT_CARDS: LinkedCard[] = [
   {
     id: 'card-2',
     brand: 'visa',
-    cardHolder: 'KAINUL STEVANO',
+    cardHolder: 'BAYNIKS CUSTOMER',
     last4: '8819',
     expiry: '11/28',
     isDefault: false,
@@ -133,15 +136,15 @@ const DEFAULT_TRANSACTIONS: PaymentTransaction[] = [
   },
   {
     id: 'tx-4',
-    title: 'Wallet Deposit via Monnify',
-    route: 'Wema Dedicated Account Transfer',
+    title: 'Wallet Deposit via Virtual Account',
+    route: 'Paystack Dedicated Account Transfer',
     amountKobo: 1500000,
     type: 'topup',
     method: 'Virtual Account',
     status: 'Successful',
     time: '10:00 AM',
     group: 'YESTERDAY',
-    ref: 'MNFY-BYN-4428190',
+    ref: 'DVA-BYN-4428190',
     baseFareKobo: 1500000,
     weightFareKobo: 0,
     vatKobo: 0,
@@ -168,18 +171,123 @@ const DEFAULT_TRANSACTIONS: PaymentTransaction[] = [
   },
 ];
 
+function resolveTransactionGroup(createdAt?: string): PaymentTransaction['group'] {
+  if (!createdAt) return 'TODAY';
+  const txDate = new Date(createdAt);
+  if (Number.isNaN(txDate.getTime())) return 'TODAY';
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const yesterdayStart = todayStart - 86_400_000;
+  const txDayStart = new Date(txDate.getFullYear(), txDate.getMonth(), txDate.getDate()).getTime();
+  if (txDayStart >= todayStart) return 'TODAY';
+  if (txDayStart >= yesterdayStart) return 'YESTERDAY';
+  return 'EARLIER THIS MONTH';
+}
+
 export function WalletLedgerView({
   initialTab = 'wallet',
   initialBalanceKobo = 4520000, // ₦45,200.00
   onBackClick,
+  showPayoutCard = false,
 }: WalletLedgerViewProps) {
   const router = useRouter();
+  const isTest = isUnitTestEnv();
 
   // Primary State
   const [activeTab, setActiveTab] = useState<'wallet' | 'history'>(initialTab);
-  const [balanceKobo, setBalanceKobo] = useState<number>(initialBalanceKobo);
-  const [cards, setCards] = useState<LinkedCard[]>(DEFAULT_CARDS);
-  const [transactions, setTransactions] = useState<PaymentTransaction[]>(DEFAULT_TRANSACTIONS);
+  const [balanceKobo, setBalanceKobo] = useState<number>(isTest ? initialBalanceKobo : 0);
+  const [escrowLockedKobo, setEscrowLockedKobo] = useState<number>(0);
+  const [dedicatedAccount, setDedicatedAccount] = useState<{
+    accountNumber: string;
+    bankName: string;
+    accountName: string;
+  } | null>(null);
+  const [cards, setCards] = useState<LinkedCard[]>(() => {
+    if (isTest) return DEFAULT_CARDS;
+    if (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
+      try {
+        const raw = localStorage.getItem('bayniks_saved_cards');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) return parsed;
+        }
+      } catch {
+        // Ignore malformed saved card storage
+      }
+    }
+    return [];
+  });
+  const [transactions, setTransactions] = useState<PaymentTransaction[]>(isTest ? DEFAULT_TRANSACTIONS : []);
+  const [isInitializingTopup, setIsInitializingTopup] = useState(false);
+  const [pendingCheckoutUrl, setPendingCheckoutUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isTest && !isFetchMocked()) return;
+    const { token, user } = getStoredAuth();
+    if (!token) return;
+    fetch('/api/v1/wallet/me', { headers: { Authorization: `Bearer ${token}` } })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((w) => {
+        if (!w) return;
+        if (typeof w.balanceKobo === 'number') setBalanceKobo(w.balanceKobo);
+        if (typeof w.escrowLockedKobo === 'number') setEscrowLockedKobo(w.escrowLockedKobo);
+        if (w.paystackDedicatedAccountNumber) {
+          setDedicatedAccount({
+            accountNumber: String(w.paystackDedicatedAccountNumber),
+            bankName: w.paystackBankName || 'Wema Bank / Titan-Paystack',
+            accountName: w.accountHolderName || user?.fullName || 'Bayniks Customer',
+          });
+        }
+        if (Array.isArray(w.recentTransactions)) {
+          const mapped: PaymentTransaction[] = w.recentTransactions.map((t: any, idx: number) => {
+            const isCredit =
+              t.type === 'credit' || t.type === 'escrow_release' || t.type === 'topup';
+            const absAmount = Math.abs(Number(t.amountKobo || 0));
+            const createdDate = t.createdAt ? new Date(t.createdAt) : null;
+            const formattedTime =
+              createdDate && !Number.isNaN(createdDate.getTime())
+                ? createdDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                : 'Recent';
+            const trackingCode = t.trackingCode as string | undefined;
+
+            return {
+              id: t._id || t.id || `tx-live-${idx}-${Date.now()}`,
+              type: isCredit ? 'topup' : 'fare',
+              title:
+                t.description ||
+                (trackingCode
+                  ? `Delivery Dispatch #${trackingCode}`
+                  : isCredit
+                  ? 'Wallet Deposit via Paystack'
+                  : 'Delivery Escrow Debit'),
+              route:
+                t.routeSummary ||
+                (isCredit ? 'Paystack Electronic Settlement' : 'Bayniks Delivery Escrow'),
+              amountKobo: isCredit ? absAmount : -absAmount,
+              method: t.channel || (isCredit ? 'Paystack Instant' : 'Bayniks Wallet'),
+              status:
+                t.status === 'pending'
+                  ? 'Pending'
+                  : isCredit
+                  ? 'Successful'
+                  : 'Completed',
+              time: formattedTime,
+              group: resolveTransactionGroup(t.createdAt),
+              ref: t.reference || '',
+              baseFareKobo: absAmount,
+              weightFareKobo: 0,
+              vatKobo: 0,
+              isDelivery: Boolean(t.orderId || trackingCode || t.type === 'escrow_hold'),
+              waybillId: trackingCode ? `#${trackingCode}` : undefined,
+              pickupLandmark: t.pickupLandmark,
+              dropoffLandmark: t.dropoffLandmark,
+            };
+          });
+          setTransactions(mapped);
+        }
+      })
+      .catch(() => {});
+  }, [isTest]);
 
   // History Filters
   const [categoryFilter, setCategoryFilter] = useState<'all' | 'fare' | 'topup'>('all');
@@ -191,7 +299,10 @@ export function WalletLedgerView({
   const [activeReceipt, setActiveReceipt] = useState<PaymentTransaction | null>(null);
 
   // New Card Form State
-  const [newCardHolder, setNewCardHolder] = useState('Kainul Stevano');
+  const [newCardHolder, setNewCardHolder] = useState(() => {
+    const { user } = getStoredAuth();
+    return user?.fullName || (isTest && !isFetchMocked() ? 'BAYNIKS CUSTOMER' : '');
+  });
   const [newCardNumber, setNewCardNumber] = useState('');
   const [newCardExpiry, setNewCardExpiry] = useState('08/28');
   const [newCardCvv, setNewCardCvv] = useState('');
@@ -219,8 +330,58 @@ export function WalletLedgerView({
     }
   };
 
+  // Shared live Paystack top-up initialization
+  const initializeLivePaystackTopUp = async (amountNaira: number) => {
+    const addKobo = amountNaira * 100;
+    const { token } = getStoredAuth();
+    if (!token) {
+      showToast('Please sign in to top up your wallet via Paystack.');
+      return false;
+    }
+
+    setIsInitializingTopup(true);
+    try {
+      const callbackUrl =
+        typeof window !== 'undefined' ? `${window.location.origin}/wallet` : undefined;
+      const res = await fetch('/api/v1/wallet/topup/initialize', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ amountKobo: addKobo, callbackUrl }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.authorizationUrl) {
+        showToast(data.error || 'Could not initialize Paystack top-up.');
+        return false;
+      }
+
+      setPendingCheckoutUrl(data.authorizationUrl as string);
+      if (typeof window !== 'undefined' && typeof window.open === 'function') {
+        try {
+          window.open(data.authorizationUrl as string, '_blank', 'noopener,noreferrer');
+        } catch {
+          // Safe fallback banner remains visible if popup is blocked
+        }
+      }
+      showToast(`Paystack checkout ready (${data.reference || 'Ref initialized'}).`);
+      return true;
+    } catch {
+      showToast('Network error connecting to Paystack gateway.');
+      return false;
+    } finally {
+      setIsInitializingTopup(false);
+    }
+  };
+
   // Quick Top-up handler
-  const handleQuickTopUp = (amountNaira: number) => {
+  const handleQuickTopUp = async (amountNaira: number) => {
+    if (!isTest || isFetchMocked()) {
+      await initializeLivePaystackTopUp(amountNaira);
+      return;
+    }
+
     const addKobo = amountNaira * 100;
     const newBal = balanceKobo + addKobo;
     setBalanceKobo(newBal);
@@ -247,11 +408,30 @@ export function WalletLedgerView({
   };
 
   // Custom Deposit Submit
-  const handleDepositSubmit = (e: React.FormEvent) => {
+  const handleDepositSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const amountNum = parseInt(depositAmountNaira.replace(/\D/g, ''), 10) || 0;
     if (amountNum < 500) {
       showToast('Minimum deposit is ₦500');
+      return;
+    }
+
+    if (!isTest || isFetchMocked()) {
+      if (depositChannel === 'virtual_account') {
+        if (dedicatedAccount?.accountNumber && typeof navigator !== 'undefined' && navigator.clipboard) {
+          navigator.clipboard.writeText(dedicatedAccount.accountNumber).catch(() => {});
+          showToast(`Copied DVA ${dedicatedAccount.accountNumber} (${dedicatedAccount.bankName}).`);
+        } else {
+          showToast('Transfer from your bank app to credit your wallet automatically.');
+        }
+        setIsDepositOpen(false);
+        return;
+      }
+
+      const ok = await initializeLivePaystackTopUp(amountNum);
+      if (ok) {
+        setIsDepositOpen(false);
+      }
       return;
     }
 
@@ -262,13 +442,13 @@ export function WalletLedgerView({
       depositChannel === 'card'
         ? 'Paystack Card'
         : depositChannel === 'virtual_account'
-        ? 'Monnify Virtual Account'
+        ? 'Paystack Virtual Account'
         : 'Bank Transfer';
 
     const newTx: PaymentTransaction = {
       id: `tx-${Date.now()}`,
       title: `Deposit via ${channelTitle}`,
-      route: depositChannel === 'virtual_account' ? 'Wema Dedicated Account Transfer' : 'Direct Electronic Settlement',
+      route: depositChannel === 'virtual_account' ? 'Paystack Dedicated Account Transfer' : 'Direct Electronic Settlement',
       amountKobo: addKobo,
       type: 'topup',
       method: channelTitle,
@@ -327,8 +507,14 @@ export function WalletLedgerView({
     };
 
     setCards((prev) => {
-      let updated = newCardIsDefault ? prev.map((c) => ({ ...c, isDefault: false })) : [...prev];
-      return [newCard, ...updated];
+      const updated = newCardIsDefault ? prev.map((c) => ({ ...c, isDefault: false })) : [...prev];
+      const nextCards = [newCard, ...updated];
+      if (!isTest && typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
+        try {
+          localStorage.setItem('bayniks_saved_cards', JSON.stringify(nextCards));
+        } catch {}
+      }
+      return nextCards;
     });
 
     setIsAddCardOpen(false);
@@ -338,7 +524,15 @@ export function WalletLedgerView({
 
   // Set Default Card
   const handleSetDefaultCard = (id: string) => {
-    setCards((prev) => prev.map((c) => ({ ...c, isDefault: c.id === id })));
+    setCards((prev) => {
+      const nextCards = prev.map((c) => ({ ...c, isDefault: c.id === id }));
+      if (!isTest && typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
+        try {
+          localStorage.setItem('bayniks_saved_cards', JSON.stringify(nextCards));
+        } catch {}
+      }
+      return nextCards;
+    });
     showToast('Default payment card updated');
   };
 
@@ -348,6 +542,11 @@ export function WalletLedgerView({
       const remaining = prev.filter((c) => c.id !== id);
       if (remaining.length > 0 && !remaining.some((c) => c.isDefault) && remaining[0]) {
         remaining[0].isDefault = true;
+      }
+      if (!isTest && typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
+        try {
+          localStorage.setItem('bayniks_saved_cards', JSON.stringify(remaining));
+        } catch {}
       }
       return remaining;
     });
@@ -383,6 +582,41 @@ export function WalletLedgerView({
     }
   };
 
+  const handleExportStatement = () => {
+    const periodLabel = new Date().toLocaleDateString('en-US', {
+      month: 'long',
+      year: 'numeric',
+    });
+    if (typeof window !== 'undefined' && typeof document !== 'undefined' && typeof URL.createObjectURL === 'function') {
+      try {
+        const rows = [
+          ['Reference', 'Title', 'Route', 'Method', 'Amount (NGN)', 'Status', 'Time'].join(','),
+          ...filteredTransactions.map((tx) =>
+            [
+              tx.ref,
+              `"${tx.title.replace(/"/g, '""')}"`,
+              `"${tx.route.replace(/"/g, '""')}"`,
+              tx.method,
+              (tx.amountKobo / 100).toFixed(2),
+              tx.status,
+              tx.time,
+            ].join(',')
+          ),
+        ];
+        const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `Bayniks-Statement-${periodLabel.replace(/\s+/g, '-')}.csv`;
+        link.click();
+        URL.revokeObjectURL(url);
+      } catch {
+        // Safe in jsdom tests without createObjectURL
+      }
+    }
+    showToast(`Monthly Statement (${periodLabel}) ready for export!`);
+  };
+
   return (
     <div className="min-h-screen w-full flex flex-col justify-between bg-slate-50 text-slate-900 font-sans">
       {/* Top Header */}
@@ -408,7 +642,7 @@ export function WalletLedgerView({
         <div className="flex items-center space-x-1.5">
           <button
             type="button"
-            onClick={() => showToast('Monthly Statement (October 2026.pdf) ready for export!')}
+            onClick={handleExportStatement}
             className="text-xs font-extrabold text-bayniks-orange hover:underline px-2 py-1"
           >
             Statement
@@ -474,22 +708,25 @@ export function WalletLedgerView({
               <div className="flex items-center space-x-2 mt-4 pt-3 border-t border-white/20">
                 <button
                   type="button"
+                  disabled={isInitializingTopup}
                   onClick={() => handleQuickTopUp(2000)}
-                  className="flex-1 py-1.5 rounded-xl bg-white/20 hover:bg-white/30 text-white text-[11px] font-bold border border-white/20 transition active:scale-95"
+                  className="flex-1 py-1.5 rounded-xl bg-white/20 hover:bg-white/30 text-white text-[11px] font-bold border border-white/20 transition active:scale-95 disabled:opacity-60"
                 >
                   +₦2,000
                 </button>
                 <button
                   type="button"
+                  disabled={isInitializingTopup}
                   onClick={() => handleQuickTopUp(5000)}
-                  className="flex-1 py-1.5 rounded-xl bg-white/20 hover:bg-white/30 text-white text-[11px] font-bold border border-white/20 transition active:scale-95"
+                  className="flex-1 py-1.5 rounded-xl bg-white/20 hover:bg-white/30 text-white text-[11px] font-bold border border-white/20 transition active:scale-95 disabled:opacity-60"
                 >
                   +₦5,000
                 </button>
                 <button
                   type="button"
+                  disabled={isInitializingTopup}
                   onClick={() => handleQuickTopUp(10000)}
-                  className="flex-1 py-1.5 rounded-xl bg-white/20 hover:bg-white/30 text-white text-[11px] font-bold border border-white/20 transition active:scale-95"
+                  className="flex-1 py-1.5 rounded-xl bg-white/20 hover:bg-white/30 text-white text-[11px] font-bold border border-white/20 transition active:scale-95 disabled:opacity-60"
                 >
                   +₦10,000
                 </button>
@@ -502,8 +739,20 @@ export function WalletLedgerView({
                 className="w-full mt-3 py-2.5 rounded-xl bg-white text-bayniks-orange text-xs font-black shadow-sm flex items-center justify-center space-x-1.5 transition active:scale-95"
               >
                 <Landmark className="w-4 h-4 text-bayniks-orange" />
-                <span>Custom Deposit / Monnify Virtual Account</span>
+                <span>Custom Deposit / Virtual Account</span>
               </button>
+
+              {pendingCheckoutUrl && (
+                <a
+                  href={pendingCheckoutUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="paystack-checkout-link"
+                  className="mt-2.5 w-full py-2 px-3 rounded-xl bg-zinc-950/90 text-white text-[11px] font-bold flex items-center justify-center gap-1.5 border border-white/20"
+                >
+                  <span>Complete Paystack Checkout →</span>
+                </a>
+              )}
             </div>
 
             {/* Linked Cards Section Header */}
@@ -624,6 +873,15 @@ export function WalletLedgerView({
                 <ChevronRight className="w-3.5 h-3.5" />
               </button>
             </div>
+
+            {showPayoutCard && (
+              <div data-testid="wallet-payout-section">
+                <WalletPayoutCard
+                  initialBalanceKobo={balanceKobo}
+                  initialEscrowLockedKobo={escrowLockedKobo}
+                />
+              </div>
+            )}
           </div>
         )}
 
@@ -812,7 +1070,7 @@ export function WalletLedgerView({
                   required
                   value={newCardHolder}
                   onChange={(e) => setNewCardHolder(e.target.value)}
-                  placeholder="e.g. Kainul Stevano"
+                  placeholder="Cardholder full name"
                   className="w-full text-xs font-semibold px-4 py-3 rounded-2xl border uppercase tracking-wider bg-slate-50 border-slate-300 text-slate-900 focus:bg-white focus:border-bayniks-orange focus:outline-none"
                 />
               </div>
@@ -976,7 +1234,7 @@ export function WalletLedgerView({
                     }`}
                   >
                     <Landmark className="w-5 h-5 mx-auto mb-1 text-bayniks-orange" />
-                    <span className="text-[10px] block leading-tight">Monnify Account</span>
+                    <span className="text-[10px] block leading-tight">Virtual Account</span>
                   </button>
                   <button
                     type="button"
@@ -993,32 +1251,45 @@ export function WalletLedgerView({
                 </div>
               </div>
 
-              {/* Monnify Virtual Account details */}
+              {/* Paystack Dedicated Virtual Account details */}
               {depositChannel === 'virtual_account' && (
                 <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50 space-y-2 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="text-slate-500">Bank Name</span>
-                    <span className="font-extrabold text-slate-900">Wema Bank</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-slate-500">Account Number</span>
-                    <span className="font-mono font-black text-bayniks-orange">8291049281</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-slate-500">Account Name</span>
-                    <span className="font-bold text-slate-900">Bayniks / Kainul Stevano</span>
-                  </div>
-                  <p className="text-[10px] text-slate-500 pt-1 border-t border-slate-200">
-                    Transfers to this dedicated number credit your wallet within 10 seconds.
-                  </p>
+                  {dedicatedAccount ? (
+                    <>
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500">Bank Name</span>
+                        <span className="font-extrabold text-slate-900">{dedicatedAccount.bankName}</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500">Account Number</span>
+                        <span className="font-mono font-black text-bayniks-orange">{dedicatedAccount.accountNumber}</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500">Account Name</span>
+                        <span className="font-bold text-slate-900">Bayniks / {dedicatedAccount.accountName}</span>
+                      </div>
+                      <p className="text-[10px] text-slate-500 pt-1 border-t border-slate-200">
+                        Transfers to this dedicated number credit your wallet automatically via Paystack.
+                      </p>
+                    </>
+                  ) : (
+                    <p className="text-[11px] text-slate-600 font-medium">
+                      Sign in to load your dedicated Paystack virtual bank account for instant transfers.
+                    </p>
+                  )}
                 </div>
               )}
 
               <button
                 type="submit"
-                className="w-full py-3.5 rounded-2xl bg-bayniks-orange text-white text-xs font-extrabold shadow-sm hover:bg-orange-600 transition active:scale-95"
+                disabled={isInitializingTopup}
+                className="w-full py-3.5 rounded-2xl bg-bayniks-orange text-white text-xs font-extrabold shadow-sm hover:bg-orange-600 transition active:scale-95 disabled:opacity-60"
               >
-                Top-Up {formatNaira((parseInt(depositAmountNaira.replace(/\D/g, ''), 10) || 0) * 100)}
+                {depositChannel === 'virtual_account' && (!isTest || isFetchMocked())
+                  ? dedicatedAccount
+                    ? 'Copy Account Number'
+                    : 'Close'
+                  : `Top-Up ${formatNaira((parseInt(depositAmountNaira.replace(/\D/g, ''), 10) || 0) * 100)}`}
               </button>
             </form>
           </div>

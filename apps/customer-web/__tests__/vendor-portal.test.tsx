@@ -2,9 +2,26 @@
  * @vitest-environment jsdom
  */
 import React from 'react';
+import fs from 'fs';
+import path from 'path';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import '@testing-library/jest-dom/vitest';
-import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, waitFor, act } from '@testing-library/react';
+
+const socketHandlers: Record<string, ((...args: any[]) => void)[]> = {};
+const mockSocketEmit = vi.fn();
+const mockSocketDisconnect = vi.fn();
+
+vi.mock('socket.io-client', () => ({
+  io: () => ({
+    on: (event: string, cb: (...args: any[]) => void) => {
+      if (!socketHandlers[event]) socketHandlers[event] = [];
+      socketHandlers[event].push(cb);
+    },
+    emit: mockSocketEmit,
+    disconnect: mockSocketDisconnect,
+  }),
+}));
 import { VendorBulkUploader } from '../components/vendor/VendorBulkUploader';
 import { VendorBatchCheckoutCard } from '../components/vendor/VendorBatchCheckoutCard';
 import { VendorMultiBikeMap } from '../components/vendor/VendorMultiBikeMap';
@@ -25,10 +42,13 @@ vi.mock('next/navigation', () => ({
 describe('Stage 17: Business Vendor Portal & Bulk Multi-Stop Dispatch UI', () => {
   afterEach(() => {
     cleanup();
+    localStorage.clear();
   });
 
   beforeEach(() => {
     vi.clearAllMocks();
+    Object.keys(socketHandlers).forEach((k) => delete socketHandlers[k]);
+    localStorage.clear();
   });
 
   describe('1. VendorBulkUploader Component', () => {
@@ -208,17 +228,70 @@ describe('Stage 17: Business Vendor Portal & Bulk Multi-Stop Dispatch UI', () =>
       expect(screen.getAllByText(/Ikeja Central Logistics Hub/i).length).toBeGreaterThanOrEqual(1);
       expect(screen.getAllByText(/LGS-112233/i).length).toBeGreaterThanOrEqual(1);
       expect(screen.getByText(/Real-Time Telemetry: 5s Redis Sync/i)).toBeInTheDocument();
+
+      const marker = screen.getByTestId('vendor-bike-marker-LGS-112233');
+      expect(marker.getAttribute('data-coords')).toBe('6.4281,3.4219');
+
+      const mapSrc = fs.readFileSync(
+        path.resolve(__dirname, '../components/vendor/VendorMultiBikeMap.tsx'),
+        'utf8'
+      );
+      expect(mapSrc).toContain('tile.openstreetmap.org');
+      expect(mapSrc).toContain('toGeoJsonPoint');
     });
   });
 
   describe('4. Full VendorWorkstationPage & Nav Integration', () => {
-    it('renders top brand header, escrow wallet balance, and tab switching', async () => {
-      // Mock global fetch for orders
+    it('fetches live /api/v1/wallet/me balance, joins vendor room, and updates rider coords on tracking:update', async () => {
+      localStorage.setItem('auth_token', 'vendor-jwt-123');
+      localStorage.setItem('bayniks_user', JSON.stringify({ id: 'vendor-99', role: 'vendor' }));
+
       global.fetch = vi.fn().mockImplementation((url: string) => {
+        if (url.includes('/api/v1/wallet/me')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ balanceKobo: 14500000 }), // ₦145,000.00
+          });
+        }
         if (url.includes('/api/v1/vendor/orders')) {
           return Promise.resolve({
             ok: true,
-            json: () => Promise.resolve({ orders: [] }),
+            json: () =>
+              Promise.resolve({
+                orders: [
+                  {
+                    id: 'ord-live-1',
+                    trackingCode: 'BYN-771122',
+                    status: 'in_transit',
+                    totalFareKobo: 420000,
+                    pickup: {
+                      address: 'Ikeja Hub',
+                      landmark: 'Opposite General Hospital',
+                      location: { lat: 6.5933, lng: 3.3421 },
+                      pickupPin: '2049',
+                    },
+                    stops: [
+                      {
+                        sequenceNumber: 1,
+                        recipientName: 'Seyi',
+                        recipientPhone: '+2348011112222',
+                        dropoffAddress: 'Victoria Island',
+                        dropoffLandmark: 'Adetokunbo Ademola',
+                        dropoffLocation: { lat: 6.4281, lng: 3.4219 },
+                        deliveryPin: '9911',
+                        status: 'pending',
+                      },
+                    ],
+                    rider: {
+                      id: 'rider-5',
+                      fullName: 'Musa Bello',
+                      phone: '+2348022223333',
+                      plateNumber: 'KJA-505-XY',
+                      currentLocation: { lat: 6.5501, lng: 3.3611 },
+                    },
+                  },
+                ],
+              }),
           });
         }
         return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
@@ -229,12 +302,47 @@ describe('Stage 17: Business Vendor Portal & Bulk Multi-Stop Dispatch UI', () =>
       expect(screen.getByText(/Vendor Portal/i)).toBeInTheDocument();
       expect(screen.getByText(/Central Dispatch Hub \(Pickup\)/i)).toBeInTheDocument();
 
+      await waitFor(() => {
+        expect(screen.getByTestId('vendor-wallet-badge').textContent).toContain(
+          formatNaira(14500000)
+        );
+      });
+
+      // Emit socket connect -> verify vendor:<id> room subscription
+      act(() => {
+        socketHandlers['connect']?.forEach((cb) => cb());
+      });
+      expect(mockSocketEmit).toHaveBeenCalledWith('room:join_private', {
+        room: 'vendor:vendor-99',
+      });
+
       // Switch to Radar & Manifest tab
       const manifestTab = screen.getByText(/Live Radar & Manifest/i);
       fireEvent.click(manifestTab);
 
       expect(screen.getByText(/Dispatched Orders Manifest/i)).toBeInTheDocument();
-      expect(screen.getByText(/No dispatched orders found/i)).toBeInTheDocument();
+      const markerBefore = screen.getByTestId('vendor-bike-marker-BYN-771122');
+      expect(markerBefore.getAttribute('data-coords')).toBe('6.5501,3.3611');
+
+      // Simulate real-time Socket.io tracking:update + order:status_update
+      act(() => {
+        socketHandlers['tracking:update']?.forEach((cb) =>
+          cb({
+            trackingCode: 'BYN-771122',
+            riderId: 'rider-5',
+            lat: 6.4912,
+            lng: 3.3895,
+            bearing: 120,
+            speed: 38,
+            status: 'in_transit',
+          })
+        );
+      });
+
+      await waitFor(() => {
+        const markerAfter = screen.getByTestId('vendor-bike-marker-BYN-771122');
+        expect(markerAfter.getAttribute('data-coords')).toBe('6.4912,3.3895');
+      });
     });
 
     it('navigates to /vendor from DesktopSidebar and DesktopHeader', () => {

@@ -4,6 +4,7 @@ import {
   OrderSplitSettlementResult,
   PayoutTransactionRecord,
   MAX_CASH_DEBT_LIMIT_KOBO,
+  PLATFORM_COMMISSION_RATE,
 } from '@logistics/shared-types';
 import {
   Order,
@@ -80,13 +81,13 @@ export class PayoutService {
    *
    * Formula:
    * Gross Fare = 100% (e.g. ₦10,000 = 1,000,000 Kobo)
-   * Platform Commission = 20% (e.g. 200,000 Kobo) -> Bayniks platform revenue
-   * Net Rider Pool = 80% (e.g. 800,000 Kobo)
+   * Platform Commission = 15% (e.g. 150,000 Kobo) -> Bayniks platform revenue
+   * Net Rider Pool = 85% (e.g. 850,000 Kobo)
    *   - If rider has linked Fleet Owner:
-   *       Rider Share = riderSharePercent (default 70% of pool = 560,000 Kobo)
-   *       Fleet Owner Share = fleetOwnerSharePercent (default 30% of pool = 240,000 Kobo)
+   *       Rider Share = riderSharePercent (default 70% of pool)
+   *       Fleet Owner Share = fleetOwnerSharePercent (default 30% of pool)
    *   - If independent rider:
-   *       Rider Share = 100% of pool (800,000 Kobo)
+   *       Rider Share = 100% of pool (850,000 Kobo)
    */
   async processOrderSplitSettlement(orderId: string): Promise<OrderSplitSettlementResult> {
     const oid = new Types.ObjectId(orderId);
@@ -106,7 +107,8 @@ export class PayoutService {
     const fleetOwnerId = riderProfile?.fleetOwnerId ? riderProfile.fleetOwnerId.toString() : null;
 
     const grossFareKobo = order.totalFareKobo;
-    const platformCommissionKobo = order.platformCommissionKobo || Math.round(grossFareKobo * 0.2);
+    const platformCommissionKobo =
+      order.platformCommissionKobo || Math.round(grossFareKobo * PLATFORM_COMMISSION_RATE);
     const netRiderPoolKobo = grossFareKobo - platformCommissionKobo;
 
     let riderEarningsKobo = netRiderPoolKobo;
@@ -230,7 +232,7 @@ export class PayoutService {
   /**
    * Cash-on-Delivery (COD) Commission Deduction & Circuit Breaker.
    * On cash orders (pay_on_pickup / pay_on_delivery), rider receives 100% fare in physical cash.
-   * Atomically deducts 20% platform commission (-platformCommissionKobo) from rider's wallet.
+   * Atomically deducts 15% platform commission (-platformCommissionKobo) from rider's wallet.
    * If balanceKobo <= -MAX_CASH_DEBT_LIMIT_KOBO (-500,000 Kobo / -₦5,000), locks rider (isDebtLocked = true)
    * and evicts rider from Redis available dispatch pool.
    */
@@ -251,7 +253,8 @@ export class PayoutService {
 
     const riderUserId = order.riderId.toString();
     const riderObjectId = order.riderId;
-    const platformCommissionKobo = order.platformCommissionKobo || Math.round(order.totalFareKobo * 0.2);
+    const platformCommissionKobo =
+      order.platformCommissionKobo || Math.round(order.totalFareKobo * PLATFORM_COMMISSION_RATE);
 
     return this.executeInTransaction(async (session) => {
       const commissionRef = `COMMISSION-${order.trackingCode}`;

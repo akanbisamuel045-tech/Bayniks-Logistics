@@ -41,10 +41,10 @@ describe('Settings Page Redesign (Video-Exact Workflow + Black & Atomic Orange)'
     expect(screen.getByText('Account')).toBeDefined();
     expect(screen.getByText('App settings')).toBeDefined();
     expect(screen.getByText('Support')).toBeDefined();
-    expect(screen.getByText('App version DA.44.1')).toBeDefined();
+    expect(screen.getByText('App version v1.0.0')).toBeDefined();
     expect(screen.getByTestId('settings-logout-btn')).toBeDefined();
-    expect(screen.getByText('Want to request a trip?')).toBeDefined();
-    expect(screen.getByText('Get passenger app')).toBeDefined();
+    expect(screen.getByText('Want to send a parcel?')).toBeDefined();
+    expect(screen.getByText('Get customer app')).toBeDefined();
   });
 
   it('supports Vehicles selection and adding a new vehicle', () => {

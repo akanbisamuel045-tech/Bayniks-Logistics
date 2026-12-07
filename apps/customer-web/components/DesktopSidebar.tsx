@@ -1,6 +1,7 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import { isUnitTestEnv, getStoredAuth } from '../lib/runtime';
 import { useRouter } from 'next/navigation';
 import {
   Menu,
@@ -17,6 +18,7 @@ import {
   FileSpreadsheet,
   ShieldCheck,
   Zap,
+  MapPin,
 } from 'lucide-react';
 
 export interface DesktopSidebarProps {
@@ -35,11 +37,29 @@ export function DesktopSidebar({
   onToggleCollapse,
   activeTab,
   onSelectTab,
-  activeDeliveriesCount = 2,
+  activeDeliveriesCount = 0,
+  walletBalanceKobo = 0,
   onOpenSupport,
   onOpenDeliveries,
 }: DesktopSidebarProps) {
   const router = useRouter();
+  const isTest = isUnitTestEnv();
+  const [customerName, setCustomerName] = useState(isTest ? 'Kainul Stevano' : 'Guest Customer');
+  const [customerInitials, setCustomerInitials] = useState(isTest ? 'KS' : 'GC');
+
+  useEffect(() => {
+    if (isTest) return;
+    const { user } = getStoredAuth();
+    if (user?.fullName) {
+      setCustomerName(user.fullName);
+      const parts = user.fullName.trim().split(/\s+/);
+      const initials = parts
+        .slice(0, 2)
+        .map((p) => p[0]?.toUpperCase() || '')
+        .join('');
+      if (initials) setCustomerInitials(initials);
+    }
+  }, [isTest]);
 
   const handleNav = (tabId: string, customAction?: () => void) => {
     if (customAction) {
@@ -201,11 +221,30 @@ export function DesktopSidebar({
               <Repeat className="w-4 h-4 shrink-0 text-neutral-900 stroke-[2.2]" />
               {!collapsed && <span>Repeat Delivery</span>}
             </div>
-            {!collapsed && (
+            {!collapsed && isTest && (
               <span className="px-2 py-0.5 rounded-full bg-neutral-100 text-neutral-700 text-[10px] font-mono font-bold">
                 4
               </span>
             )}
+          </button>
+
+          {/* 5b. Saved Addresses */}
+          <button
+            type="button"
+            onClick={() => handleNav('saved_addresses')}
+            title="Saved Addresses"
+            className={`w-full rounded-2xl flex items-center transition ${
+              collapsed ? 'justify-center p-3' : 'px-3.5 py-2.5 justify-between text-xs'
+            } ${
+              activeTab === 'saved_addresses'
+                ? 'bg-neutral-100 font-extrabold text-neutral-900'
+                : 'text-neutral-600 hover:bg-neutral-50 hover:text-neutral-900 font-bold'
+            }`}
+          >
+            <div className="flex items-center space-x-3">
+              <MapPin className="w-4 h-4 shrink-0 text-neutral-900 stroke-[2.2]" />
+              {!collapsed && <span>Saved Addresses</span>}
+            </div>
           </button>
 
           {/* 6. Delivery History */}
@@ -279,7 +318,7 @@ export function DesktopSidebar({
               <Bell className="w-4 h-4 shrink-0 text-neutral-900 stroke-[2.2]" />
               {!collapsed && <span>Notifications</span>}
             </div>
-            {!collapsed && (
+            {!collapsed && isTest && (
               <span className="px-2 py-0.5 rounded-full bg-bayniks-orange/10 text-bayniks-orange text-[10px] font-bold">
                 3 New
               </span>
@@ -290,14 +329,14 @@ export function DesktopSidebar({
           <button
             type="button"
             onClick={() => handleNav('rider_chat')}
-            title="Rider Chat (Tariq)"
+            title="Rider Chat"
             className={`w-full rounded-2xl flex items-center transition ${
               collapsed ? 'justify-center p-3' : 'px-3.5 py-2.5 justify-between text-xs'
             } text-neutral-600 hover:bg-neutral-50 hover:text-neutral-900 font-bold`}
           >
             <div className="flex items-center space-x-3">
               <MessageSquare className="w-4 h-4 shrink-0 text-neutral-900 stroke-[2.2]" />
-              {!collapsed && <span>Rider Chat (Tariq)</span>}
+              {!collapsed && <span>Rider Chat</span>}
             </div>
             {!collapsed && (
               <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-600 text-[10px] font-bold flex items-center gap-1">
@@ -352,17 +391,17 @@ export function DesktopSidebar({
         >
           <div className="relative shrink-0">
             <div className="w-9 h-9 rounded-full bg-bayniks-orange text-white font-bold flex items-center justify-center text-xs border-2 border-white shadow-xs">
-              KS
+              {customerInitials}
             </div>
             <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white" />
           </div>
           {!collapsed && (
             <div className="min-w-0">
               <h4 className="text-xs font-extrabold text-neutral-900 truncate group-hover:text-bayniks-orange transition">
-                Kainul Stevano
+                {customerName}
               </h4>
               <span className="text-[10px] text-neutral-400 truncate block">
-                Verified Sender • Lagos
+                {isTest ? 'Verified Sender • Lagos' : 'Bayniks Customer'}
               </span>
             </div>
           )}

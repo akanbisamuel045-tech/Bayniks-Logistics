@@ -54,9 +54,9 @@ describe('DriverScoreActivityScreen (Video-Exact Activity & Confirmation Rate + 
     expect(screen.getByText(/^16%$/i)).toBeDefined();
     expect(screen.getByText(/You did not confirm/i)).toBeDefined();
     expect(screen.getByText(/^4%$/i)).toBeDefined();
-    expect(screen.getByText(/Passenger cancelled/i)).toBeDefined();
+    expect(screen.getByText(/Customer cancelled/i)).toBeDefined();
     expect(screen.getByText(/^80%$/i)).toBeDefined();
-    expect(screen.getByText(/Passenger did not show/i)).toBeDefined();
+    expect(screen.getByText(/Customer unavailable/i)).toBeDefined();
     expect(screen.getByText(/^0%$/i)).toBeDefined();
     expect(screen.getByTestId('cancels-segmented-bar')).toBeDefined();
 
@@ -65,10 +65,10 @@ describe('DriverScoreActivityScreen (Video-Exact Activity & Confirmation Rate + 
     expect(screen.getByText('Call before you cancel')).toBeDefined();
 
     fireEvent.click(screen.getByTestId('pro-tip-dot-1'));
-    expect(screen.getByText('Drive straight to pickup')).toBeDefined();
+    expect(screen.getByText('Head straight to pickup')).toBeDefined();
 
     fireEvent.click(screen.getByTestId('pro-tip-dot-2'));
-    expect(screen.getByText('Be ready to accept bookings')).toBeDefined();
+    expect(screen.getByText('Be ready to accept deliveries')).toBeDefined();
   });
 
   it('uses black (#18181B) and atomic orange (#FF5722) theme with zero blue or green styling', () => {

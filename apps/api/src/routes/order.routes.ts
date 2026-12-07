@@ -12,14 +12,28 @@ import { Order, User, RiderProfile } from '../models';
 import { requireAuth, requireVerified, requireRoles } from '../middleware/auth.middleware';
 import { getPricingService } from '../services/pricing.service';
 import { telemetryService } from '../services/telemetry.service';
-import { dispatchService } from '../services/dispatch.service';
+import { dispatchService, DispatchError } from '../services/dispatch.service';
 import { notificationService } from '../services/notification.service';
+import { getWalletService } from '../services/wallet.service';
+import { getPaystackProvider } from '../providers/paystack.provider';
 import { createRedisRateLimiter } from '../middleware/rateLimiter.middleware';
 import { getNotificationsForOrder } from '../providers/termii.provider';
-import { emitChatMessageToOrder } from '../socket/socket.gateway';
+import { emitChatMessageToOrder, emitOrderStatusToCustomer } from '../socket/socket.gateway';
 import mongoose from 'mongoose';
 
 export const orderRouter = Router();
+
+/**
+ * Resolves an order by MongoDB ObjectId or uppercase tracking code.
+ */
+async function findOrderByIdOrCode(orderIdOrCode: string) {
+  return Order.findOne({
+    $or: [
+      ...(mongoose.isValidObjectId(orderIdOrCode) ? [{ _id: orderIdOrCode }] : []),
+      { trackingCode: orderIdOrCode.toUpperCase() },
+    ],
+  });
+}
 
 /**
  * Generates unique tracking code in format LGS-XXXXXX.
@@ -64,7 +78,10 @@ orderRouter.post(
         return;
       }
 
-      const { vehicleType, paymentMethod, pickup, stops } = parsed.data;
+      const { vehicleType, paymentMethod, pickup, stops, scheduledFor } = parsed.data;
+      const scheduledDate = scheduledFor ? new Date(scheduledFor) : undefined;
+      const isFutureSchedule =
+        Boolean(scheduledDate) && scheduledDate!.getTime() - Date.now() > 15 * 60 * 1000;
 
       // 1. Authoritative Server-Side Pricing & Route Calculation
       const pricingService = getPricingService();
@@ -127,12 +144,13 @@ orderRouter.post(
           status: 'pending',
         })),
         encodedRoutePolyline: pricingEstimate.encodedPolyline,
+        ...(scheduledDate ? { scheduledFor: scheduledDate } : {}),
       });
 
       await order.save();
 
-      // Automatically trigger nearest-rider dispatch if order is searching for rider
-      if (order.status === 'searching_rider') {
+      // Automatically trigger nearest-rider dispatch if order is immediate and searching for rider
+      if (order.status === 'searching_rider' && !isFutureSchedule) {
         dispatchService.dispatchOrderToNearestRiders(order._id.toString()).catch(() => {});
       }
 
@@ -178,6 +196,7 @@ orderRouter.post(
             status: s.status,
           })),
           encodedRoutePolyline: order.encodedRoutePolyline,
+          scheduledFor: order.scheduledFor,
           createdAt: order.createdAt,
         },
       });
@@ -291,13 +310,25 @@ orderRouter.get(
           dropoffLocation: fromGeoJsonPoint(s.dropoffLocation as any),
           packageDescription: s.packageDescription,
           status: s.status,
+          proofOfDeliveryPhotoUrl: s.proofOfDeliveryPhotoUrl,
           deliveredAt: s.deliveredAt,
         })),
         encodedRoutePolyline: order.encodedRoutePolyline,
+        ...(order.riderRating?.rating
+          ? {
+              riderRating: {
+                rating: order.riderRating.rating,
+                comment: order.riderRating.comment,
+                ratedAt: order.riderRating.ratedAt
+                  ? new Date(order.riderRating.ratedAt).toISOString()
+                  : undefined,
+              },
+            }
+          : {}),
         createdAt: order.createdAt,
       };
 
-      res.status(200).json(sanitizedTracking);
+      res.status(200).json({ orderId: order._id.toString(), ...sanitizedTracking });
     } catch (error) {
       next(error);
     }
@@ -346,6 +377,36 @@ orderRouter.get(
         .sort({ createdAt: -1 })
         .lean();
 
+      const uniqueRiderIds = Array.from(
+        new Set(orders.map((o: any) => o.riderId?.toString()).filter(Boolean))
+      );
+
+      const riderLookup = new Map<
+        string,
+        { fullName: string; phone: string; vehicleType: string; plateNumber: string; rating: number }
+      >();
+
+      if (uniqueRiderIds.length > 0) {
+        const [riderUsers, riderProfiles] = await Promise.all([
+          User.find({ _id: { $in: uniqueRiderIds } }).select('fullName phone').lean(),
+          RiderProfile.find({ userId: { $in: uniqueRiderIds } })
+            .select('userId vehicleType plateNumber rating')
+            .lean(),
+        ]);
+
+        const profileMap = new Map(riderProfiles.map((p: any) => [p.userId.toString(), p]));
+        for (const ru of riderUsers as any[]) {
+          const prof: any = profileMap.get(ru._id.toString());
+          riderLookup.set(ru._id.toString(), {
+            fullName: ru.fullName,
+            phone: ru.phone,
+            vehicleType: prof?.vehicleType || 'bike',
+            plateNumber: prof?.plateNumber || 'LAG-RIDER',
+            rating: prof?.rating || 4.9,
+          });
+        }
+      }
+
       const formattedOrders = orders.map((order: any) => ({
         _id: order._id,
         trackingCode: order.trackingCode,
@@ -357,6 +418,7 @@ orderRouter.get(
         totalFareKobo: order.totalFareKobo,
         platformCommissionKobo: order.platformCommissionKobo,
         riderEarningKobo: order.riderEarningKobo,
+        assignedRider: order.riderId ? riderLookup.get(order.riderId.toString()) : undefined,
         pickup: {
           address: order.pickup.address,
           landmark: order.pickup.landmark,
@@ -376,9 +438,14 @@ orderRouter.get(
           packageDescription: s.packageDescription,
           deliveryPin: s.deliveryPin,
           status: s.status,
+          proofOfDeliveryPhotoUrl: s.proofOfDeliveryPhotoUrl,
           deliveredAt: s.deliveredAt,
         })),
         encodedRoutePolyline: order.encodedRoutePolyline,
+        scheduledFor: order.scheduledFor,
+        deliveredAt: order.deliveredAt,
+        cancelledAt: order.cancelledAt,
+        riderRating: order.riderRating,
         createdAt: order.createdAt,
       }));
 
@@ -487,8 +554,22 @@ orderRouter.post(
 
       const createdMsg = order.messages[order.messages.length - 1];
 
-      // Broadcast to socket rooms
-      emitChatMessageToOrder(order._id.toString(), order.trackingCode, createdMsg);
+      // Broadcast to socket rooms (order, tracking, customer, and assigned rider)
+      emitChatMessageToOrder(
+        order._id.toString(),
+        order.trackingCode,
+        {
+          _id: (createdMsg as any)?._id?.toString(),
+          orderId: order._id.toString(),
+          trackingCode: order.trackingCode,
+          senderRole: (createdMsg as any)?.senderRole || role,
+          senderName: (createdMsg as any)?.senderName || name,
+          text: (createdMsg as any)?.text || text.trim(),
+          createdAt: (createdMsg as any)?.createdAt || new Date(),
+        },
+        order.senderId.toString(),
+        order.riderId ? order.riderId.toString() : undefined
+      );
 
       res.status(201).json({
         message: 'Message delivered',
@@ -555,6 +636,91 @@ orderRouter.post(
 );
 
 /**
+ * POST /api/v1/orders/:orderId/rate-rider
+ * Protected: Customer (sender) or Admin submits 1-5 star rider rating & optional comment,
+ * updating Order.riderRating and recomputing RiderProfile.rating.
+ */
+orderRouter.post(
+  '/:orderId/rate-rider',
+  requireAuth,
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const { orderId } = req.params;
+      const rating = Number(req.body?.rating);
+      const comment = typeof req.body?.comment === 'string' ? req.body.comment.trim().slice(0, 500) : undefined;
+
+      if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+        res.status(400).json({ error: 'Rating must be an integer between 1 and 5' });
+        return;
+      }
+
+      const order = await findOrderByIdOrCode(orderId || '');
+      if (!order) {
+        res.status(404).json({ error: 'Order not found', code: 'ORDER_NOT_FOUND' });
+        return;
+      }
+
+      const isSender = order.senderId.toString() === req.user!.id;
+      const isAdmin = req.user!.role === 'admin';
+      if (!isSender && !isAdmin) {
+        res.status(403).json({ error: 'Unauthorized to rate courier for this order', code: 'FORBIDDEN' });
+        return;
+      }
+
+      if (!order.riderId) {
+        res.status(400).json({ error: 'Order does not have an assigned courier to rate', code: 'NO_RIDER_ASSIGNED' });
+        return;
+      }
+
+      if (order.status !== 'delivered') {
+        res.status(400).json({
+          error: 'Order must be delivered before rating the courier',
+          code: 'ORDER_NOT_DELIVERED',
+        });
+        return;
+      }
+
+      order.riderRating = {
+        rating,
+        ...(comment ? { comment } : {}),
+        ratedByCustomerId: new mongoose.Types.ObjectId(req.user!.id),
+        ratedAt: new Date(),
+      };
+      await order.save();
+
+      const ratedOrders = await Order.find({
+        riderId: order.riderId,
+        'riderRating.rating': { $gte: 1 },
+      })
+        .select('riderRating.rating')
+        .lean();
+
+      let updatedRiderRating = rating;
+      if (ratedOrders.length > 0) {
+        const sum = ratedOrders.reduce(
+          (acc: number, doc: any) => acc + Number(doc.riderRating?.rating || 0),
+          0
+        );
+        updatedRiderRating = Math.round((sum / ratedOrders.length) * 100) / 100;
+      }
+
+      await RiderProfile.findOneAndUpdate(
+        { userId: order.riderId },
+        { $set: { rating: updatedRiderRating } }
+      );
+
+      res.status(200).json({
+        message: 'Rider rating recorded',
+        riderRating: order.riderRating,
+        updatedRiderRating,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+/**
  * POST /api/v1/orders/:orderId/disputes
  * Protected: Opens a trip support / billing dispute ticket attached to an order.
  */
@@ -609,6 +775,307 @@ orderRouter.post(
         status: 'open',
       });
     } catch (error) {
+      next(error);
+    }
+  }
+);
+
+/**
+ * GET /api/v1/orders/:orderId
+ * Protected: Customer (sender), assigned rider, or admin retrieves full order state including paymentStatus.
+ */
+orderRouter.get(
+  '/:orderId',
+  requireAuth,
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const order = await findOrderByIdOrCode(req.params.orderId || '');
+      if (!order) {
+        res.status(404).json({ error: 'Order not found', code: 'ORDER_NOT_FOUND' });
+        return;
+      }
+
+      const isSender = order.senderId.toString() === req.user!.id;
+      const isAssignedRider = order.riderId && order.riderId.toString() === req.user!.id;
+      const isAdmin = req.user!.role === 'admin';
+      if (!isSender && !isAssignedRider && !isAdmin) {
+        res.status(403).json({ error: 'Unauthorized to view this order', code: 'FORBIDDEN' });
+        return;
+      }
+
+      let assignedRider:
+        | { fullName: string; phone: string; vehicleType: any; plateNumber: string; rating: number }
+        | undefined;
+      if (order.riderId) {
+        const [riderUser, riderProfile] = await Promise.all([
+          User.findById(order.riderId).lean(),
+          RiderProfile.findOne({ userId: order.riderId }).lean(),
+        ]);
+        if (riderUser) {
+          assignedRider = {
+            fullName: riderUser.fullName,
+            phone: riderUser.phone,
+            vehicleType: riderProfile?.vehicleType || order.vehicleType,
+            plateNumber: riderProfile?.plateNumber || 'LAG-RIDER',
+            rating: riderProfile?.rating || 4.9,
+          };
+        }
+      }
+
+      res.status(200).json({
+        order: {
+          _id: order._id,
+          trackingCode: order.trackingCode,
+          status: order.status,
+          paymentMethod: order.paymentMethod,
+          paymentStatus: order.paymentStatus,
+          totalFareKobo: order.totalFareKobo,
+          estimatedDistanceKm: order.estimatedDistanceKm,
+          assignedRider,
+          pickup: {
+            address: order.pickup.address,
+            landmark: order.pickup.landmark,
+            location: fromGeoJsonPoint(order.pickup.location as any),
+            contactName: order.pickup.contactName,
+            contactPhone: order.pickup.contactPhone,
+            ...(isSender || isAdmin ? { pickupPin: order.pickup.pickupPin } : {}),
+          },
+          stops: order.stops.map((s: any) => ({
+            _id: s._id,
+            sequenceNumber: s.sequenceNumber,
+            recipientName: s.recipientName,
+            recipientPhone: s.recipientPhone,
+            dropoffAddress: s.dropoffAddress,
+            dropoffLandmark: s.dropoffLandmark,
+            dropoffLocation: fromGeoJsonPoint(s.dropoffLocation as any),
+            packageDescription: s.packageDescription,
+            status: s.status,
+            proofOfDeliveryPhotoUrl: s.proofOfDeliveryPhotoUrl,
+            ...(isSender || isAdmin ? { deliveryPin: s.deliveryPin } : {}),
+          })),
+        },
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+/**
+ * POST /api/v1/orders/:orderId/pay/initialize
+ * Protected: Initializes Paystack card/bank transfer checkout session for an unpaid order.
+ */
+orderRouter.post(
+  '/:orderId/pay/initialize',
+  requireAuth,
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const order = await findOrderByIdOrCode(req.params.orderId || '');
+      if (!order) {
+        res.status(404).json({ error: 'Order not found', code: 'ORDER_NOT_FOUND' });
+        return;
+      }
+
+      const isSender = order.senderId.toString() === req.user!.id;
+      const isAdmin = req.user!.role === 'admin';
+      if (!isSender && !isAdmin) {
+        res.status(403).json({ error: 'Unauthorized to pay for this order', code: 'FORBIDDEN' });
+        return;
+      }
+
+      if (order.paymentStatus === 'paid') {
+        res.status(409).json({
+          error: 'Order is already paid',
+          code: 'ORDER_ALREADY_PAID',
+          orderId: order._id,
+          trackingCode: order.trackingCode,
+        });
+        return;
+      }
+
+      const channel = req.body?.channel === 'bank_transfer' ? 'bank_transfer' : 'card';
+      const callbackUrl =
+        typeof req.body?.callbackUrl === 'string' && req.body.callbackUrl.startsWith('http')
+          ? req.body.callbackUrl
+          : undefined;
+
+      const [user, wallet] = await Promise.all([
+        User.findById(order.senderId),
+        getWalletService().getOrCreateWallet(order.senderId),
+      ]);
+
+      const paystack = getPaystackProvider();
+      const reference = `PSK-ORD-${Date.now()}-${crypto.randomInt(1000, 9999)}`;
+      const session = await paystack.initializeTransaction({
+        email: user?.email || `${(user?.phone || req.user!.phone).replace('+', '')}@logistics.ng`,
+        amountKobo: order.totalFareKobo,
+        reference,
+        metadata: {
+          type: 'order_payment',
+          orderId: order._id.toString(),
+          trackingCode: order.trackingCode,
+          userId: order.senderId.toString(),
+          channel,
+        },
+        callbackUrl,
+      });
+
+      res.status(200).json({
+        orderId: order._id,
+        trackingCode: order.trackingCode,
+        reference: session.reference,
+        authorizationUrl: session.authorizationUrl,
+        amountKobo: order.totalFareKobo,
+        channel,
+        dedicatedAccount: wallet.paystackDedicatedAccountNumber
+          ? {
+              accountNumber: wallet.paystackDedicatedAccountNumber,
+              bankName: wallet.paystackBankName || 'Wema Bank / Titan-Paystack',
+            }
+          : undefined,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+/**
+ * POST /api/v1/orders/:orderId/pay/verify
+ * Protected: Verifies Paystack payment reference server-side, locks order escrow, and starts rider dispatch.
+ */
+orderRouter.post(
+  '/:orderId/pay/verify',
+  requireAuth,
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const reference = typeof req.body?.reference === 'string' ? req.body.reference.trim() : '';
+      if (!reference) {
+        res.status(400).json({ error: 'Payment reference is required', code: 'MISSING_REFERENCE' });
+        return;
+      }
+
+      const order = await findOrderByIdOrCode(req.params.orderId || '');
+      if (!order) {
+        res.status(404).json({ error: 'Order not found', code: 'ORDER_NOT_FOUND' });
+        return;
+      }
+
+      const isSender = order.senderId.toString() === req.user!.id;
+      const isAdmin = req.user!.role === 'admin';
+      if (!isSender && !isAdmin) {
+        res.status(403).json({ error: 'Unauthorized to verify payment for this order', code: 'FORBIDDEN' });
+        return;
+      }
+
+      if (order.paymentStatus === 'paid' && order.status !== 'pending') {
+        res.status(200).json({
+          verified: true,
+          alreadyPaid: true,
+          order,
+        });
+        return;
+      }
+
+      const paystack = getPaystackProvider();
+      const verification = await paystack.verifyTransaction(reference);
+      if (!verification.verified) {
+        res.status(402).json({
+          error: 'Payment transaction is not yet verified by Paystack',
+          code: 'PAYMENT_NOT_VERIFIED',
+        });
+        return;
+      }
+
+      if (
+        typeof verification.amountKobo === 'number' &&
+        verification.amountKobo < order.totalFareKobo
+      ) {
+        res.status(400).json({
+          error: 'Verified payment amount is less than order fare',
+          code: 'UNDERPAID_TRANSACTION',
+        });
+        return;
+      }
+
+      if (
+        verification.metadata?.orderId &&
+        String(verification.metadata.orderId) !== order._id.toString()
+      ) {
+        res.status(400).json({
+          error: 'Payment reference does not belong to this order',
+          code: 'ORDER_REFERENCE_MISMATCH',
+        });
+        return;
+      }
+
+      const walletService = getWalletService();
+      const settledAmount = verification.amountKobo ?? order.totalFareKobo;
+      await walletService.creditWalletIdempotent({
+        userId: order.senderId,
+        amountKobo: settledAmount,
+        reference: verification.reference,
+        orderId: order._id,
+      });
+
+      const escrowResult = await walletService.lockOrderEscrowFromWallet({
+        userId: order.senderId,
+        orderId: order._id,
+        paymentMethod: 'card_bank',
+      });
+
+      dispatchService.dispatchOrderToNearestRiders(order._id.toString()).catch(() => {});
+      try {
+        emitOrderStatusToCustomer(order.senderId.toString(), {
+          orderId: escrowResult.order._id.toString(),
+          trackingCode: escrowResult.order.trackingCode,
+          status: escrowResult.order.status,
+          paymentStatus: escrowResult.order.paymentStatus,
+        });
+      } catch {
+        // Non-fatal if socket gateway is inactive in unit test
+      }
+
+      res.status(200).json({
+        verified: true,
+        order: escrowResult.order,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+/**
+ * POST /api/v1/orders/:orderId/cancel
+ * Protected: Sender (before in_transit), assigned rider (with reason), or admin cancels an order,
+ * atomically refunds wallet escrow if paid, releases rider availability, and emits order:status_update.
+ */
+orderRouter.post(
+  '/:orderId/cancel',
+  requireAuth,
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const result = await dispatchService.cancelOrder({
+        orderIdOrCode: req.params.orderId || '',
+        actorUserId: req.user!.id,
+        actorRole: req.user!.role,
+        reason: typeof req.body?.reason === 'string' ? req.body.reason : undefined,
+      });
+
+      res.status(200).json({
+        ok: true,
+        alreadyCancelled: Boolean(result.alreadyCancelled),
+        order: result.order,
+      });
+    } catch (error) {
+      if (error instanceof DispatchError) {
+        res.status(error.statusCode).json({
+          error: error.message,
+          code: error.code,
+        });
+        return;
+      }
       next(error);
     }
   }

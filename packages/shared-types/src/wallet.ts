@@ -39,12 +39,36 @@ export const PaystackWebhookEventSchema = z.object({
     amount: z.number().int().positive('Webhook amount must be a positive integer in kobo'),
     status: z.string().optional(),
     reason: z.string().optional(),
+    channel: z.string().optional(),
     metadata: z.record(z.unknown()).optional(),
+    authorization: z
+      .object({
+        receiver_bank_account_number: z.string().optional(),
+        receiver_bank: z.string().optional(),
+        channel: z.string().optional(),
+      })
+      .passthrough()
+      .optional(),
+    dedicated_account: z
+      .object({
+        account_number: z.string().optional(),
+        account_name: z.string().optional(),
+        bank: z
+          .object({
+            name: z.string().optional(),
+          })
+          .passthrough()
+          .optional(),
+      })
+      .passthrough()
+      .optional(),
     customer: z
       .object({
         email: z.string().optional(),
         phone: z.string().optional(),
+        customer_code: z.string().optional(),
       })
+      .passthrough()
       .optional(),
   }),
 });

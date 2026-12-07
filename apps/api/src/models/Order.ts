@@ -82,6 +82,9 @@ export interface IOrder extends Document {
   stops: IOrderStop[];
   encodedRoutePolyline?: string;
   deliveredAt?: Date;
+  cancelledAt?: Date;
+  cancelledBy?: 'sender' | 'rider' | 'admin';
+  cancellationReason?: string;
   scheduledFor?: Date;
   payoutStatus?: 'pending' | 'settled';
   settledAt?: Date;
@@ -89,6 +92,12 @@ export interface IOrder extends Document {
     rating: number;
     comment?: string;
     ratedByRiderId?: Types.ObjectId;
+    ratedAt: Date;
+  };
+  riderRating?: {
+    rating: number;
+    comment?: string;
+    ratedByCustomerId?: Types.ObjectId;
     ratedAt: Date;
   };
   messages: IOrderMessage[];
@@ -303,6 +312,18 @@ export const OrderSchema = new Schema<IOrder>(
     deliveredAt: {
       type: Date,
     },
+    cancelledAt: {
+      type: Date,
+    },
+    cancelledBy: {
+      type: String,
+      enum: ['sender', 'rider', 'admin'],
+    },
+    cancellationReason: {
+      type: String,
+      trim: true,
+      maxlength: 300,
+    },
     payoutStatus: {
       type: String,
       enum: ['pending', 'settled'],
@@ -318,6 +339,12 @@ export const OrderSchema = new Schema<IOrder>(
       rating: { type: Number, min: 1, max: 5 },
       comment: { type: String, trim: true, maxlength: 500 },
       ratedByRiderId: { type: Schema.Types.ObjectId, ref: 'User' },
+      ratedAt: { type: Date },
+    },
+    riderRating: {
+      rating: { type: Number, min: 1, max: 5 },
+      comment: { type: String, trim: true, maxlength: 500 },
+      ratedByCustomerId: { type: Schema.Types.ObjectId, ref: 'User' },
       ratedAt: { type: Date },
     },
     messages: {

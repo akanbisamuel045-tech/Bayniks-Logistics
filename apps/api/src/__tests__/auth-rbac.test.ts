@@ -244,5 +244,37 @@ describe('Stage 3: Authentication, Nigerian Phone Normalization, OTP & RBAC', ()
     });
     expect(afterLogoutRes.status).toBe(401);
   });
+
+  it('7. supports email + password login and strips NoSQL injection operator keys', async () => {
+    const emailPhone = '+2348077665544';
+    const userEmail = 'merchant.login@bayniks.ng';
+    await User.deleteMany({ phone: emailPhone });
+
+    await request(app).post('/api/v1/auth/register').send({
+      fullName: 'Merchant Email Login',
+      phone: emailPhone,
+      email: userEmail,
+      password: 'MerchantPassword2026!',
+      role: 'vendor',
+    });
+
+    const emailLoginRes = await request(app).post('/api/v1/auth/login').send({
+      email: userEmail,
+      password: 'MerchantPassword2026!',
+    });
+    expect(emailLoginRes.status).toBe(200);
+    expect(emailLoginRes.body.accessToken).toBeDefined();
+    expect(emailLoginRes.body.refreshToken).toBeDefined();
+    expect(emailLoginRes.body.user.role).toBe('vendor');
+
+    // NoSQL operator injection payload on login should never authenticate
+    const nosqlRes = await request(app)
+      .post('/api/v1/auth/login')
+      .send({
+        email: { $gt: '' },
+        password: { $ne: null },
+      });
+    expect(nosqlRes.status).toBe(400);
+  });
 });
 

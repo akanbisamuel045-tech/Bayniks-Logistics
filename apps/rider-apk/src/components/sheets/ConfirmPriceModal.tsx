@@ -20,13 +20,15 @@ function formatNairaDecimals(amount: number): string {
 
 export const ConfirmPriceModal: React.FC<ConfirmPriceModalProps> = ({
   isOpen,
-  cashNaira = 400,
-  subsidyNaira = 100,
-  totalNaira = 500,
-  passengerName = 'Ebi',
+  cashNaira = 0,
+  subsidyNaira = 0,
+  totalNaira = 0,
+  passengerName = 'Customer',
   onConfirm,
 }) => {
   if (!isOpen) return null;
+  const isCashOrder = cashNaira > 0;
+  const heroNaira = isCashOrder ? cashNaira : totalNaira;
 
   return (
     <div
@@ -37,42 +39,48 @@ export const ConfirmPriceModal: React.FC<ConfirmPriceModalProps> = ({
         {/* Centered Header */}
         <header className="px-5 pt-5 pb-3 text-center">
           <h2 className="text-[17px] font-bold text-[#18181B] tracking-tight">
-            Confirm Price
+            Confirm Delivery Price
           </h2>
         </header>
 
-        {/* Atomic Orange Compensation Pill + Hero Cash Amount */}
+        {/* Atomic Orange Compensation / Prepaid Pill + Hero Fare Amount */}
         <div className="px-5 pt-2 pb-5 text-center space-y-3">
-          {subsidyNaira > 0 && (
+          {subsidyNaira > 0 ? (
             <span className="inline-block px-3.5 py-1 rounded-md bg-[#FF5722] text-white text-[12px] font-bold tracking-wide">
-              Trip with compensation
+              {isCashOrder ? 'Cash collection delivery' : 'Prepaid escrow delivery'}
             </span>
-          )}
+          ) : null}
           <div>
             <span className="text-[38px] font-black text-[#18181B] tracking-tight tabular-nums">
-              {formatNairaDecimals(cashNaira)}
+              {formatNairaDecimals(heroNaira)}
             </span>
           </div>
         </div>
 
-        {/* Full-Width Black Cash Collection Strip */}
+        {/* Full-Width Black Cash Collection / Settlement Strip */}
         <div className="w-full bg-[#18181B] text-white py-3.5 px-5 text-center">
           <p className="text-[12.5px] font-medium text-zinc-300 leading-snug">
-            Cash ride, collect displayed sum from:
+            {isCashOrder
+              ? 'Cash ride, collect displayed sum from:'
+              : 'Prepaid dispatch, no cash collection needed from:'}
           </p>
           <p className="text-[17px] font-bold text-[#FF5722] tracking-tight mt-0.5">
             {passengerName}
           </p>
         </div>
 
-        {/* Compensation & Total Fare Breakdown */}
+        {/* Compensation / Earning & Total Fare Breakdown */}
         <div className="px-5 py-4 divide-y divide-zinc-100">
-          <div className="py-3 flex items-center justify-between text-[13.5px]">
-            <span className="text-zinc-500 font-medium">Bayniks will compensate you</span>
-            <span className="font-bold text-[#FF5722] tabular-nums">
-              {formatNairaDecimals(subsidyNaira)}
-            </span>
-          </div>
+          {subsidyNaira > 0 && (
+            <div className="py-3 flex items-center justify-between text-[13.5px]">
+              <span className="text-zinc-500 font-medium">
+                {isCashOrder ? 'Bayniks will compensate you' : 'Your net rider earning'}
+              </span>
+              <span className="font-bold text-[#FF5722] tabular-nums">
+                {formatNairaDecimals(subsidyNaira)}
+              </span>
+            </div>
+          )}
           <div className="py-3 flex items-center justify-between text-[15px] font-bold text-[#18181B]">
             <span>Total fare</span>
             <span className="tabular-nums">{formatNairaDecimals(totalNaira)}</span>

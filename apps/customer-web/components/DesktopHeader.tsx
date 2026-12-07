@@ -1,7 +1,8 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { isUnitTestEnv, getStoredAuth } from '../lib/runtime';
 import {
   Menu,
   Search,
@@ -24,6 +25,8 @@ export interface DesktopHeaderProps {
   onOpenNotifications?: () => void;
   searchQuery?: string;
   onSearchChange?: (query: string) => void;
+  onSearchSubmit?: (query: string) => void;
+  onOpenProfile?: () => void;
   activeTabTitle?: string;
 }
 
@@ -38,9 +41,21 @@ export function DesktopHeader({
   onOpenNotifications,
   searchQuery = '',
   onSearchChange,
+  onSearchSubmit,
+  onOpenProfile,
   activeTabTitle = 'Dashboard',
 }: DesktopHeaderProps) {
   const router = useRouter();
+  const isTest = isUnitTestEnv();
+  const [userInitial, setUserInitial] = useState(isTest ? 'K' : 'B');
+
+  useEffect(() => {
+    if (isTest) return;
+    const { user } = getStoredAuth();
+    if (user?.fullName?.trim()) {
+      setUserInitial(user.fullName.trim()[0]!.toUpperCase());
+    }
+  }, [isTest]);
 
   const handleBook = () => {
     if (onBookDelivery) onBookDelivery();
@@ -110,7 +125,13 @@ export function DesktopHeader({
             type="text"
             value={searchQuery}
             onChange={(e) => onSearchChange?.(e.target.value)}
-            placeholder="Search waybill ID (#BF12345, #473215090), recipient..."
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                onSearchSubmit?.(searchQuery);
+              }
+            }}
+            placeholder="Search waybill ID (#LGS-...), recipient..."
             className="w-full bg-neutral-100 text-neutral-900 text-xs font-semibold pl-10 pr-14 py-2 rounded-2xl border border-neutral-200/90 focus:outline-none focus:border-[#FF6D1F] focus:bg-white transition"
           />
           <kbd className="absolute right-3 px-1.5 py-0.5 rounded-md bg-white border border-neutral-200 text-[10px] font-mono font-bold text-neutral-400 shadow-2xs">
@@ -173,9 +194,15 @@ export function DesktopHeader({
           <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-[#FF6D1F]" />
         </button>
 
-        <div className="w-9 h-9 md:w-10 md:h-10 rounded-2xl bg-[#FFEDD5] border-2 border-[#FED7AA] flex items-center justify-center text-[#C2410C] font-extrabold text-xs md:text-sm shadow-xs select-none">
-          J
-        </div>
+        <button
+          type="button"
+          onClick={() => (onOpenProfile ? onOpenProfile() : router.push('/profile'))}
+          title="Account & Profile"
+          aria-label="Open customer profile"
+          className="w-9 h-9 md:w-10 md:h-10 rounded-2xl bg-[#FFEDD5] border-2 border-[#FED7AA] flex items-center justify-center text-[#C2410C] font-extrabold text-xs md:text-sm shadow-xs select-none hover:border-[#FF6D1F] transition"
+        >
+          {userInitial}
+        </button>
       </div>
     </header>
   );

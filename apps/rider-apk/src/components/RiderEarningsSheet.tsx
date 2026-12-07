@@ -23,36 +23,58 @@ interface RiderEarningsSheetProps {
 export const RiderEarningsSheet: React.FC<RiderEarningsSheetProps> = ({ isOpen, onClose }) => {
   const {
     todayEarningsKobo,
+    walletBalanceKobo,
+    bankDetails,
     shiftSettledTrips,
     tripsCompletedToday,
     distanceCoveredKm,
     onTimeSlaPercent,
     requestInstantCashout,
+    recentPayouts,
+    simulationMode,
   } = useRiderStore();
   const [isCashoutSuccess, setIsCashoutSuccess] = useState(false);
+  const [cashoutError, setCashoutError] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
 
   if (!isOpen) return null;
 
+  const availableKobo = Math.max(0, walletBalanceKobo || todayEarningsKobo);
+  const availableNaira = koboToNaira(availableKobo);
   const totalNaira = koboToNaira(todayEarningsKobo);
+  const formattedAvailable = `₦${availableNaira.toLocaleString('en-NG', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
   const formattedEarnings = `₦${totalNaira.toLocaleString('en-NG', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
+  const bankLabel = simulationMode
+    ? 'GTBank • 0123****89'
+    : bankDetails?.accountNumber
+    ? `${bankDetails.bankName} • ${bankDetails.accountNumber}`
+    : 'No bank linked — update in Settings';
 
   const handleInstantCashout = async () => {
-    if (totalNaira <= 0 || isProcessing) return;
+    if (availableKobo <= 0 || isProcessing) return;
+    setCashoutError(null);
     setIsProcessing(true);
-    const result = await requestInstantCashout(todayEarningsKobo);
+    const result = await requestInstantCashout(availableKobo);
     setIsProcessing(false);
     if (result.success) {
       setIsCashoutSuccess(true);
       setTimeout(() => setIsCashoutSuccess(false), 4000);
+    } else {
+      setCashoutError(result.message || 'Instant cashout failed');
     }
   };
 
   return (
-    <div className="absolute inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-3 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
+    <div
+      className="absolute inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-3 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200"
+      data-testid="rider-earnings-sheet"
+    >
       <div className="w-full max-w-[390px] bg-white border-t-2 sm:border-2 border-zinc-200 rounded-t-3xl sm:rounded-3xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden safe-bottom text-zinc-900">
         {/* Header */}
         <div className="p-4 border-b border-zinc-200 flex items-center justify-between bg-zinc-50">
@@ -67,7 +89,9 @@ export const RiderEarningsSheet: React.FC<RiderEarningsSheetProps> = ({ isOpen, 
           </div>
 
           <button
+            type="button"
             onClick={onClose}
+            aria-label="Close earnings sheet"
             className="w-8 h-8 rounded-full bg-zinc-100 border border-zinc-200 text-zinc-600 hover:bg-zinc-200 flex items-center justify-center transition-colors active:scale-95 shadow-sm"
           >
             <X className="w-4 h-4 text-black" />
@@ -76,6 +100,15 @@ export const RiderEarningsSheet: React.FC<RiderEarningsSheetProps> = ({ isOpen, 
 
         {/* Scrollable Body */}
         <div className="p-4 space-y-4 overflow-y-auto hide-scrollbar">
+          {cashoutError && (
+            <div
+              data-testid="earnings-cashout-error"
+              className="p-3.5 rounded-2xl bg-red-50 border border-red-300 text-red-800 text-xs font-bold"
+            >
+              {cashoutError}
+            </div>
+          )}
+
           {/* Success Banner */}
           {isCashoutSuccess && (
             <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-300 text-emerald-800 flex items-center gap-2.5 text-xs animate-in slide-in-from-top">
@@ -83,7 +116,7 @@ export const RiderEarningsSheet: React.FC<RiderEarningsSheetProps> = ({ isOpen, 
               <div>
                 <span className="font-bold">Payout Initiated!</span>
                 <p className="text-[11px] text-emerald-700">
-                  {formattedEarnings} has been dispatched to your GTBank account via NIP.
+                  {formattedAvailable} has been dispatched to {bankLabel} via NIP.
                 </p>
               </div>
             </div>
@@ -94,37 +127,57 @@ export const RiderEarningsSheet: React.FC<RiderEarningsSheetProps> = ({ isOpen, 
             <div className="absolute top-0 right-0 -mr-6 -mt-6 w-32 h-32 rounded-full bg-[#FF6D1F]/10 blur-2xl pointer-events-none" />
 
             <div className="flex items-center justify-between text-xs text-zinc-600">
-              <span className="font-bold uppercase tracking-wider">Today&apos;s Take-Home</span>
-              <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-mono text-[10px] font-bold border border-emerald-200">
-                ● 100% Driver Retained
+              <span className="font-bold uppercase tracking-wider">Available for Cashout</span>
+              <span className="px-2 py-0.5 rounded-full bg-zinc-900 text-white font-mono text-[10px] font-bold">
+                Today: {formattedEarnings}
               </span>
             </div>
 
             <div className="text-3xl sm:text-4xl font-black font-mono tracking-tight text-zinc-900 mt-2">
-              {formattedEarnings}
+              {formattedAvailable}
             </div>
 
             <p className="text-xs text-zinc-500 mt-1">
-              Includes base dispatch fees + instant 100% customer tips
+              Includes net delivery payouts + 100% customer tips
             </p>
 
             {/* Quick Cashout CTA */}
             <div className="mt-4 pt-4 border-t border-orange-200/80 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2 text-xs text-zinc-700">
-                <Building className="w-4 h-4 text-[#FF6D1F]" />
-                <span className="font-mono text-[11px]">GTBank • 0123****89</span>
+              <div className="flex items-center gap-2 text-xs text-zinc-700 min-w-0">
+                <Building className="w-4 h-4 text-[#FF6D1F] shrink-0" />
+                <span className="font-mono text-[11px] truncate">{bankLabel}</span>
               </div>
 
               <button
+                type="button"
                 onClick={handleInstantCashout}
-                disabled={isProcessing || totalNaira <= 0}
-                className="py-2.5 px-4 rounded-xl bg-[#FF6D1F] hover:bg-orange-600 active:scale-95 text-white font-black text-xs uppercase tracking-wider shadow-md shadow-orange-500/25 flex items-center gap-1.5 transition-all"
+                disabled={isProcessing || availableKobo <= 0}
+                data-testid="earnings-sheet-cashout-btn"
+                className="py-2.5 px-4 rounded-xl bg-[#FF6D1F] hover:bg-orange-600 active:scale-95 text-white font-black text-xs uppercase tracking-wider shadow-md shadow-orange-500/25 flex items-center gap-1.5 transition-all shrink-0 disabled:opacity-50"
               >
                 <ArrowUpRight className="w-4 h-4" />
                 <span>{isProcessing ? 'SENDING NIP...' : 'CASHOUT NOW'}</span>
               </button>
             </div>
           </div>
+
+          {recentPayouts.length > 0 && (
+            <div className="p-3 rounded-2xl bg-zinc-50 border border-zinc-200 space-y-2">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                Recent Bank Transfers
+              </div>
+              {recentPayouts.slice(0, 3).map((p) => (
+                <div key={p.payoutId} className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-zinc-800 truncate">
+                    {p.bankName} • {p.accountNumber}
+                  </span>
+                  <span className="font-mono font-bold text-zinc-900">
+                    ₦{Math.round(p.amountKobo / 100).toLocaleString('en-NG')} ({p.status})
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
 
           {/* Metric Stats Grid (Customer Page Style) */}
           <div className="grid grid-cols-3 gap-2.5">

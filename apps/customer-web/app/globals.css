@@ -4,6 +4,27 @@
 
 :root {
   color-scheme: light;
+  --font-plus-jakarta: 'Plus Jakarta Sans';
+  --font-space-grotesk: 'Space Grotesk';
+}
+
+/* Match mobile homepage typography (Plus Jakarta Sans) across every mobile webpage (< lg) */
+@media (max-width: 1023px) {
+  html,
+  body,
+  button,
+  input,
+  select,
+  textarea,
+  .font-mono,
+  code,
+  kbd,
+  samp,
+  pre,
+  svg text,
+  .maplibregl-map {
+    font-family: var(--font-plus-jakarta), 'Plus Jakarta Sans', sans-serif !important;
+  }
 }
 
 /* Base resets & smooth scrolling */

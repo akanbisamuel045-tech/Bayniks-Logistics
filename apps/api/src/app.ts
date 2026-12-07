@@ -1,6 +1,7 @@
 import express, { Express, Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 import crypto from 'crypto';
+import path from 'path';
 import { authRouter } from './routes/auth.routes';
 import { riderRouter, fleetRouter } from './routes/rider.routes';
 import { adminRouter } from './routes/admin.routes';
@@ -10,8 +11,12 @@ import { walletRouter, webhookRouter } from './routes/wallet.routes';
 import { telemetryRouter } from './routes/telemetry.routes';
 import { dispatchRouter } from './routes/dispatch.routes';
 import { vendorRouter } from './routes/vendor.routes';
-import { payoutRouter } from './routes/payout.routes';
+import { payoutRouter, fleetSplitRouter } from './routes/payout.routes';
+import { uploadRouter } from './routes/upload.routes';
+import { notificationRouter } from './routes/notification.routes';
+import { userRouter } from './routes/user.routes';
 import { healthRouter } from './routes/health.routes';
+import { sanitizeNoSqlInputs } from './middleware/sanitize.middleware';
 import { checkMongoHealth } from './config/db';
 import { checkRedisHealth } from './config/redis';
 
@@ -42,6 +47,7 @@ export function createApp(): Express {
     })
   );
   app.use(express.urlencoded({ extended: true, limit: '1mb' }));
+  app.use(sanitizeNoSqlInputs);
 
 
   // Mount Health Probes (Live & Deep Readiness)
@@ -65,6 +71,7 @@ export function createApp(): Express {
   app.use('/api/v1/auth', authRouter);
   app.use('/api/v1/riders', riderRouter);
   app.use('/api/v1/fleet', fleetRouter);
+  app.use('/api/v1/fleet', fleetSplitRouter);
   app.use('/api/v1/admin', adminRouter);
   app.use('/api/v1/maps', mapsRouter);
   app.use('/api/v1/pricing', pricingRouter);
@@ -76,6 +83,13 @@ export function createApp(): Express {
   app.use('/api/v1/telemetry', telemetryRouter);
   app.use('/api/v1/dispatch', dispatchRouter);
   app.use('/api/v1/vendor', vendorRouter);
+  app.use('/api/v1/uploads', uploadRouter);
+  app.use('/api/v1/notifications', notificationRouter);
+  app.use('/api/v1/users', userRouter);
+
+  if (process.env.NODE_ENV !== 'production' || process.env.ALLOW_LOCAL_STORAGE_FALLBACK) {
+    app.use('/uploads', express.static(path.resolve(process.cwd(), 'uploads')));
+  }
 
   // 404 Handler
   app.use((_req: Request, res: Response): void => {

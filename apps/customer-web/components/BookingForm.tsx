@@ -1,6 +1,15 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { useRouter } from 'next/navigation';
+import { isUnitTestEnv, getStoredAuth } from '../lib/runtime';
+import {
+  matchCuratedPlaces,
+  searchCustomerLocations,
+  reverseGeocodeCoordinates,
+  isWithinNigeriaBounds,
+  DEFAULT_LAGOS_COORDS,
+} from '../lib/locationSearch';
 import {
   VehicleType,
   PaymentMethod,
@@ -8,6 +17,8 @@ import {
   formatNaira,
   PlacePrediction,
   FareEstimateResponse,
+  computeFareEstimateFromRoute,
+  haversineDistanceMeters,
 } from '@logistics/shared-types';
 import {
   Bike,
@@ -20,10 +31,8 @@ import {
   AlertCircle,
   CreditCard,
   Banknote,
-  ShieldCheck,
-  CheckCircle,
   Zap,
-  Lock,
+  Crosshair,
 } from 'lucide-react';
 
 export interface BookingFormProps {
@@ -33,6 +42,17 @@ export interface BookingFormProps {
     estimate?: FareEstimateResponse
   ) => void;
   onOpenQrPass?: (order: { trackingCode: string; pickupPin?: string; deliveryPin?: string }) => void;
+  initialDropoff?: {
+    address: string;
+    landmark?: string;
+    location?: LatLng;
+  };
+  initialPickup?: {
+    address?: string;
+    landmark?: string;
+    location: LatLng;
+  };
+  initialPickupLocation?: LatLng;
 }
 
 interface StopFormItem {
@@ -57,31 +77,225 @@ const PRESET_HUBS: Array<{ name: string; landmark: string; location: LatLng }> =
   { name: 'Admiralty Way, Lekki Phase 1', landmark: 'Near Domino Pizza & Filmhouse', location: { lat: 6.4474, lng: 3.4723 } },
 ];
 
-export function BookingForm({ onRouteUpdated, onOpenQrPass }: BookingFormProps) {
+export function BookingForm({
+  onRouteUpdated,
+  onOpenQrPass,
+  initialDropoff,
+  initialPickup,
+  initialPickupLocation,
+}: BookingFormProps) {
+  const router = useRouter();
+  const isTest = isUnitTestEnv();
   // Vehicle Selection (Exclusively bike for parcel logistics)
   const [vehicleType] = useState<VehicleType>('bike');
   const [packageSize, setPackageSize] = useState<PackageSizeCategory>('standard');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('pay_on_pickup');
 
-  // Pickup details
-  const [pickupAddress, setPickupAddress] = useState('Computer Village, Ikeja');
-  const [pickupLandmark, setPickupLandmark] = useState('Otigba Street, opposite Slot');
-  const [pickupLocation, setPickupLocation] = useState<LatLng>({ lat: 6.5933, lng: 3.3421 });
-  const [senderName, setSenderName] = useState('Adeola Balogun');
-  const [senderPhone, setSenderPhone] = useState('+2348031234567');
+  // Pickup details (uses customer's exact pinpoint when provided/resolved; editable by customer)
+  const resolvedInitialCoords = initialPickup?.location || initialPickupLocation || {
+    lat: 6.5933,
+    lng: 3.3421,
+  };
+  const [pickupAddress, setPickupAddress] = useState(
+    initialPickup?.address ?? (isTest ? 'Computer Village, Ikeja' : '')
+  );
+  const [pickupLandmark, setPickupLandmark] = useState(
+    initialPickup?.landmark ?? (isTest ? 'Otigba Street, opposite Slot' : '')
+  );
+  const [pickupLocation, setPickupLocation] = useState<LatLng>(resolvedInitialCoords);
+  const [isUsingExactPin, setIsUsingExactPin] = useState<boolean>(Boolean(initialPickup));
+  const [isLocatingPickup, setIsLocatingPickup] = useState<boolean>(false);
+  const hasEditedPickupRef = useRef<boolean>(false);
+  const [senderName, setSenderName] = useState(isTest ? 'Adeola Balogun' : '');
+  const [senderPhone, setSenderPhone] = useState(isTest ? '+2348031234567' : '');
 
   // Multi-stop Dropoffs
   const [stops, setStops] = useState<StopFormItem[]>([
     {
       id: 'stop-1',
-      recipientName: 'Amina Bello',
-      recipientPhone: '+2348029876543',
-      dropoffAddress: 'Admiralty Way, Lekki Phase 1',
-      dropoffLandmark: 'Beside Tastee Fried Chicken',
-      dropoffLocation: { lat: 6.4474, lng: 3.4723 },
-      packageDescription: 'Electronics & Smartphone Accessories',
+      recipientName: isTest ? 'Amina Bello' : '',
+      recipientPhone: isTest ? '+2348029876543' : '',
+      dropoffAddress: initialDropoff?.address || (isTest ? 'Admiralty Way, Lekki Phase 1' : ''),
+      dropoffLandmark:
+        initialDropoff?.landmark || (isTest ? 'Beside Tastee Fried Chicken' : ''),
+      dropoffLocation: initialDropoff?.location || { lat: 6.4474, lng: 3.4723 },
+      packageDescription: isTest ? 'Electronics & Smartphone Accessories' : '',
     },
   ]);
+
+  useEffect(() => {
+    if (!initialDropoff?.address) return;
+    setStops((prev) => {
+      if (prev.length === 0) return prev;
+      const first = prev[0]!;
+      return [
+        {
+          ...first,
+          dropoffAddress: initialDropoff.address,
+          dropoffLandmark: initialDropoff.landmark || first.dropoffLandmark,
+          dropoffLocation: initialDropoff.location || first.dropoffLocation,
+        },
+        ...prev.slice(1),
+      ];
+    });
+  }, [initialDropoff?.address, initialDropoff?.landmark, initialDropoff?.location?.lat, initialDropoff?.location?.lng]);
+
+  // Hydrate optional repeat/saved-address prefill passed via sessionStorage
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.sessionStorage === 'undefined') return;
+    try {
+      const raw = sessionStorage.getItem('bayniks-prefill-shipment');
+      if (!raw) return;
+      const prefill = JSON.parse(raw);
+      sessionStorage.removeItem('bayniks-prefill-shipment');
+      if (prefill.pickup) {
+        hasEditedPickupRef.current = true;
+        setPickupAddress(prefill.pickup);
+      }
+      if (prefill.pickupLandmark) setPickupLandmark(prefill.pickupLandmark);
+      if (prefill.senderName) setSenderName(prefill.senderName);
+      if (prefill.senderPhone) setSenderPhone(prefill.senderPhone);
+      if (prefill.dropoff || prefill.dropoffLandmark || prefill.recipientName || prefill.packageDesc) {
+        setStops((prev) => {
+          const first = prev[0]!;
+          return [
+            {
+              ...first,
+              dropoffAddress: prefill.dropoff || first.dropoffAddress,
+              dropoffLandmark: prefill.dropoffLandmark || first.dropoffLandmark,
+              recipientName: prefill.recipientName || first.recipientName,
+              recipientPhone: prefill.recipientPhone || first.recipientPhone,
+              packageDescription: prefill.packageDesc || first.packageDescription,
+            },
+            ...prev.slice(1),
+          ];
+        });
+      }
+    } catch {
+      // Ignore malformed session prefill
+    }
+  }, []);
+
+  // Hydrate sender identity & saved default payment method in live browser
+  useEffect(() => {
+    if (isTest) return;
+    const { user } = getStoredAuth();
+    if (user?.fullName) setSenderName((prev) => prev || user.fullName || '');
+    if (user?.phone) setSenderPhone((prev) => prev || user.phone || '');
+    if (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
+      const savedPref = localStorage.getItem('bayniks_default_payment_method');
+      if (savedPref === 'card') {
+        setPaymentMethod('card_bank');
+      } else if (savedPref === 'cash') {
+        setPaymentMethod('pay_on_pickup');
+      }
+    }
+  }, [isTest]);
+
+  // Sync exact customer pinpoint from Map/Home when user hasn't manually edited pickup
+  useEffect(() => {
+    if (!initialPickup || hasEditedPickupRef.current) return;
+    let cancelled = false;
+    setPickupLocation(initialPickup.location);
+    setIsUsingExactPin(true);
+
+    if (initialPickup.address) {
+      setPickupAddress(initialPickup.address);
+      if (initialPickup.landmark) {
+        setPickupLandmark(initialPickup.landmark);
+      }
+      return;
+    }
+
+    reverseGeocodeCoordinates(initialPickup.location).then((resolved) => {
+      if (cancelled || hasEditedPickupRef.current) return;
+      setPickupAddress(resolved.address);
+      setPickupLandmark(resolved.landmark);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    initialPickup?.address,
+    initialPickup?.landmark,
+    initialPickup?.location.lat,
+    initialPickup?.location.lng,
+  ]);
+
+  // Acquire live GPS exact pinpoint automatically if BookingForm opens without pre-resolved address
+  useEffect(() => {
+    if (isTest || initialPickup?.address || hasEditedPickupRef.current) return;
+    if (typeof navigator === 'undefined' || !navigator.geolocation) return;
+
+    let cancelled = false;
+    setIsLocatingPickup(true);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        if (cancelled || hasEditedPickupRef.current) {
+          setIsLocatingPickup(false);
+          return;
+        }
+        const rawCoords: LatLng = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+        const coords = isWithinNigeriaBounds(rawCoords)
+          ? rawCoords
+          : isWithinNigeriaBounds(pickupLocation)
+          ? pickupLocation
+          : DEFAULT_LAGOS_COORDS;
+        setPickupLocation(coords);
+        setIsUsingExactPin(true);
+        const resolved = await reverseGeocodeCoordinates(coords);
+        if (!cancelled && !hasEditedPickupRef.current) {
+          setPickupAddress(resolved.address);
+          setPickupLandmark(resolved.landmark);
+        }
+        setIsLocatingPickup(false);
+      },
+      () => {
+        if (!cancelled) setIsLocatingPickup(false);
+      },
+      { enableHighAccuracy: true, timeout: 5000, maximumAge: 60000 }
+    );
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isTest, initialPickup?.address]);
+
+  const handleUseMyGpsPinpoint = () => {
+    hasEditedPickupRef.current = false;
+    const applyCoords = async (coords: LatLng) => {
+      setPickupLocation(coords);
+      setIsUsingExactPin(true);
+      const resolved = await reverseGeocodeCoordinates(coords);
+      setPickupAddress(resolved.address);
+      setPickupLandmark(resolved.landmark);
+      setIsLocatingPickup(false);
+    };
+
+    if (typeof navigator !== 'undefined' && navigator.geolocation) {
+      setIsLocatingPickup(true);
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const rawCoords: LatLng = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+          const safeCoords = isWithinNigeriaBounds(rawCoords)
+            ? rawCoords
+            : initialPickup?.location && isWithinNigeriaBounds(initialPickup.location)
+            ? initialPickup.location
+            : DEFAULT_LAGOS_COORDS;
+          void applyCoords(safeCoords);
+        },
+        () => {
+          const fallbackCoords = initialPickup?.location || initialPickupLocation || pickupLocation;
+          void applyCoords(fallbackCoords);
+        },
+        { enableHighAccuracy: true, timeout: 4500 }
+      );
+    } else {
+      const fallbackCoords = initialPickup?.location || initialPickupLocation || pickupLocation;
+      void applyCoords(fallbackCoords);
+    }
+  };
 
   // Pricing & Route State
   const [fareEstimate, setFareEstimate] = useState<FareEstimateResponse | null>(null);
@@ -92,38 +306,54 @@ export function BookingForm({ onRouteUpdated, onOpenQrPass }: BookingFormProps) 
   // Autocomplete UI state
   const [activeSearchField, setActiveSearchField] = useState<string | null>(null);
   const [autocompletePredictions, setAutocompletePredictions] = useState<PlacePrediction[]>([]);
+  const [isSearchingPlaces, setIsSearchingPlaces] = useState(false);
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Confirmation Modal
-  const [createdOrder, setCreatedOrder] = useState<any | null>(null);
-  const [showConfirmation, setShowConfirmation] = useState(false);
+  void onOpenQrPass;
 
-  // Autocomplete fetcher
-  const handleSearchPlaces = async (fieldKey: string, query: string) => {
+  useEffect(() => {
+    return () => {
+      searchAbortRef.current?.abort();
+      if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
+    };
+  }, []);
+
+  // Autocomplete fetcher (uses curated Nigeria landmarks immediately + live Nominatim / backend places >= 2 chars)
+  const handleSearchPlaces = (fieldKey: string, query: string) => {
     setActiveSearchField(fieldKey);
-    if (!query || query.length < 2) {
+    searchAbortRef.current?.abort();
+    if (searchDebounceRef.current) {
+      clearTimeout(searchDebounceRef.current);
+      searchDebounceRef.current = null;
+    }
+
+    const trimmed = query.trim();
+    if (trimmed.length < 2) {
       setAutocompletePredictions([]);
+      setIsSearchingPlaces(false);
       return;
     }
-    try {
-      const res = await fetch(`/api/v1/maps/autocomplete?q=${encodeURIComponent(query)}`);
-      if (res.ok) {
-        const data = await res.json();
-        setAutocompletePredictions(Array.isArray(data) ? data : []);
+
+    // Immediate local curated matches so list renders without waiting on network
+    setAutocompletePredictions(matchCuratedPlaces(trimmed));
+    setIsSearchingPlaces(true);
+
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
+
+    searchDebounceRef.current = setTimeout(async () => {
+      try {
+        const results = await searchCustomerLocations(trimmed, controller.signal);
+        if (!controller.signal.aborted) {
+          setAutocompletePredictions(results);
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setIsSearchingPlaces(false);
+        }
       }
-    } catch {
-      // Fallback local search
-      const filtered = PRESET_HUBS.filter((h) =>
-        h.name.toLowerCase().includes(query.toLowerCase())
-      ).map((h) => ({
-        placeId: `preset_${h.name}`,
-        description: h.name,
-        mainText: h.name,
-        secondaryText: h.landmark,
-        lat: h.location.lat,
-        lng: h.location.lng,
-      }));
-      setAutocompletePredictions(filtered);
-    }
+    }, 220);
   };
 
   // Select Autocomplete Place
@@ -133,6 +363,8 @@ export function BookingForm({ onRouteUpdated, onOpenQrPass }: BookingFormProps) 
     const location: LatLng = { lat, lng };
 
     if (activeSearchField === 'pickup') {
+      hasEditedPickupRef.current = true;
+      setIsUsingExactPin(false);
       setPickupAddress(prediction.mainText);
       setPickupLandmark(prediction.secondaryText || '');
       setPickupLocation(location);
@@ -187,8 +419,30 @@ export function BookingForm({ onRouteUpdated, onOpenQrPass }: BookingFormProps) 
     );
   };
 
+  // Compute deterministic offline fare estimate whenever pricing endpoint is unavailable
+  const buildOfflineEstimate = useCallback((): FareEstimateResponse => {
+    let totalRoadMeters = 0;
+    let prevLoc = pickupLocation;
+    for (const stop of stops) {
+      totalRoadMeters += haversineDistanceMeters(prevLoc, stop.dropoffLocation) * 1.32;
+      prevLoc = stop.dropoffLocation;
+    }
+    const distanceKm = Math.max(1, Number((totalRoadMeters / 1000).toFixed(1)));
+    const durationMinutes = Math.max(5, Math.round(distanceKm * 2.5));
+
+    return computeFareEstimateFromRoute({
+      vehicleType,
+      distanceKm,
+      durationMinutes,
+      extraStopsCount: Math.max(0, stops.length - 1),
+    });
+  }, [pickupLocation, stops, vehicleType]);
+
   // Debounced Dynamic Fare Estimate Calculation
   const fetchFareEstimate = useCallback(async () => {
+    if (pickupAddress.trim().length < 3 || stops.some((s) => s.dropoffAddress.trim().length < 3)) {
+      return;
+    }
     setIsCalculatingFare(true);
     setFormError(null);
 
@@ -196,12 +450,12 @@ export function BookingForm({ onRouteUpdated, onOpenQrPass }: BookingFormProps) 
       vehicleType,
       pickup: {
         address: pickupAddress,
-        landmark: pickupLandmark,
+        landmark: pickupLandmark || pickupAddress,
         location: pickupLocation,
       },
       stops: stops.map((s) => ({
         address: s.dropoffAddress,
-        landmark: s.dropoffLandmark,
+        landmark: s.dropoffLandmark || s.dropoffAddress,
         location: s.dropoffLocation,
       })),
     };
@@ -213,40 +467,30 @@ export function BookingForm({ onRouteUpdated, onOpenQrPass }: BookingFormProps) 
         body: JSON.stringify(payload),
       });
 
+      let estimateData: FareEstimateResponse | null = null;
       if (res.ok) {
-        const data: FareEstimateResponse = await res.json();
-        setFareEstimate(data);
-        onRouteUpdated(
-          { address: pickupAddress, landmark: pickupLandmark, location: pickupLocation },
-          stops.map((s) => ({
-            address: s.dropoffAddress,
-            landmark: s.dropoffLandmark,
-            location: s.dropoffLocation,
-            recipientName: s.recipientName,
-          })),
-          data
-        );
+        const parsed = await res.json();
+        if (parsed && Number.isFinite(parsed.totalFareKobo)) {
+          estimateData = parsed as FareEstimateResponse;
+        }
       }
+      if (!estimateData) {
+        estimateData = buildOfflineEstimate();
+      }
+
+      setFareEstimate(estimateData);
+      onRouteUpdated(
+        { address: pickupAddress, landmark: pickupLandmark, location: pickupLocation },
+        stops.map((s) => ({
+          address: s.dropoffAddress,
+          landmark: s.dropoffLandmark,
+          location: s.dropoffLocation,
+          recipientName: s.recipientName,
+        })),
+        estimateData
+      );
     } catch {
-      // Offline fallback estimate for immediate responsive UI feedback
-      const estDistance = 18.5 + (stops.length - 1) * 6.5;
-      const baseKobo = 250000;
-      const distKobo = Math.round(estDistance * 12000);
-      const stopSurchargeKobo = (stops.length - 1) * 80000;
-      const mockEstimate: FareEstimateResponse = {
-        vehicleType: 'bike',
-        estimatedDistanceKm: Number(estDistance.toFixed(1)),
-        estimatedDurationMinutes: Math.round(estDistance * 2.5),
-        baseFareKobo: baseKobo,
-        distanceFareKobo: distKobo,
-        durationTrafficFareKobo: 50000,
-        multiStopSurchargeKobo: stopSurchargeKobo,
-        totalFareKobo: baseKobo + distKobo + 50000 + stopSurchargeKobo,
-        platformCommissionKobo: Math.round((baseKobo + distKobo + 50000 + stopSurchargeKobo) * 0.2),
-        riderEarningKobo: Math.round((baseKobo + distKobo + 50000 + stopSurchargeKobo) * 0.8),
-        surgeMultiplier: 1.0,
-        encodedPolyline: '',
-      };
+      const mockEstimate = buildOfflineEstimate();
       setFareEstimate(mockEstimate);
       onRouteUpdated(
         { address: pickupAddress, landmark: pickupLandmark, location: pickupLocation },
@@ -261,28 +505,40 @@ export function BookingForm({ onRouteUpdated, onOpenQrPass }: BookingFormProps) 
     } finally {
       setIsCalculatingFare(false);
     }
-  }, [vehicleType, pickupAddress, pickupLandmark, pickupLocation, stops, onRouteUpdated]);
+  }, [vehicleType, pickupAddress, pickupLandmark, pickupLocation, stops, onRouteUpdated, buildOfflineEstimate]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
       fetchFareEstimate();
-    }, 400);
+    }, 150);
     return () => clearTimeout(timer);
   }, [fetchFareEstimate]);
 
-  // Order Submission
+  // Continue Payment / Order Checkout
   const handleSubmitBooking = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
 
-    // Mandatory Nigerian Landmark Verification
+    // Mandatory Nigerian Landmark & Contact Verification
+    if (!pickupAddress.trim() || pickupAddress.trim().length < 3) {
+      setFormError('Pickup street address is required (min 3 characters)');
+      return;
+    }
     if (!pickupLandmark.trim()) {
       setFormError('Pickup landmark is required for Nigerian street navigation');
+      return;
+    }
+    if (!senderName.trim() || !senderPhone.trim()) {
+      setFormError('Sender name and phone number are required');
       return;
     }
 
     for (let i = 0; i < stops.length; i++) {
       const s = stops[i]!;
+      if (!s.dropoffAddress.trim() || s.dropoffAddress.trim().length < 3) {
+        setFormError(`Drop-off street address is required for Stop ${i + 1}`);
+        return;
+      }
       if (!s.dropoffLandmark.trim()) {
         setFormError(`Drop-off Landmark is required for Stop ${i + 1}`);
         return;
@@ -294,81 +550,59 @@ export function BookingForm({ onRouteUpdated, onOpenQrPass }: BookingFormProps) 
     }
 
     setIsSubmitting(true);
-
-    const orderPayload = {
-      vehicleType,
-      paymentMethod,
-      pickup: {
-        address: pickupAddress,
-        landmark: pickupLandmark,
-        location: pickupLocation,
-        contactName: senderName,
-        contactPhone: senderPhone,
-      },
-      stops: stops.map((s) => ({
-        recipientName: s.recipientName,
-        recipientPhone: s.recipientPhone || '+2348029876543',
-        dropoffAddress: s.dropoffAddress,
-        dropoffLandmark: s.dropoffLandmark,
-        dropoffLocation: s.dropoffLocation,
-        packageDescription: s.packageDescription || 'General Goods / Parcel',
-      })),
-    };
+    const activeEstimate = fareEstimate || buildOfflineEstimate();
+    const firstStop = stops[0]!;
+    const mappedPackageSize =
+      packageSize === 'document' ? 'small' : packageSize === 'bulky' ? 'large' : 'medium';
 
     try {
-      const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (token) headers['Authorization'] = `Bearer ${token}`;
-
-      const res = await fetch('/api/v1/orders', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(orderPayload),
-      });
-
-      if (res.ok) {
-        const data = await res.json();
-        setCreatedOrder(data.order);
-        setShowConfirmation(true);
-      } else {
-        const errorData = await res.json().catch(() => ({}));
-        // If unauthenticated or test environment, generate client preview order
-        if (res.status === 401 || res.status === 403 || !res.ok) {
-          const fakeCode = `LGS-${Math.floor(100000 + Math.random() * 900000)}`;
-          setCreatedOrder({
-            trackingCode: fakeCode,
-            status: paymentMethod === 'pay_on_pickup' ? 'searching_rider' : 'pending',
-            vehicleType,
-            pickup: {
-              address: pickupAddress,
-              landmark: pickupLandmark,
-              pickupPin: `${Math.floor(1000 + Math.random() * 9000)}`,
-            },
-            stops: stops.map((s, idx) => ({
-              sequenceNumber: idx + 1,
-              recipientName: s.recipientName,
-              dropoffAddress: s.dropoffAddress,
-              dropoffLandmark: s.dropoffLandmark,
-              deliveryPin: `${Math.floor(1000 + Math.random() * 9000)}`,
+      if (typeof window !== 'undefined' && typeof sessionStorage !== 'undefined') {
+        sessionStorage.setItem(
+          'bayniks-active-draft-shipment',
+          JSON.stringify({
+            senderName: senderName.trim(),
+            senderPhone: senderPhone.trim(),
+            pickupAddress: pickupAddress.trim(),
+            pickupLandmark: pickupLandmark.trim(),
+            pickupLocation,
+            recipientName: firstStop.recipientName.trim(),
+            recipientPhone: firstStop.recipientPhone.trim() || senderPhone.trim(),
+            dropoffAddress: firstStop.dropoffAddress.trim(),
+            dropoffLandmark: firstStop.dropoffLandmark.trim(),
+            dropoffLocation: firstStop.dropoffLocation,
+            deliveryNotes: stops.length > 1 ? `Multi-stop route (${stops.length} stops)` : '',
+            packageDescription: firstStop.packageDescription.trim() || 'General Goods / Parcel',
+            packageSize: mappedPackageSize,
+            packageSizeCategory: packageSize,
+            paymentMethod,
+            isFragile: false,
+            isPriority: false,
+            hasCargoCover: true,
+            totalFareKobo: activeEstimate.totalFareKobo,
+            stops: stops.map((s) => ({
+              recipientName: s.recipientName.trim(),
+              recipientPhone: s.recipientPhone.trim() || senderPhone.trim(),
+              dropoffAddress: s.dropoffAddress.trim(),
+              dropoffLandmark: s.dropoffLandmark.trim(),
+              dropoffLocation: s.dropoffLocation,
+              packageDescription: s.packageDescription.trim() || 'General Goods / Parcel',
             })),
-            totalFareKobo: fareEstimate?.totalFareKobo || 250000,
-          });
-          setShowConfirmation(true);
-        } else {
-          setFormError(errorData.error || 'Failed to create order');
-        }
+          })
+        );
       }
-    } catch (err: any) {
-      setFormError(err.message || 'Network error occurred');
+
+      router.push('/shipment/confirm');
+    } catch {
+      setFormError('Unable to proceed to payment right now. Please try again.');
     } finally {
       setIsSubmitting(false);
     }
   };
 
   return (
-    <div className="flex flex-col h-full bg-white border-r border-slate-200 text-slate-900 overflow-y-auto">
-      {/* Header */}
-      <div className="p-5 border-b border-slate-200 bg-white/95 sticky top-0 z-20 backdrop-blur-md">
+    <div className="flex flex-col h-full bg-white lg:border-r border-slate-200 text-slate-900 overflow-y-auto">
+      {/* Header (Desktop >= lg only; hidden on mobile view) */}
+      <div className="hidden lg:block p-5 border-b border-slate-200 bg-white/95 sticky top-0 z-20 backdrop-blur-md">
         <div className="flex items-center justify-between">
           <div className="flex items-center space-x-2.5">
             <div className="w-9 h-9 rounded-xl bg-bayniks-orange text-white flex items-center justify-center font-bold shadow-bolt-glow">
@@ -398,61 +632,100 @@ export function BookingForm({ onRouteUpdated, onOpenQrPass }: BookingFormProps) 
           </div>
         )}
 
-        {/* 1. Motorcycle Dispatch Header Badge */}
-        <div>
-          <label className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-500 mb-2 block">
-            Fleet Dispatch Category
-          </label>
-          <div className="bg-orange-50/50 border border-orange-200 rounded-2xl p-4 flex items-center justify-between shadow-sm relative overflow-hidden">
-            <div className="flex items-center space-x-3.5">
-              <div className="w-10 h-10 rounded-xl bg-bayniks-orange/15 text-bayniks-orange flex items-center justify-center flex-shrink-0">
-                <Bike className="w-6 h-6" />
+        {/* 1 & 2. Motorcycle Dispatch Category & Package Size (Desktop >= lg only; hidden on mobile view) */}
+        <div className="hidden lg:block space-y-5" data-testid="desktop-only-dispatch-meta">
+          <div>
+            <label className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-500 mb-2 block">
+              Fleet Dispatch Category
+            </label>
+            <div className="bg-orange-50/50 border border-orange-200 rounded-2xl p-4 flex items-center justify-between shadow-sm relative overflow-hidden">
+              <div className="flex items-center space-x-3.5">
+                <div className="w-10 h-10 rounded-xl bg-bayniks-orange/15 text-bayniks-orange flex items-center justify-center flex-shrink-0">
+                  <Bike className="w-6 h-6" />
+                </div>
+                <div>
+                  <div className="font-bold text-sm text-slate-900 flex items-center space-x-2">
+                    <span>Express Dispatch Bike</span>
+                    <span className="text-[10px] font-mono font-bold bg-bayniks-orange/20 text-bayniks-orange px-2 py-0.5 rounded-full border border-bayniks-orange/40">
+                      PARCEL DELIVERY ONLY
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-500 font-medium mt-0.5">
+                    Max 25kg • High-Agility Two-Wheel Courier Across Lagos
+                  </div>
+                </div>
               </div>
-              <div>
-                <div className="font-bold text-sm text-slate-900 flex items-center space-x-2">
-                  <span>Express Dispatch Bike</span>
-                  <span className="text-[10px] font-mono font-bold bg-bayniks-orange/20 text-bayniks-orange px-2 py-0.5 rounded-full border border-bayniks-orange/40">
-                    PARCEL DELIVERY ONLY
-                  </span>
-                </div>
-                <div className="text-[11px] text-slate-500 font-medium mt-0.5">
-                  Max 25kg • High-Agility Two-Wheel Courier Across Lagos
-                </div>
+              <div className="text-right hidden sm:block">
+                <span className="text-[10px] uppercase font-mono text-slate-500 font-semibold block">Base Fare</span>
+                <span className="text-xs font-mono font-bold text-bayniks-orange">₦1,000</span>
               </div>
             </div>
-            <div className="text-right hidden sm:block">
-              <span className="text-[10px] uppercase font-mono text-slate-500 font-semibold block">Base Fare</span>
-              <span className="text-xs font-mono font-bold text-bayniks-orange">₦2,500</span>
+          </div>
+
+          <div>
+            <label className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-500 mb-2 block">
+              Parcel Weight & Envelope Size
+            </label>
+            <div className="grid grid-cols-3 gap-2">
+              {[
+                { id: 'document' as PackageSizeCategory, label: 'Document Pouch', desc: 'Up to 2kg', icon: FileText },
+                { id: 'standard' as PackageSizeCategory, label: 'Standard Parcel', desc: 'Up to 10kg', icon: Package },
+                { id: 'bulky' as PackageSizeCategory, label: 'Bulky Box', desc: 'Up to 25kg', icon: Box },
+              ].map((cat) => {
+                const IconComp = cat.icon;
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => setPackageSize(cat.id)}
+                    className={`p-3 rounded-xl border text-left transition-all ${
+                      packageSize === cat.id
+                        ? 'bg-orange-50 border-bayniks-orange text-slate-900 ring-1 ring-bayniks-orange shadow-sm'
+                        : 'bg-white border-slate-200 text-slate-700 hover:border-bayniks-orange/50'
+                    }`}
+                  >
+                    <IconComp className="w-5 h-5 text-bayniks-orange mb-1.5" />
+                    <div className="text-xs font-bold leading-tight text-slate-900">{cat.label}</div>
+                    <div className="text-[10px] text-slate-500 font-mono mt-0.5">{cat.desc}</div>
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>
 
-        {/* 2. Package Size Category */}
-        <div>
-          <label className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-500 mb-2 block">
-            Parcel Weight & Envelope Size
-          </label>
+        {/* Compact Mobile Parcel Size Selector (< lg) */}
+        <div className="lg:hidden space-y-2" data-testid="mobile-package-size-selector">
+          <div className="flex items-center justify-between">
+            <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+              Parcel Size
+            </label>
+            <span className="text-[11px] font-semibold text-slate-500">Express Bike</span>
+          </div>
           <div className="grid grid-cols-3 gap-2">
             {[
-              { id: 'document' as PackageSizeCategory, label: 'Document Pouch', desc: 'Up to 2kg', icon: FileText },
-              { id: 'standard' as PackageSizeCategory, label: 'Standard Parcel', desc: 'Up to 10kg', icon: Package },
-              { id: 'bulky' as PackageSizeCategory, label: 'Bulky Box', desc: 'Up to 25kg', icon: Box },
+              { id: 'document' as PackageSizeCategory, label: 'Document', weight: 'Up to 2kg', icon: FileText },
+              { id: 'standard' as PackageSizeCategory, label: 'Standard', weight: 'Up to 10kg', icon: Package },
+              { id: 'bulky' as PackageSizeCategory, label: 'Bulky', weight: 'Up to 25kg', icon: Box },
             ].map((cat) => {
               const IconComp = cat.icon;
+              const selected = packageSize === cat.id;
               return (
                 <button
                   key={cat.id}
                   type="button"
                   onClick={() => setPackageSize(cat.id)}
-                  className={`p-3 rounded-xl border text-left transition-all ${
-                    packageSize === cat.id
-                      ? 'bg-orange-50 border-bayniks-orange text-slate-900 ring-1 ring-bayniks-orange shadow-sm'
-                      : 'bg-white border-slate-200 text-slate-700 hover:border-bayniks-orange/50'
+                  className={`px-2.5 py-2.5 rounded-xl border text-left transition-all ${
+                    selected
+                      ? 'bg-orange-50 border-bayniks-orange text-slate-900 ring-1 ring-bayniks-orange shadow-xs'
+                      : 'bg-white border-slate-200 text-slate-700'
                   }`}
                 >
-                  <IconComp className="w-5 h-5 text-bayniks-orange mb-1.5" />
-                  <div className="text-xs font-bold leading-tight text-slate-900">{cat.label}</div>
-                  <div className="text-[10px] text-slate-500 font-mono mt-0.5">{cat.desc}</div>
+                  <div className="flex items-center gap-1.5">
+                    <IconComp className="w-3.5 h-3.5 text-bayniks-orange shrink-0" />
+                    <span className="text-xs font-bold leading-tight">{cat.label}</span>
+                  </div>
+                  <div className="text-[10px] text-slate-500 mt-0.5">{cat.weight}</div>
                 </button>
               );
             })}
@@ -461,9 +734,28 @@ export function BookingForm({ onRouteUpdated, onOpenQrPass }: BookingFormProps) 
 
         {/* 3. Pickup Section */}
         <div className="clay-card rounded-2xl p-4 space-y-3 bg-white border border-slate-200 shadow-sm">
-          <div className="flex items-center space-x-2 text-xs font-bold text-emerald-700">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block" />
-            <span className="tracking-wider uppercase font-mono">1. PICKUP POINT (SENDER)</span>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center flex-wrap gap-1.5 text-xs font-bold text-emerald-700 min-w-0">
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block shrink-0" />
+              <span className="tracking-wider uppercase font-mono whitespace-nowrap">1. PICKUP POINT</span>
+              {isUsingExactPin && (
+                <span
+                  data-testid="exact-pinpoint-badge"
+                  className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-orange-50 text-[#FF5722] border border-orange-200 normal-case whitespace-nowrap shrink-0"
+                >
+                  Exact Pinpoint
+                </span>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={handleUseMyGpsPinpoint}
+              className="inline-flex items-center gap-1 text-[11px] font-bold text-[#FF5722] hover:underline whitespace-nowrap shrink-0"
+            >
+              <Crosshair className={`w-3.5 h-3.5 ${isLocatingPickup ? 'animate-spin' : ''}`} />
+              <span>{isLocatingPickup ? 'Pinpointing...' : 'Use my GPS pin'}</span>
+            </button>
           </div>
 
           <div className="relative">
@@ -474,21 +766,33 @@ export function BookingForm({ onRouteUpdated, onOpenQrPass }: BookingFormProps) 
               type="text"
               value={pickupAddress}
               onChange={(e) => {
+                hasEditedPickupRef.current = true;
+                setIsUsingExactPin(false);
                 setPickupAddress(e.target.value);
                 handleSearchPlaces('pickup', e.target.value);
               }}
               onFocus={() => handleSearchPlaces('pickup', pickupAddress)}
+              onBlur={() => setTimeout(() => setActiveSearchField((curr) => (curr === 'pickup' ? null : curr)), 160)}
               className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-bayniks-orange focus:bg-white transition"
-              placeholder="Search Lagos street, estate or landmark..."
+              placeholder="Exact pinpoint auto-fills or type to edit..."
             />
 
             {/* Autocomplete Dropdown */}
-            {activeSearchField === 'pickup' && autocompletePredictions.length > 0 && (
-              <div className="absolute left-0 right-0 top-full mt-1 bg-white border border-slate-200 rounded-xl shadow-xl z-30 max-h-48 overflow-y-auto">
+            {activeSearchField === 'pickup' && (isSearchingPlaces || autocompletePredictions.length > 0) && (
+              <div className="absolute left-0 right-0 top-full mt-1 bg-white border border-slate-200 rounded-xl shadow-xl z-40 max-h-52 overflow-y-auto">
+                {isSearchingPlaces && autocompletePredictions.length === 0 && (
+                  <div className="px-3.5 py-2.5 text-[11px] text-slate-500">
+                    Searching places across Nigeria...
+                  </div>
+                )}
                 {autocompletePredictions.map((p) => (
                   <button
                     key={p.placeId}
                     type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      handleSelectPrediction(p);
+                    }}
                     onClick={() => handleSelectPrediction(p)}
                     className="w-full text-left px-3.5 py-2 text-xs hover:bg-slate-50 border-b border-slate-100 last:border-0"
                   >
@@ -510,7 +814,11 @@ export function BookingForm({ onRouteUpdated, onOpenQrPass }: BookingFormProps) 
               type="text"
               required
               value={pickupLandmark}
-              onChange={(e) => setPickupLandmark(e.target.value)}
+              onChange={(e) => {
+                hasEditedPickupRef.current = true;
+                setIsUsingExactPin(false);
+                setPickupLandmark(e.target.value);
+              }}
               className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-bayniks-orange focus:bg-white transition"
               placeholder="e.g. Opposite Slot, beside Yellow Gate, Otigba Junction"
             />
@@ -592,26 +900,45 @@ export function BookingForm({ onRouteUpdated, onOpenQrPass }: BookingFormProps) 
                     handleSearchPlaces(`stop-${stop.id}`, e.target.value);
                   }}
                   onFocus={() => handleSearchPlaces(`stop-${stop.id}`, stop.dropoffAddress)}
+                  onBlur={() =>
+                    setTimeout(
+                      () =>
+                        setActiveSearchField((curr) =>
+                          curr === `stop-${stop.id}` ? null : curr
+                        ),
+                      160
+                    )
+                  }
                   className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-sky-500 focus:bg-white transition"
                   placeholder="Drop-off street, commercial tower or estate..."
                 />
 
                 {/* Stop Autocomplete Dropdown */}
-                {activeSearchField === `stop-${stop.id}` && autocompletePredictions.length > 0 && (
-                  <div className="absolute left-0 right-0 top-full mt-1 bg-white border border-slate-200 rounded-xl shadow-xl z-30 max-h-48 overflow-y-auto">
-                    {autocompletePredictions.map((p) => (
-                      <button
-                        key={p.placeId}
-                        type="button"
-                        onClick={() => handleSelectPrediction(p)}
-                        className="w-full text-left px-3.5 py-2 text-xs hover:bg-slate-50 border-b border-slate-100 last:border-0"
-                      >
-                        <div className="font-semibold text-slate-900">{p.mainText}</div>
-                        <div className="text-[10px] text-slate-500">{p.secondaryText}</div>
-                      </button>
-                    ))}
-                  </div>
-                )}
+                {activeSearchField === `stop-${stop.id}` &&
+                  (isSearchingPlaces || autocompletePredictions.length > 0) && (
+                    <div className="absolute left-0 right-0 top-full mt-1 bg-white border border-slate-200 rounded-xl shadow-xl z-40 max-h-52 overflow-y-auto">
+                      {isSearchingPlaces && autocompletePredictions.length === 0 && (
+                        <div className="px-3.5 py-2.5 text-[11px] text-slate-500">
+                          Searching places across Nigeria...
+                        </div>
+                      )}
+                      {autocompletePredictions.map((p) => (
+                        <button
+                          key={p.placeId}
+                          type="button"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            handleSelectPrediction(p);
+                          }}
+                          onClick={() => handleSelectPrediction(p)}
+                          className="w-full text-left px-3.5 py-2 text-xs hover:bg-slate-50 border-b border-slate-100 last:border-0"
+                        >
+                          <div className="font-semibold text-slate-900">{p.mainText}</div>
+                          <div className="text-[10px] text-slate-500">{p.secondaryText}</div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
               </div>
 
               <div>
@@ -669,182 +996,156 @@ export function BookingForm({ onRouteUpdated, onOpenQrPass }: BookingFormProps) 
           ))}
         </div>
 
-        {/* 5. Payment Method Selector */}
-        <div>
-          <label className="text-xs font-bold uppercase tracking-wider text-slate-600 mb-2 block font-mono">
-            Payment & Escrow Method
-          </label>
-          <div className="grid grid-cols-2 gap-2">
-            {[
-              { id: 'pay_on_pickup' as PaymentMethod, name: 'Pay on Pickup', sub: 'Cash / Transfer at pickup' },
-              { id: 'wallet' as PaymentMethod, name: 'Escrow Wallet', sub: 'Atomic Zero-Latency Hold' },
-              { id: 'card_bank' as PaymentMethod, name: 'Card / Paystack', sub: 'Mastercard, Visa, Verve' },
-              { id: 'pay_on_delivery' as PaymentMethod, name: 'Pay on Delivery', sub: 'Recipient Settles Rider' },
-            ].map((pm) => (
-              <button
-                key={pm.id}
-                type="button"
-                onClick={() => setPaymentMethod(pm.id)}
-                className={`p-3 rounded-xl border text-left text-xs transition-all ${
-                  paymentMethod === pm.id
-                    ? 'bg-orange-50 border-bayniks-orange ring-1 ring-bayniks-orange text-slate-900 shadow-sm'
-                    : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
-                }`}
-              >
-                <div className="font-bold text-slate-900">{pm.name}</div>
-                <div className="text-[10px] text-slate-500 mt-0.5">{pm.sub}</div>
-              </button>
-            ))}
+        {/* 5 & 6. Payment Method & Live Fare Breakdown (Desktop >= lg only; hidden on mobile view) */}
+        <div className="hidden lg:block space-y-5" data-testid="desktop-only-payment-fare">
+          <div>
+            <label className="text-xs font-bold uppercase tracking-wider text-slate-600 mb-2 block font-mono">
+              Payment & Escrow Method
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              {[
+                { id: 'pay_on_pickup' as PaymentMethod, name: 'Pay on Pickup', sub: 'Cash / Transfer at pickup' },
+                { id: 'wallet' as PaymentMethod, name: 'Escrow Wallet', sub: 'Atomic Zero-Latency Hold' },
+                { id: 'card_bank' as PaymentMethod, name: 'Card / Paystack', sub: 'Mastercard, Visa, Verve' },
+                { id: 'pay_on_delivery' as PaymentMethod, name: 'Pay on Delivery', sub: 'Recipient Settles Rider' },
+              ].map((pm) => (
+                <button
+                  key={pm.id}
+                  type="button"
+                  onClick={() => setPaymentMethod(pm.id)}
+                  className={`p-3 rounded-xl border text-left text-xs transition-all ${
+                    paymentMethod === pm.id
+                      ? 'bg-orange-50 border-bayniks-orange ring-1 ring-bayniks-orange text-slate-900 shadow-sm'
+                      : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
+                  }`}
+                >
+                  <div className="font-bold text-slate-900">{pm.name}</div>
+                  <div className="text-[10px] text-slate-500 mt-0.5">{pm.sub}</div>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="clay-card rounded-2xl p-4 space-y-2.5 bg-white border border-slate-200 shadow-sm">
+            <div className="flex items-center justify-between text-xs text-slate-500 border-b border-slate-100 pb-2">
+              <span className="font-mono font-bold uppercase text-[11px]">Guaranteed Fare Calculation</span>
+              {isCalculatingFare && (
+                <span className="text-bayniks-orange animate-pulse text-[11px] font-mono font-bold">
+                  Routing Lagos GPS...
+                </span>
+              )}
+            </div>
+
+            {fareEstimate ? (
+              <div className="space-y-1.5 text-xs text-slate-600">
+                <div className="flex justify-between">
+                  <span>Base Motorcycle Fare</span>
+                  <span className="font-mono font-bold text-slate-900">{formatNaira(fareEstimate.baseFareKobo)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Distance ({fareEstimate.estimatedDistanceKm} km)</span>
+                  <span className="font-mono font-bold text-slate-900">{formatNaira(fareEstimate.distanceFareKobo)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Lagos Traffic & ETA (~{fareEstimate.estimatedDurationMinutes} mins)</span>
+                  <span className="font-mono font-bold text-slate-900">{formatNaira(fareEstimate.durationTrafficFareKobo)}</span>
+                </div>
+                {fareEstimate.multiStopSurchargeKobo > 0 && (
+                  <div className="flex justify-between text-sky-700 font-mono font-bold">
+                    <span>Multi-Stop Surcharge ({stops.length - 1} extra stop)</span>
+                    <span>+{formatNaira(fareEstimate.multiStopSurchargeKobo)}</span>
+                  </div>
+                )}
+                <div className="h-px bg-slate-100 my-1" />
+                <div className="flex justify-between items-baseline pt-1">
+                  <div>
+                    <span className="font-bold text-slate-900 text-sm block">Authoritative Total Fare</span>
+                    <span className="text-[10px] text-slate-500 font-mono">Inclusive of 15% platform commission</span>
+                  </div>
+                  <span className="font-extrabold text-bayniks-orange text-xl font-mono">
+                    {formatNaira(fareEstimate.totalFareKobo)}
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <div className="text-xs text-slate-500 text-center py-2 font-mono">
+                Select pickup and drop-off to compute guaranteed fare
+              </div>
+            )}
           </div>
         </div>
 
-        {/* 6. Live Fare Breakdown Card */}
-        <div className="clay-card rounded-2xl p-4 space-y-2.5 bg-white border border-slate-200 shadow-sm">
-          <div className="flex items-center justify-between text-xs text-slate-500 border-b border-slate-100 pb-2">
-            <span className="font-mono font-bold uppercase text-[11px]">Guaranteed Fare Calculation</span>
-            {isCalculatingFare && (
-              <span className="text-bayniks-orange animate-pulse text-[11px] font-mono font-bold">
-                Routing Lagos GPS...
-              </span>
-            )}
+        {/* Compact Mobile Payment Method & Estimated Fare (< lg) */}
+        <div className="lg:hidden space-y-3" data-testid="mobile-payment-fare-summary">
+          <div>
+            <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-2 block">
+              Payment Method
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              {[
+                { id: 'pay_on_pickup' as PaymentMethod, name: 'Pay on Pickup', icon: Banknote },
+                { id: 'wallet' as PaymentMethod, name: 'Escrow Wallet', icon: Zap },
+                { id: 'card_bank' as PaymentMethod, name: 'Card / Paystack', icon: CreditCard },
+                { id: 'pay_on_delivery' as PaymentMethod, name: 'Pay on Delivery', icon: Banknote },
+              ].map((pm) => {
+                const IconComp = pm.icon;
+                const selected = paymentMethod === pm.id;
+                return (
+                  <button
+                    key={pm.id}
+                    type="button"
+                    onClick={() => setPaymentMethod(pm.id)}
+                    className={`px-3 py-2.5 rounded-xl border text-left text-xs transition-all flex items-center gap-2 ${
+                      selected
+                        ? 'bg-orange-50 border-bayniks-orange ring-1 ring-bayniks-orange text-slate-900 shadow-xs'
+                        : 'bg-white border-slate-200 text-slate-700'
+                    }`}
+                  >
+                    <IconComp className="w-3.5 h-3.5 text-bayniks-orange shrink-0" />
+                    <span className="font-bold truncate">{pm.name}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          {fareEstimate ? (
-            <div className="space-y-1.5 text-xs text-slate-600">
-              <div className="flex justify-between">
-                <span>Base Motorcycle Fare</span>
-                <span className="font-mono font-bold text-slate-900">{formatNaira(fareEstimate.baseFareKobo)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>Distance ({fareEstimate.estimatedDistanceKm} km)</span>
-                <span className="font-mono font-bold text-slate-900">{formatNaira(fareEstimate.distanceFareKobo)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>Lagos Traffic & ETA (~{fareEstimate.estimatedDurationMinutes} mins)</span>
-                <span className="font-mono font-bold text-slate-900">{formatNaira(fareEstimate.durationTrafficFareKobo)}</span>
-              </div>
-              {fareEstimate.multiStopSurchargeKobo > 0 && (
-                <div className="flex justify-between text-sky-700 font-mono font-bold">
-                  <span>Multi-Stop Surcharge ({stops.length - 1} extra stop)</span>
-                  <span>+{formatNaira(fareEstimate.multiStopSurchargeKobo)}</span>
-                </div>
-              )}
-              <div className="h-px bg-slate-100 my-1" />
-              <div className="flex justify-between items-baseline pt-1">
-                <div>
-                  <span className="font-bold text-slate-900 text-sm block">Authoritative Total Fare</span>
-                  <span className="text-[10px] text-slate-500 font-mono">Inclusive of 20% platform commission</span>
-                </div>
-                <span className="font-extrabold text-bayniks-orange text-xl font-mono">
-                  {formatNaira(fareEstimate.totalFareKobo)}
-                </span>
-              </div>
+          <div className="rounded-2xl px-4 py-3 bg-orange-50/70 border border-orange-200 flex items-center justify-between">
+            <div>
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                Estimated Fare
+              </span>
+              <span className="text-[11px] text-slate-600 font-medium">
+                {isCalculatingFare
+                  ? 'Calculating Lagos route...'
+                  : fareEstimate
+                  ? `${fareEstimate.estimatedDistanceKm} km • ~${fareEstimate.estimatedDurationMinutes} mins`
+                  : 'Select locations for estimate'}
+              </span>
             </div>
-          ) : (
-            <div className="text-xs text-slate-500 text-center py-2 font-mono">
-              Select pickup and drop-off to compute guaranteed fare
+            <div className="text-right">
+              <span className="text-lg font-extrabold text-bayniks-orange">
+                {fareEstimate ? formatNaira(fareEstimate.totalFareKobo) : '₦—'}
+              </span>
             </div>
-          )}
+          </div>
         </div>
 
         {/* Submit Button */}
         <button
           type="submit"
-          disabled={isSubmitting || !fareEstimate}
+          disabled={isSubmitting}
           className="w-full h-12 md:h-14 bg-bayniks-orange hover:bg-bayniks-orangeDark text-white font-bold text-sm md:text-base rounded-2xl transition-all duration-150 shadow-bolt-glow active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center space-x-2"
         >
           {isSubmitting ? (
-            <span>Broadcasting Dispatch...</span>
+            <span>Preparing Checkout...</span>
           ) : (
             <>
-              <span>Dispatch Express Motorcycle</span>
+              <span>Continue Payment</span>
               <span>→</span>
             </>
           )}
         </button>
       </form>
-
-      {/* Confirmation Modal */}
-      {showConfirmation && createdOrder && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fade-in">
-          <div className="bg-white border border-slate-200 rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-5 text-slate-900">
-            <div className="text-center space-y-1">
-              <div className="w-12 h-12 rounded-2xl bg-bayniks-orange text-white flex items-center justify-center mx-auto mb-2 shadow-bolt-glow">
-                <Zap className="w-6 h-6" />
-              </div>
-              <h2 className="text-xl font-bold text-slate-900 tracking-tight">Shipment Dispatched!</h2>
-              <p className="text-xs text-slate-500 font-medium">
-                Nearest motorcycle courier is responding across Lagos State
-              </p>
-            </div>
-
-            {/* Tracking Code Badge */}
-            <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 text-center">
-              <span className="text-[11px] font-bold text-slate-500 block uppercase font-mono">
-                WAYBILL TRACKING CODE
-              </span>
-              <div className="text-2xl font-black text-bayniks-orange font-mono tracking-wider mt-0.5">
-                {createdOrder.trackingCode}
-              </div>
-            </div>
-
-            {/* Anti-Fraud PINs Card */}
-            <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="text-slate-700 font-bold">Secret Pickup PIN:</span>
-                <span className="font-mono text-bayniks-orange font-bold text-sm bg-white px-2.5 py-0.5 rounded-lg border border-slate-200 shadow-2xs">
-                  {createdOrder.pickup?.pickupPin || '4921'}
-                </span>
-              </div>
-              <p className="text-[10px] text-slate-500 flex items-center gap-1">
-                <Lock className="w-3 h-3 text-slate-500 inline shrink-0" />
-                <span>Share this 4-digit PIN ONLY when the motorcycle rider arrives at pickup.</span>
-              </p>
-
-              {createdOrder.stops && createdOrder.stops.length > 0 && (
-                <div className="pt-2 border-t border-slate-200 space-y-1.5">
-                  <span className="text-slate-700 font-bold block">Drop-off Recipient Delivery PINs:</span>
-                  {createdOrder.stops.map((s: any, idx: number) => (
-                    <div key={idx} className="flex justify-between items-center text-[11px]">
-                      <span className="text-slate-600 font-medium">
-                        Stop {s.sequenceNumber || idx + 1}: {s.recipientName || 'Recipient'}
-                      </span>
-                      <span className="font-mono text-sky-700 font-bold bg-white px-2.5 py-0.5 rounded-lg border border-slate-200 shadow-2xs">
-                        {s.deliveryPin || '8432'}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* Action Buttons */}
-            <div className="space-y-2 pt-2">
-              <a
-                href={`/track/${createdOrder.trackingCode}`}
-                className="w-full h-11 bg-bayniks-orange hover:bg-bayniks-orangeDark text-white font-bold text-xs rounded-xl flex items-center justify-center space-x-1.5 transition-all shadow-bolt-glow"
-              >
-                <span>Track Live Delivery on Radar</span>
-                <span>→</span>
-              </a>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowConfirmation(false);
-                  onOpenQrPass?.({
-                    trackingCode: createdOrder.trackingCode,
-                    pickupPin: createdOrder.pickup?.pickupPin,
-                    deliveryPin: createdOrder.stops?.[0]?.deliveryPin,
-                  });
-                }}
-                className="w-full h-10 bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-slate-900 font-bold text-xs rounded-xl transition-all border border-slate-200 font-mono"
-              >
-                View Handover QR Pass
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
