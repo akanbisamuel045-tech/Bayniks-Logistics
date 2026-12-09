@@ -448,6 +448,11 @@ export function App() {
   const isKycGateActive = isLoggedIn && !simulationMode && kycStatus !== 'approved';
   const showLanding = forceLandingView || (!isLoggedIn && activeTab === 'home');
 
+  // A signed-in rider must never be stuck on the landing screen (e.g. after "Continue later" or a stale deep link)
+  useEffect(() => {
+    if (isLoggedIn) setForceLandingView(false);
+  }, [isLoggedIn]);
+
   return (
     <MobileAppShell
       hideNav={isFullMapOpen || isKycGateActive || activeTab === 'kyc' || activeTab === 'kyc_pending' || activeTab === 'earnings_dual' || activeTab === 'earnings' || activeTab === 'score' || showLanding}
@@ -464,10 +469,12 @@ export function App() {
         {showLanding ? (
           <RiderLandingScreen
             onSignIn={() => {
+              setForceLandingView(false);
               setAuthModalMode('login');
               setAuthModalOpen(true);
             }}
             onRegister={() => {
+              setForceLandingView(false);
               setAuthModalMode('register');
               setAuthModalOpen(true);
             }}
@@ -479,7 +486,9 @@ export function App() {
                 if (kycStatus === 'pending_review' || kycStatus === 'rejected') {
                   setActiveTab('kyc_pending');
                 } else {
-                  setForceLandingView(true);
+                  // Unverified rider leaving onboarding: sign out cleanly so the next sign-in works
+                  useRiderStore.getState().logoutRider();
+                  setAuthModalOpen(false);
                 }
               }}
               onComplete={() => {
