@@ -19,6 +19,7 @@ import { DynamicDetailSheet, DynamicDetailSheetType } from './components/sheets/
 import { RiderLandingScreen } from './components/RiderLandingScreen';
 import { RiderAuthModal } from './components/RiderAuthModal';
 import { RiderKycScreen } from './components/RiderKycScreen';
+import { RiderPendingReviewScreen } from './components/RiderPendingReviewScreen';
 import { DeliveryHistoryScreen } from './components/DeliveryHistoryScreen';
 import { RiderNavigationDrawer, DrawerNavTarget } from './components/RiderNavigationDrawer';
 import { RiderCockpitMapHome } from './components/RiderCockpitMapHome';
@@ -64,6 +65,7 @@ export function App() {
     mockLocationReason,
     setMockLocation,
     hydrateRiderData,
+    kycStatus,
   } = useRiderStore();
 
   // Navigation and Sheet state
@@ -352,6 +354,10 @@ export function App() {
     const handleVisibilityChange = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
         void useRiderStore.getState().syncOfflinePings();
+        const st = useRiderStore.getState();
+        if (st.isLoggedIn && !st.simulationMode && st.kycStatus !== 'approved') {
+          void st.fetchRiderProfile();
+        }
       }
     };
 
@@ -439,11 +445,12 @@ export function App() {
     }
   };
 
+  const isKycGateActive = isLoggedIn && !simulationMode && kycStatus !== 'approved';
   const showLanding = forceLandingView || (!isLoggedIn && activeTab === 'home');
 
   return (
     <MobileAppShell
-      hideNav={isFullMapOpen || activeTab === 'kyc' || activeTab === 'earnings_dual' || activeTab === 'earnings' || activeTab === 'score' || showLanding}
+      hideNav={isFullMapOpen || isKycGateActive || activeTab === 'kyc' || activeTab === 'kyc_pending' || activeTab === 'earnings_dual' || activeTab === 'earnings' || activeTab === 'score' || showLanding}
       onOpenQr={() => {
         setHandoverVerifyMode('qr');
         setIsHandoverVerifyOpen(true);
@@ -453,7 +460,7 @@ export function App() {
       }}
     >
       {/* Scrollable Mobile Viewport Stage: Landing, Cockpit, Inbox, Rides, Settings, Score, Earnings Dual or KYC */}
-      <main className={`mobile-scroll-stage ${activeTab === 'kyc' || activeTab === 'home' || activeTab === 'history' || activeTab === 'settings' || activeTab === 'profile' || activeTab === 'earnings_dual' || activeTab === 'earnings' || activeTab === 'score' || showLanding ? '!p-0' : ''}`}>
+      <main className={`mobile-scroll-stage ${isKycGateActive || activeTab === 'kyc' || activeTab === 'kyc_pending' || activeTab === 'home' || activeTab === 'history' || activeTab === 'settings' || activeTab === 'profile' || activeTab === 'earnings_dual' || activeTab === 'earnings' || activeTab === 'score' || showLanding ? '!p-0' : ''}`}>
         {showLanding ? (
           <RiderLandingScreen
             onSignIn={() => {
@@ -465,6 +472,26 @@ export function App() {
               setAuthModalOpen(true);
             }}
           />
+        ) : isKycGateActive ? (
+          kycStatus === 'not_submitted' || activeTab === 'kyc' ? (
+            <RiderKycScreen
+              onBack={() => {
+                if (kycStatus === 'pending_review' || kycStatus === 'rejected') {
+                  setActiveTab('kyc_pending');
+                } else {
+                  setForceLandingView(true);
+                }
+              }}
+              onComplete={() => {
+                setForceLandingView(false);
+                setActiveTab('kyc_pending');
+              }}
+            />
+          ) : (
+            <RiderPendingReviewScreen
+              onEditDocuments={() => setActiveTab('kyc')}
+            />
+          )
         ) : (
           <>
             {activeTab === 'home' && (
@@ -549,8 +576,14 @@ export function App() {
                 }}
                 onComplete={() => {
                   setForceLandingView(false);
-                  setActiveTab('home');
+                  setActiveTab('kyc_pending');
                 }}
+              />
+            )}
+
+            {activeTab === 'kyc_pending' && (
+              <RiderPendingReviewScreen
+                onEditDocuments={() => setActiveTab('kyc')}
               />
             )}
           </>

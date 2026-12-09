@@ -16,12 +16,18 @@ export const ScheduledOrdersSheet: React.FC<ScheduledOrdersSheetProps> = ({
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
+    let active = true;
     if (isOpen) {
       setLoading(true);
       fetchScheduledOrders()
         .catch(() => {})
-        .finally(() => setLoading(false));
+        .finally(() => {
+          if (active) setLoading(false);
+        });
     }
+    return () => {
+      active = false;
+    };
   }, [isOpen, fetchScheduledOrders]);
 
   if (!isOpen) return null;

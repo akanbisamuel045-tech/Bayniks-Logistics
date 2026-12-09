@@ -5,9 +5,11 @@ import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/re
 import { useRiderStore } from '../store/riderStore';
 import { RiderAuthModal } from '../components/RiderAuthModal';
 import { RiderKycScreen } from '../components/RiderKycScreen';
+import { RiderPendingReviewScreen } from '../components/RiderPendingReviewScreen';
 import { DeliveryHistoryScreen } from '../components/DeliveryHistoryScreen';
 import { RiderNavigationDrawer } from '../components/RiderNavigationDrawer';
 import { RiderSettingsScreen } from '../components/RiderSettingsScreen';
+import { App } from '../App';
 
 const testDeliveries = [
   {
@@ -211,6 +213,9 @@ describe('Rider App: Auth, KYC, Delivery History & Left Drawer Suite', () => {
       const smsBtn = screen.getByTestId('get-code-sms-btn');
       fireEvent.click(smsBtn);
 
+      // Step 2: Verify Fleet owner link is NOT rendered on register page
+      expect(screen.queryByText(/register as a Fleet owner/i)).toBeNull();
+
       // Step 2: Enter code screen (Image 2)
       await waitFor(() => {
         expect(screen.getByRole('heading', { name: /^Enter code$/i })).toBeDefined();
@@ -218,14 +223,19 @@ describe('Rider App: Auth, KYC, Delivery History & Left Drawer Suite', () => {
         expect(screen.getByRole('button', { name: /Verify & Complete Registration/i })).toBeDefined();
       });
 
-      // User enters the 6 digits in the centered code input box
+      // User enters the 6 digits in the centered code input box (auto-advances to password step)
       const otpInput = document.getElementById('rider-otp-input') as HTMLInputElement;
       expect(otpInput).toBeDefined();
       fireEvent.change(otpInput, { target: { value: '123456' } });
 
-      // Submit verification
-      const verifyBtn = screen.getByRole('button', { name: /Verify & Complete Registration/i });
-      fireEvent.click(verifyBtn);
+      // Step 3: Post-OTP password setup screen
+      await waitFor(() => {
+        expect(screen.getByRole('heading', { name: /^Create your password$/i })).toBeDefined();
+      });
+
+      fireEvent.change(screen.getByTestId('set-password-input'), { target: { value: 'RiderSecure2026!' } });
+      fireEvent.change(screen.getByTestId('confirm-password-input'), { target: { value: 'RiderSecure2026!' } });
+      fireEvent.click(screen.getByTestId('save-password-btn'));
 
       await waitFor(() => {
         expect(useRiderStore.getState().isLoggedIn).toBe(true);
@@ -234,7 +244,7 @@ describe('Rider App: Auth, KYC, Delivery History & Left Drawer Suite', () => {
       });
     });
 
-    it('triggers onCompleteRegistration callback upon OTP verification', async () => {
+    it('triggers onCompleteRegistration callback after OTP verification and password setup', async () => {
       const onCompleteRegistrationMock = vi.fn();
       render(
         <RiderAuthModal
@@ -249,13 +259,24 @@ describe('Rider App: Auth, KYC, Delivery History & Left Drawer Suite', () => {
       expect(otpInput).toBeDefined();
       fireEvent.change(otpInput, { target: { value: '123456' } });
 
-      const verifyBtn = screen.getByRole('button', { name: /Verify & Complete Registration/i });
-      fireEvent.click(verifyBtn);
+      await waitFor(() => {
+        expect(screen.getByRole('heading', { name: /^Create your password$/i })).toBeDefined();
+      });
+
+      fireEvent.change(screen.getByTestId('set-password-input'), { target: { value: 'RiderSecure2026!' } });
+      fireEvent.change(screen.getByTestId('confirm-password-input'), { target: { value: 'RiderSecure2026!' } });
+      fireEvent.click(screen.getByTestId('save-password-btn'));
 
       await waitFor(() => {
         expect(onCompleteRegistrationMock).toHaveBeenCalled();
         expect(useRiderStore.getState().activeTab).toBe('kyc');
       });
+    });
+
+    it('omits Fleet owner option on Become a driver register screen', () => {
+      render(<RiderAuthModal isOpen={true} onClose={vi.fn()} initialMode="register" />);
+      expect(screen.getByRole('heading', { name: /^Become a driver$/i })).toBeDefined();
+      expect(screen.queryByText(/register as a Fleet owner/i)).toBeNull();
     });
 
     it('supports Get code via Email on otp_method screen and dispatches channel: email', async () => {
@@ -352,7 +373,7 @@ describe('Rider App: Auth, KYC, Delivery History & Left Drawer Suite', () => {
       expect(handleBack).toHaveBeenCalled();
     });
 
-    it('redirects to homepage when Submit registration is clicked', async () => {
+    it('transitions to pending review screen when Submit registration is clicked', async () => {
       const handleBack = vi.fn();
       const handleComplete = vi.fn();
       render(<RiderKycScreen onBack={handleBack} onComplete={handleComplete} />);
@@ -363,7 +384,70 @@ describe('Rider App: Auth, KYC, Delivery History & Left Drawer Suite', () => {
       await waitFor(() => {
         expect(handleComplete).toHaveBeenCalled();
       });
-      expect(useRiderStore.getState().activeTab).toBe('home');
+      expect(useRiderStore.getState().kycStatus).toBe('pending_review');
+      expect(useRiderStore.getState().activeTab).toBe('kyc_pending');
+    });
+
+    it('renders RiderPendingReviewScreen with 24-48h verification notice and refreshes approval status', async () => {
+      useRiderStore.setState({
+        kycStatus: 'pending_review',
+        activeTab: 'kyc_pending',
+        riderUser: {
+          id: 'u-pending-1',
+          fullName: 'Tunde Rider',
+          phone: '+2348011122233',
+          email: 'tunde@bayniks.ng',
+          role: 'rider',
+          isVerified: true,
+        },
+      });
+      const onEditMock = vi.fn();
+      const fetchProfileSpy = vi
+        .spyOn(useRiderStore.getState(), 'fetchRiderProfile')
+        .mockImplementation(async () => {
+          useRiderStore.setState({ kycStatus: 'approved', activeTab: 'home' });
+        });
+
+      render(<RiderPendingReviewScreen onEditDocuments={onEditMock} />);
+
+      expect(screen.getByTestId('rider-pending-review-screen')).toBeDefined();
+      expect(
+        screen.getByText(/we will verify all the documents and send you a mail within 24 to 48 hrs/i)
+      ).toBeDefined();
+
+      fireEvent.click(screen.getByTestId('review-submitted-docs-btn'));
+      expect(onEditMock).toHaveBeenCalled();
+
+      fireEvent.click(screen.getByTestId('check-approval-status-btn'));
+      await waitFor(() => {
+        expect(fetchProfileSpy).toHaveBeenCalled();
+        expect(useRiderStore.getState().activeTab).toBe('home');
+      });
+      fetchProfileSpy.mockRestore();
+    });
+
+    it('blocks Rider Cockpit access in App until admin approves pending KYC', async () => {
+      const prevSim = useRiderStore.getState().simulationMode;
+      useRiderStore.setState({
+        isLoggedIn: true,
+        simulationMode: false,
+        kycStatus: 'pending_review',
+        activeTab: 'home',
+      });
+
+      try {
+        render(<App />);
+        await waitFor(() => {
+          expect(screen.getByTestId('rider-pending-review-screen')).toBeDefined();
+        });
+        expect(screen.queryByTestId('hero-espresso-card')).toBeNull();
+      } finally {
+        useRiderStore.setState({
+          simulationMode: prevSim,
+          kycStatus: 'approved',
+          activeTab: 'home',
+        });
+      }
     });
   });
 

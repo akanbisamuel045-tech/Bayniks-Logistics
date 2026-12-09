@@ -29,7 +29,7 @@ export interface RiderAuthModalProps {
   isOpen: boolean;
   onClose: () => void;
   onCompleteRegistration?: () => void;
-  initialMode?: 'welcome' | 'login_options' | 'login' | 'register' | 'otp_method' | 'otp';
+  initialMode?: 'welcome' | 'login_options' | 'login' | 'register' | 'otp_method' | 'otp' | 'set_password';
 }
 
 export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
@@ -42,12 +42,13 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
     loginRider,
     registerRider,
     verifyRiderOtp,
+    setRiderPassword,
     isSubmitting,
     showToast,
     simulationMode,
   } = useRiderStore();
 
-  const [mode, setMode] = useState<'welcome' | 'login_options' | 'login' | 'register' | 'otp_method' | 'otp'>('login');
+  const [mode, setMode] = useState<'welcome' | 'login_options' | 'login' | 'register' | 'otp_method' | 'otp' | 'set_password'>('login');
   const [loginMethod, setLoginMethod] = useState<'phone' | 'email'>('phone');
 
   React.useEffect(() => {
@@ -69,6 +70,10 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
   const [isResent, setIsResent] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [resendSeconds, setResendSeconds] = useState(22);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
   // Auto-decrement countdown timer in OTP screen
   React.useEffect(() => {
@@ -222,16 +227,16 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
 
     // Auto-advance verification upon entering 6 digits
     if (clean.length === 6) {
+      if (isSubmitting) return;
       playKeypadChime();
       const targetPhone = phone || '09160575724';
       const res = await verifyRiderOtp(targetPhone, clean);
       if (res.success) {
         playMissionAcceptChime();
-        if (onCompleteRegistration) {
-          onCompleteRegistration();
-        } else {
-          onClose();
-        }
+        setErrorMsg(null);
+        setNewPassword('');
+        setConfirmPassword('');
+        setMode('set_password');
       } else {
         playErrorChime();
         setErrorMsg(res.error || 'Invalid verification code. Please try again.');
@@ -269,6 +274,7 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
   };
 
   const handleVerifyOtp = async () => {
+    if (isSubmitting) return;
     const code = otpCode || otpDigits.join('');
     if (code.length < 6) {
       setErrorMsg('Please enter all 6 digits of the verification code');
@@ -280,6 +286,32 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
     const res = await verifyRiderOtp(targetPhone, code);
     if (res.success) {
       playMissionAcceptChime();
+      setNewPassword('');
+      setConfirmPassword('');
+      setMode('set_password');
+    } else {
+      playErrorChime();
+      setErrorMsg(res.error || 'Invalid verification code. Please try again.');
+    }
+  };
+
+  const handleSetPasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    if (newPassword.length < 8) {
+      setErrorMsg('Password must be at least 8 characters');
+      playErrorChime();
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setErrorMsg('Passwords do not match');
+      playErrorChime();
+      return;
+    }
+
+    const res = await setRiderPassword(newPassword);
+    if (res.success) {
+      playMissionAcceptChime();
       if (onCompleteRegistration) {
         onCompleteRegistration();
       } else {
@@ -287,7 +319,7 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
       }
     } else {
       playErrorChime();
-      setErrorMsg(res.error || 'Invalid verification code. Please try again.');
+      setErrorMsg(res.error || 'Could not save password. Please try again.');
     }
   };
 
@@ -706,19 +738,6 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
                     </span>
                     <ArrowUpRight size={13} className="text-zinc-600 group-hover:text-[#FF5722] transition-colors" />
                   </button>
-
-                  <div>
-                    <button
-                      type="button"
-                      onClick={() => showToast('Fleet Owner portal: fleet.bayniks.ng')}
-                      className="text-xs text-zinc-500 hover:text-zinc-800 transition-colors"
-                    >
-                      If you have multiple vehicles and drivers,{' '}
-                      <span className="underline font-bold text-zinc-800 hover:text-[#FF5722]">
-                        register as a Fleet owner.
-                      </span>
-                    </button>
-                  </div>
                 </div>
               </form>
             </div>
@@ -925,6 +944,87 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
                 </div>
               </div>
             </div>
+          )}
+
+          {/* MODE: CREATE PASSWORD AFTER OTP VERIFICATION */}
+          {mode === 'set_password' && (
+            <form onSubmit={handleSetPasswordSubmit} className="space-y-4 pt-2 pb-4">
+              <div className="text-center pb-2">
+                <div className="w-12 h-12 mx-auto mb-3 rounded-2xl bg-[#FFF7ED] border border-[#FED7AA] flex items-center justify-center">
+                  <Lock size={22} className="text-[#FF5722]" />
+                </div>
+                <h2 className="text-2xl font-black text-zinc-900 tracking-tight">
+                  Create your password
+                </h2>
+                <p className="text-xs text-zinc-500 mt-1.5 font-normal">
+                  Your account is verified. Add a password to secure your Bayniks Courier login.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-zinc-600 mb-1.5">
+                  Password (min. 8 characters)
+                </label>
+                <div className="relative">
+                  <Lock size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-400 pointer-events-none" />
+                  <input
+                    type={showNewPassword ? 'text' : 'password'}
+                    data-testid="set-password-input"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="Enter password"
+                    minLength={8}
+                    required
+                    className="w-full pl-10 pr-11 py-3 bg-[#F4F4F5] border border-zinc-200 rounded-2xl text-sm font-semibold text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:border-[#FF5722] focus:bg-white transition-colors"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewPassword((prev) => !prev)}
+                    aria-label={showNewPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-3.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700"
+                  >
+                    {showNewPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-zinc-600 mb-1.5">
+                  Confirm password
+                </label>
+                <div className="relative">
+                  <Lock size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-400 pointer-events-none" />
+                  <input
+                    type={showConfirmPassword ? 'text' : 'password'}
+                    data-testid="confirm-password-input"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="Re-enter password"
+                    minLength={8}
+                    required
+                    className="w-full pl-10 pr-11 py-3 bg-[#F4F4F5] border border-zinc-200 rounded-2xl text-sm font-semibold text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:border-[#FF5722] focus:bg-white transition-colors"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmPassword((prev) => !prev)}
+                    aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
+                    className="absolute right-3.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700"
+                  >
+                    {showConfirmPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                data-testid="save-password-btn"
+                disabled={isSubmitting}
+                className="w-full h-14 rounded-full bg-[#18181B] hover:bg-black active:scale-[0.98] disabled:opacity-40 text-white font-bold text-sm tracking-wide shadow-lg shadow-black/25 border-2 border-[#18181B] flex items-center justify-center gap-2.5 transition-all mt-4 cursor-pointer group"
+              >
+                <span className="w-2 h-2 rounded-full bg-[#FF5722] group-hover:scale-125 transition-transform" />
+                <span>{isSubmitting ? 'Saving password...' : 'Save Password & Continue'}</span>
+              </button>
+            </form>
           )}
         </div>
       </div>

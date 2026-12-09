@@ -7,6 +7,7 @@ import {
 } from '@logistics/shared-types';
 import { User, RiderProfile, Order, IOrder, IRiderProfile } from '../models';
 import { getRedisClient } from '../config/redis';
+import { emailProvider } from '../providers/email.provider';
 import {
   emitToTrackingRoom,
   emitOrderStatusToCustomer,
@@ -356,6 +357,21 @@ export class AdminService {
     }
 
     await profile.save();
+
+    try {
+      const riderUser = await User.findById(profile.userId).select('email fullName').lean();
+      if (riderUser?.email) {
+        await emailProvider.sendKycStatusEmail(
+          riderUser.email,
+          riderUser.fullName || 'Courier',
+          decision,
+          profile.kycRejectionReason || undefined
+        );
+      }
+    } catch {
+      // Non-fatal: email notification failure must not roll back KYC decision
+    }
+
     return profile;
   }
 }

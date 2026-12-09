@@ -120,6 +120,7 @@ export type RiderTab =
   | 'support'
   | 'history'
   | 'kyc'
+  | 'kyc_pending'
   | 'inbox'
   | 'settings'
   | 'score'
@@ -344,6 +345,7 @@ export interface RiderStoreState {
   activeOtpCode: string;
   setActiveOtpCode: (code: string) => void;
   verifyRiderOtp: (phone: string, otp: string, apiBaseUrl?: string) => Promise<{ success: boolean; error?: string }>;
+  setRiderPassword: (password: string, apiBaseUrl?: string) => Promise<{ success: boolean; error?: string }>;
   logoutRider: () => void;
 
   // KYC state & actions
@@ -887,7 +889,7 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
             fullName: payload.fullName || 'Bayniks Courier',
             phone: normalizedPhone,
             email: payload.email || `${normalizedPhone.replace('+', '')}@bayniks.ng`,
-            password: payload.password || 'BayniksRider2026!',
+            password: payload.password || `BayniksTemp${Math.random().toString(36).slice(2, 10)}!`,
             role: 'rider',
           }),
           signal: controller.signal,
@@ -1029,11 +1031,10 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
           plateNumber: user?.plateNumber || get().plateNumber,
           activeTab: 'kyc',
           simulationMode: false,
-          isAuthModalOpen: false,
           isSubmitting: false,
         });
         get().hydrateRiderData(targetUrl).catch(() => {});
-        get().showToast('Account verified! Welcome to Bayniks Logistics');
+        get().showToast('Account verified! Now set your password.');
         return { success: true };
       } catch (err: any) {
         if (!allowSimFallback) {
@@ -1071,10 +1072,9 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
         authToken: token,
         refreshToken: null,
         activeTab: 'kyc',
-        isAuthModalOpen: false,
         isSubmitting: false,
       });
-      get().showToast('Account verified! Welcome to Bayniks Logistics');
+      get().showToast('Account verified! Now set your password.');
       return { success: true };
     }
 
@@ -1083,6 +1083,48 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
       success: false,
       error: allowSimFallback ? 'Please enter all 6 digits of the OTP' : 'OTP verification failed',
     };
+  },
+
+  setRiderPassword: async (password: string, apiBaseUrl = '') => {
+    if (!password || password.length < 8) {
+      return { success: false, error: 'Password must be at least 8 characters long' };
+    }
+    const targetUrl = apiBaseUrl || (import.meta as any).env?.VITE_API_BASE_URL || '';
+    const allowSimFallback = get().simulationMode && !apiBaseUrl;
+    const token = get().authToken;
+
+    if (targetUrl && token && (!get().simulationMode || apiBaseUrl)) {
+      set({ isSubmitting: true });
+      try {
+        const res = await fetch(`${targetUrl}/api/v1/auth/set-password`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ password }),
+        });
+        const data = await res.json().catch(() => ({}));
+        set({ isSubmitting: false });
+        if (!res.ok) {
+          return { success: false, error: data.error || 'Failed to save password' };
+        }
+        get().showToast('Password saved! Now complete your document verification.');
+        return { success: true };
+      } catch (err: any) {
+        set({ isSubmitting: false });
+        if (!allowSimFallback) {
+          return { success: false, error: err?.message || 'Unable to save password' };
+        }
+      }
+    }
+
+    if (allowSimFallback) {
+      get().showToast('Password saved! Now complete your document verification.');
+      return { success: true };
+    }
+
+    return { success: false, error: 'Authentication required to set password' };
   },
 
   logoutRider: () => {
@@ -1188,6 +1230,10 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
       set((state) => ({
         kycStatus: (profile.kycStatus as KycReviewStatus) || state.kycStatus,
         kycRejectionReason: profile.kycRejectionReason || null,
+        activeTab:
+          profile.kycStatus === 'approved' && state.activeTab === 'kyc_pending'
+            ? 'home'
+            : state.activeTab,
         riderStatus:
           !state.activeOrder &&
           (profile.status === 'available' || profile.status === 'busy' || profile.status === 'offline')
@@ -1230,9 +1276,10 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
       set({
         kycDocuments: mergedDocs,
         kycStatus: 'pending_review',
+        activeTab: 'kyc_pending',
         isSubmitting: false,
       });
-      get().showToast('KYC documents submitted! In review (12-24h)');
+      get().showToast('Documents submitted! We will verify all the documents and send you a mail within 24 to 48 hrs.');
       return { success: true };
     }
 
@@ -1310,6 +1357,7 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
         },
         kycStatus: 'pending_review',
         kycRejectionReason: null,
+        activeTab: 'kyc_pending',
         plateNumber: mergedDocs.plateNumber || get().plateNumber,
         isSubmitting: false,
       });

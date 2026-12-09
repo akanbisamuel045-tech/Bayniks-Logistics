@@ -272,13 +272,11 @@ export const RiderKycScreen: React.FC<RiderKycScreenProps> = ({ onBack, onComple
     }
 
     playMissionAcceptChime();
-    showToast('Registration submitted for verification ✓');
+    showToast('Documents submitted! We will verify all the documents and send you a mail within 24 to 48 hrs.');
     if (onComplete) {
       onComplete();
-    } else {
-      onBack();
     }
-    setActiveTab('home');
+    setActiveTab('kyc_pending');
   };
 
   // Completion calculation
@@ -759,16 +757,6 @@ export const RiderKycScreen: React.FC<RiderKycScreenProps> = ({ onBack, onComple
                     className="text-[#FF5722] font-semibold underline cursor-pointer"
                   >
                     Click here!
-                  </button>
-                </p>
-                <p className="text-xs text-zinc-700">
-                  Have multiple vehicles?{' '}
-                  <button
-                    type="button"
-                    onClick={() => showToast('Fleet onboarding portal active')}
-                    className="text-[#FF5722] font-semibold underline cursor-pointer"
-                  >
-                    Sign up as a fleet owner→
                   </button>
                 </p>
               </div>

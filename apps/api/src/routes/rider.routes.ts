@@ -4,6 +4,7 @@ import { User, RiderProfile, Order, Wallet, PayoutTransaction } from '../models'
 import { getRedisClient } from '../config/redis';
 import { requireAuth, requireVerified, requireRoles } from '../middleware/auth.middleware';
 import { payoutService } from '../services/payout.service';
+import { emailProvider } from '../providers/email.provider';
 import { InsufficientBalanceError } from '../services/wallet.service';
 import { emitEmergencySosAlert } from '../socket/socket.gateway';
 import {
@@ -1152,6 +1153,20 @@ adminRiderRouter.patch(
       }
 
       await profile.save();
+
+      try {
+        const riderUser = await User.findById(profile.userId).select('email fullName').lean();
+        if (riderUser?.email) {
+          await emailProvider.sendKycStatusEmail(
+            riderUser.email,
+            riderUser.fullName || 'Courier',
+            action === 'approve' ? 'approved' : 'rejected',
+            profile.kycRejectionReason || undefined
+          );
+        }
+      } catch {
+        // Non-fatal notification dispatch failure
+      }
 
       res.status(200).json({
         message: `Rider KYC status updated to '${profile.kycStatus}'`,

@@ -451,6 +451,36 @@ authRouter.patch('/me', requireAuth, async (req: Request, res: Response, next: N
 });
 
 /**
+ * POST /api/v1/auth/set-password
+ * Protected: Sets or updates the authenticated user's password (min 8 chars) after OTP verification.
+ */
+authRouter.post('/set-password', requireAuth, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const { password } = req.body;
+    if (typeof password !== 'string' || password.length < 8 || password.length > 128) {
+      res.status(400).json({ error: 'Password must be at least 8 characters long' });
+      return;
+    }
+
+    const passwordHash = await authService.hashPassword(password);
+    const updatedUser = await User.findByIdAndUpdate(
+      req.user!.id,
+      { $set: { passwordHash } },
+      { new: true }
+    ).select('_id');
+
+    if (!updatedUser) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+
+    res.status(200).json({ message: 'Password updated successfully' });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/**
  * Role Probes for RBAC Verification
  */
 authRouter.get(
