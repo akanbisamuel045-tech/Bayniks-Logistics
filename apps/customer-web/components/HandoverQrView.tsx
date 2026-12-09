@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
-import { isUnitTestEnv, isFetchMocked } from '../lib/runtime';
+import { isUnitTestEnv, isFetchMocked, getStoredAuth } from '../lib/runtime';
 import {
   Camera,
   QrCode,
@@ -399,7 +399,10 @@ export function HandoverQrView({
 
             {/* Manual Waybill Input */}
             <form onSubmit={handleManualLookup} className="relative flex items-center">
+              <label htmlFor="manualWaybillLookupInput" className="sr-only">Manual Waybill Input</label>
               <input
+                id="manualWaybillLookupInput"
+                name="waybillCode"
                 type="text"
                 value={manualInput}
                 onChange={(e) => setManualInput(e.target.value)}
@@ -463,6 +466,33 @@ export function HandoverQrView({
               </button>
             </div>
           )}
+        </main>
+      ) : useLiveMode && !getStoredAuth().token && !detectedOrder && waybillId === 'BYN-LGS-847291' ? (
+        /* VIEW 2 (SIGNED OUT): Explicit Auth Prompt instead of static PIN fixture */
+        <main className="flex-1 w-full max-w-md mx-auto px-6 py-8 flex flex-col justify-center text-center space-y-5">
+          <div className="bg-white rounded-3xl p-6 border border-slate-200 shadow-sm space-y-3">
+            <QrCode className="w-10 h-10 text-bayniks-orange mx-auto" />
+            <h2 className="text-lg font-extrabold text-slate-900">No Active Handover Pass</h2>
+            <p className="text-xs text-slate-500">
+              Sign in to load your active waybill QR &amp; release PIN, or scan/enter a waybill code under Scan Waybill.
+            </p>
+            <div className="flex gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setMode('scan')}
+                className="flex-1 py-3 rounded-2xl border border-slate-200 text-slate-700 text-xs font-bold hover:bg-slate-50 transition"
+              >
+                Scan Waybill
+              </button>
+              <button
+                type="button"
+                onClick={() => router.push('/auth/signin')}
+                className="flex-1 py-3 rounded-2xl bg-bayniks-orange hover:bg-bayniks-orangeDark text-white text-xs font-extrabold shadow-bolt-glow transition"
+              >
+                Sign In
+              </button>
+            </div>
+          </div>
         </main>
       ) : (
         /* VIEW 2: RECIPIENT CONTACTLESS HANDOVER PASS */

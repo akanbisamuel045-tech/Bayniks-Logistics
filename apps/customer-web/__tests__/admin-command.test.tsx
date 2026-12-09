@@ -419,6 +419,25 @@ describe('Stage 18: Super-Admin & Fleet Owner Command Center UI', () => {
       fireEvent.click(commandHeaderBtn);
       expect(mockPush).toHaveBeenCalledWith('/admin');
     });
+
+    it('surfaces explicit retry alert banner instead of hiding 500 API errors', async () => {
+      localStorage.setItem('auth_token', 'mock-admin-jwt');
+      localStorage.setItem('bayniks_user', JSON.stringify({ id: 'adm-1', role: 'admin', fullName: 'Admin' }));
+
+      global.fetch = vi.fn(async () => ({
+        ok: false,
+        status: 500,
+        json: async () => ({ error: 'Internal Server Error' }),
+      })) as any;
+
+      render(<AdminCommandCenterPage />);
+
+      await waitFor(() => {
+        expect(screen.getByTestId('admin-api-error-banner')).toBeInTheDocument();
+        expect(screen.getByText(/HTTP 500/i)).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /Retry Connection/i })).toBeInTheDocument();
+      });
+    });
   });
 });
 

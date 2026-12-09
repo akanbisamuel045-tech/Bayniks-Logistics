@@ -304,7 +304,7 @@ export function WalletLedgerView({
     return user?.fullName || (isTest && !isFetchMocked() ? 'BAYNIKS CUSTOMER' : '');
   });
   const [newCardNumber, setNewCardNumber] = useState('');
-  const [newCardExpiry, setNewCardExpiry] = useState('08/28');
+  const [newCardExpiry, setNewCardExpiry] = useState(isTest && !isFetchMocked() ? '08/28' : '');
   const [newCardCvv, setNewCardCvv] = useState('');
   const [newCardIsDefault, setNewCardIsDefault] = useState(true);
 
@@ -762,7 +762,13 @@ export function WalletLedgerView({
               </h3>
               <button
                 type="button"
-                onClick={() => setIsAddCardOpen(true)}
+                onClick={() => {
+                  if (!isTest && !getStoredAuth().token) {
+                    showToast('Please sign in to link a payment card via Paystack.');
+                    return;
+                  }
+                  setIsAddCardOpen(true);
+                }}
                 className="text-xs font-extrabold text-bayniks-orange hover:underline flex items-center space-x-1"
               >
                 <span className="w-5 h-5 rounded-full bg-bayniks-orange text-white flex items-center justify-center text-[10px] font-black">
@@ -1055,6 +1061,7 @@ export function WalletLedgerView({
               </div>
               <button
                 type="button"
+                aria-label="Close add card modal"
                 onClick={() => setIsAddCardOpen(false)}
                 className="w-8 h-8 rounded-full bg-slate-100 text-slate-700 flex items-center justify-center font-bold text-xs hover:bg-slate-200"
               >
@@ -1064,8 +1071,10 @@ export function WalletLedgerView({
 
             <form onSubmit={handleAddCardSubmit} className="space-y-3.5">
               <div>
-                <label className="block text-xs font-bold mb-1 text-slate-800">Cardholder Name</label>
+                <label htmlFor="newCardHolderInput" className="block text-xs font-bold mb-1 text-slate-800">Cardholder Name</label>
                 <input
+                  id="newCardHolderInput"
+                  name="cardHolderName"
                   type="text"
                   required
                   value={newCardHolder}
@@ -1076,9 +1085,11 @@ export function WalletLedgerView({
               </div>
 
               <div>
-                <label className="block text-xs font-bold mb-1 text-slate-800">Card Number</label>
+                <label htmlFor="newCardNumberInput" className="block text-xs font-bold mb-1 text-slate-800">Card Number</label>
                 <div className="relative flex items-center">
                   <input
+                    id="newCardNumberInput"
+                    name="cardNumber"
                     type="text"
                     required
                     maxLength={19}
@@ -1166,6 +1177,7 @@ export function WalletLedgerView({
               </div>
               <button
                 type="button"
+                aria-label="Close deposit modal"
                 onClick={() => setIsDepositOpen(false)}
                 className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center font-bold text-xs"
               >
@@ -1472,6 +1484,7 @@ export function WalletLedgerView({
             </div>
             <button
               type="button"
+              aria-label="Dismiss notification"
               onClick={() => setToastMessage(null)}
               className="text-slate-400 hover:text-slate-700 text-xs ml-3"
             >

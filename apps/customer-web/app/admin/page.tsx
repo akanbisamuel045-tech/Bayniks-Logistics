@@ -53,6 +53,9 @@ function AdminCommandCenterContent() {
   } | null>(null);
   const [isSocketLive, setIsSocketLive] = useState(false);
 
+  const [fleetError, setFleetError] = useState<string | null>(null);
+  const [kycError, setKycError] = useState<string | null>(null);
+
   // Fetch Live Fleet Overview from Redis/MongoDB
   const fetchFleetOverview = useCallback(async () => {
     setIsLoadingFleet(true);
@@ -65,9 +68,12 @@ function AdminCommandCenterContent() {
       if (response.ok) {
         const data: AdminFleetOverviewResponse = await response.json();
         setFleetOverview(data);
+        setFleetError(null);
+      } else {
+        setFleetError(`Unable to load live fleet radar (HTTP ${response.status}).`);
       }
     } catch {
-      // offline fallback
+      setFleetError('Unable to reach Bayniks API for live fleet telemetry.');
     } finally {
       setIsLoadingFleet(false);
     }
@@ -85,9 +91,12 @@ function AdminCommandCenterContent() {
       if (response.ok) {
         const data = await response.json();
         setKycQueue(data.riders || []);
+        setKycError(null);
+      } else {
+        setKycError(`Unable to load pending KYC applications (HTTP ${response.status}).`);
       }
     } catch {
-      // offline fallback
+      setKycError('Unable to reach Bayniks API for KYC queue.');
     } finally {
       setIsLoadingKyc(false);
     }
@@ -115,6 +124,8 @@ function AdminCommandCenterContent() {
       socket = io(resolveApiOrigin(), {
         auth: { token },
         transports: ['websocket', 'polling'],
+        reconnectionAttempts: 5,
+        reconnectionDelay: 3000,
       });
 
       socket.on('connect', () => {
@@ -122,6 +133,10 @@ function AdminCommandCenterContent() {
         socket?.emit(SOCKET_EVENTS.ROOM_JOIN_PRIVATE, {
           room: getAdminFleetRoom(),
         });
+      });
+
+      socket.on('connect_error', () => {
+        setIsSocketLive(false);
       });
 
       socket.on('disconnect', () => {
@@ -286,6 +301,32 @@ function AdminCommandCenterContent() {
                 <X className="w-4 h-4" />
               </button>
             </div>
+          </div>
+        )}
+
+        {/* API Connectivity / Query Error Alert */}
+        {(fleetError || kycError) && (
+          <div
+            data-testid="admin-api-error-banner"
+            role="alert"
+            className="p-4 rounded-2xl border border-amber-300 bg-amber-50 text-amber-950 text-xs flex flex-wrap items-center justify-between gap-3 shadow-sm"
+          >
+            <div className="flex items-center gap-2.5">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+              <div className="font-semibold">
+                {fleetError || kycError}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                void fetchFleetOverview();
+                void fetchKycQueue();
+              }}
+              className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs transition"
+            >
+              Retry Connection
+            </button>
           </div>
         )}
 

@@ -277,6 +277,7 @@ export default function TrackingPage({
         <div className="flex items-center space-x-3">
           <Link
             href="/"
+            aria-label="Back to Bayniks Home"
             className="w-10 h-10 rounded-xl bg-bayniks-orange text-white flex items-center justify-center font-bold text-lg shadow-bolt-glow hover:scale-105 transition-transform"
           >
             <Zap className="w-5 h-5 text-white" />
@@ -300,6 +301,7 @@ export default function TrackingPage({
             href={whatsappShareUrl}
             target="_blank"
             rel="noopener noreferrer"
+            aria-label="Share tracking link on WhatsApp"
             className="px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-emerald-700 text-xs font-bold flex items-center space-x-1.5 transition-all shadow-sm"
           >
             <MessageSquare className="w-3.5 h-3.5 text-emerald-600" />

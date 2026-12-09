@@ -83,6 +83,16 @@ export function MobileCustomerHome({
   const [isExpanded, setIsExpanded] = useState(initialExpanded);
   const [isAdjustingPin, setIsAdjustingPin] = useState(false);
   const [selectedMapStyle, setSelectedMapStyle] = useState<CustomerMapStyleId>('street');
+  const [isDesktopViewport, setIsDesktopViewport] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const syncViewport = () => setIsDesktopViewport(mq.matches);
+    syncViewport();
+    mq.addEventListener?.('change', syncViewport);
+    return () => mq.removeEventListener?.('change', syncViewport);
+  }, []);
   const [showVerifyCard, setShowVerifyCard] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<PlacePrediction[]>([]);
@@ -138,25 +148,27 @@ export function MobileCustomerHome({
       {!isExpanded && (
         <>
           <div className="relative flex-1 w-full">
-            <MobileCustomerMap
-              center={resolvedPickup?.location}
-              initialMapStyle={selectedMapStyle}
-              onMapStyleChange={setSelectedMapStyle}
-              isAdjustingPin={isAdjustingPin}
-              onConfirmAdjustedPin={() => {
-                setIsAdjustingPin(false);
-                setIsExpanded(true);
-              }}
-              onCancelAdjustPin={() => {
-                setIsAdjustingPin(false);
-                setIsExpanded(true);
-              }}
-              onLocationChange={onLocationUpdated}
-              onResolvedPinChange={(pin) => {
-                setResolvedPickup(pin);
-                onPickupPinChange?.(pin);
-              }}
-            />
+            {!isDesktopViewport && (
+              <MobileCustomerMap
+                center={resolvedPickup?.location}
+                initialMapStyle={selectedMapStyle}
+                onMapStyleChange={setSelectedMapStyle}
+                isAdjustingPin={isAdjustingPin}
+                onConfirmAdjustedPin={() => {
+                  setIsAdjustingPin(false);
+                  setIsExpanded(true);
+                }}
+                onCancelAdjustPin={() => {
+                  setIsAdjustingPin(false);
+                  setIsExpanded(true);
+                }}
+                onLocationChange={onLocationUpdated}
+                onResolvedPinChange={(pin) => {
+                  setResolvedPickup(pin);
+                  onPickupPinChange?.(pin);
+                }}
+              />
+            )}
           </div>
 
           {/* Draggable / Tap-to-Expand White Sheet (Screenshot 4 bottom) */}

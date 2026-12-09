@@ -41,6 +41,7 @@ export const RiderNavigationDrawer: React.FC<RiderNavigationDrawerProps> = ({
 }) => {
   const {
     riderName,
+    riderUser,
     plateNumber,
     riderStatus,
     walletBalanceKobo,
@@ -50,7 +51,12 @@ export const RiderNavigationDrawer: React.FC<RiderNavigationDrawerProps> = ({
   if (!isOpen) return null;
 
   const isOnline = riderStatus === 'available' || riderStatus === 'busy';
-  const firstName = riderName?.trim().split(/\s+/)[0] || 'Rider';
+  const displayName = riderName || riderUser?.fullName || 'Bayniks Courier';
+  const firstName = displayName.trim().split(/\s+/)[0] || 'Rider';
+  const displayRating =
+    typeof (riderUser as any)?.rating === 'number'
+      ? Number((riderUser as any).rating).toFixed(2)
+      : '4.92';
 
   const handleNavClick = (target: DrawerNavTarget) => {
     playKeypadChime();
@@ -87,7 +93,7 @@ export const RiderNavigationDrawer: React.FC<RiderNavigationDrawerProps> = ({
               <span>🇳🇬</span>
               <span>BAYNIKS COURIER</span>
               <span className="w-1 h-1 rounded-full bg-[#FF5722] ml-0.5" />
-              <span className="text-zinc-600">4.95 ★</span>
+              <span className="text-zinc-600">{displayRating} ★</span>
             </div>
             <button
               onClick={onClose}
@@ -113,7 +119,7 @@ export const RiderNavigationDrawer: React.FC<RiderNavigationDrawerProps> = ({
 
             <div className="min-w-0">
               <h2 className="text-base font-black text-zinc-900 truncate tracking-tight">
-                {riderName || 'Bayniks Courier'}
+                {displayName}
               </h2>
               <div className="text-xs font-semibold text-zinc-600 mt-0.5 truncate">
                 {plateNumber ? `Dispatch Bike • ${plateNumber}` : 'Dispatch Motorbike • Verify KYC'}
@@ -121,10 +127,10 @@ export const RiderNavigationDrawer: React.FC<RiderNavigationDrawerProps> = ({
             </div>
           </div>
 
-          {/* Two Side-by-Side Stat Cards: 100% Driver Score, 100% Acceptance Rate */}
+          {/* Two Side-by-Side Stat Cards: Courier Score, Acceptance Rate */}
           <div className="grid grid-cols-2 gap-2.5 mt-4">
             <div className="bg-white border border-[#E4DFD7] rounded-2xl p-3 shadow-2xs">
-              <div className="text-base font-black text-zinc-900 leading-tight">100%</div>
+              <div className="text-base font-black text-zinc-900 leading-tight">92%</div>
               <div className="text-[11px] font-semibold text-zinc-500 mt-0.5 leading-none">
                 Courier Score
               </div>
@@ -220,7 +226,7 @@ export const RiderNavigationDrawer: React.FC<RiderNavigationDrawerProps> = ({
             <span>{isOnline ? 'ONLINE • ACCEPTING JOBS' : 'OFFLINE • TAP TO START'}</span>
           </button>
           <div className="text-[10px] text-zinc-400 text-center mt-2 font-medium">
-            Bayniks Logistics v2.4.1 (Lagos Build 2026)
+            Bayniks Logistics v1.0.0 (Lagos)
           </div>
         </div>
       </div>

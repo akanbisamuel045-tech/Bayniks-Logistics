@@ -89,6 +89,8 @@ export const RiderSupportSheet: React.FC<RiderSupportSheetProps> = ({ isOpen, on
           </div>
 
           <button
+            type="button"
+            aria-label="Close safety support sheet"
             onClick={onClose}
             className="w-8 h-8 rounded-full bg-zinc-100 border border-zinc-200 text-zinc-600 hover:bg-zinc-200 flex items-center justify-center transition-colors active:scale-95 shadow-sm"
           >

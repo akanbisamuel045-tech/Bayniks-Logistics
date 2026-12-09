@@ -148,6 +148,7 @@ export function NewShipmentForm({
   const [hasCargoCover, setHasCargoCover] = useState(initialData?.hasCargoCover ?? true);
 
   const [formError, setFormError] = useState<string | null>(null);
+  const [isLiveEstimateFallback, setIsLiveEstimateFallback] = useState(false);
 
   // Live Pricing API estimate (live browser mode when pickup & dropoff addresses are filled)
   useEffect(() => {
@@ -177,16 +178,23 @@ export function NewShipmentForm({
             ],
           }),
         });
-        if (!res.ok) return;
+        if (!res.ok) {
+          setIsLiveEstimateFallback(true);
+          return;
+        }
         const data = await res.json();
         if (!controller.signal.aborted && typeof data?.totalFareKobo === 'number') {
           setLiveRouteBaseKobo(data.totalFareKobo);
+          setIsLiveEstimateFallback(false);
           if (typeof data.estimatedDistanceKm === 'number') {
             setLiveDistanceKm(data.estimatedDistanceKm);
           }
         }
       } catch {
         // Fallback to deterministic baseline rate
+        if (!controller.signal.aborted) {
+          setIsLiveEstimateFallback(true);
+        }
       }
     }, 220);
 
@@ -468,7 +476,7 @@ export function NewShipmentForm({
                     }
                     placeholder="Enter pickup address"
                     required
-                    className="w-full text-xs font-semibold pl-4 pr-16 py-3 rounded-2xl border border-slate-300 bg-slate-50 text-slate-900 focus:bg-white placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-bayniks-orange focus:border-bayniks-orange transition shadow-xs"
+                    className="w-full text-xs font-semibold pl-4 pr-20 py-3 rounded-2xl border border-slate-300 bg-slate-50 text-slate-900 focus:bg-white placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-bayniks-orange focus:border-bayniks-orange transition shadow-xs"
                   />
                   <button
                     type="button"
@@ -583,7 +591,7 @@ export function NewShipmentForm({
                     }
                     placeholder="Enter delivery address"
                     required
-                    className="w-full text-xs font-semibold pl-4 pr-16 py-3 rounded-2xl border border-slate-300 bg-slate-50 text-slate-900 focus:bg-white placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-bayniks-orange focus:border-bayniks-orange transition shadow-xs"
+                    className="w-full text-xs font-semibold pl-4 pr-20 py-3 rounded-2xl border border-slate-300 bg-slate-50 text-slate-900 focus:bg-white placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-bayniks-orange focus:border-bayniks-orange transition shadow-xs"
                   />
                   <button
                     type="button"
@@ -809,6 +817,11 @@ export function NewShipmentForm({
             <p className="text-[11px] text-slate-500 font-medium">
               Computed based on Lagos Mainland to Island corridor, weight tier, and insurance coverage. Escrow hold locked upon confirmation.
             </p>
+            {isLiveEstimateFallback && (
+              <p className="text-[11px] text-amber-700 bg-amber-100/70 border border-amber-300 rounded-xl px-3 py-1.5 font-semibold">
+                Showing baseline estimate — live route pricing is currently unreachable.
+              </p>
+            )}
           </div>
 
           {/* Submit Action */}

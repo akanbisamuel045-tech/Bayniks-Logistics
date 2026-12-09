@@ -7,11 +7,13 @@ export type InfoSheetMode = 'portal' | 'privacy' | null;
 export interface RiderPortalPrivacyModalProps {
   mode: InfoSheetMode;
   onClose: () => void;
+  onOpenKyc?: () => void;
 }
 
 export const RiderPortalPrivacyModal: React.FC<RiderPortalPrivacyModalProps> = ({
   mode,
   onClose,
+  onOpenKyc,
 }) => {
   const { riderUser, riderName, plateNumber, kycStatus, todayEarningsKobo } = useRiderStore();
 
@@ -60,7 +62,7 @@ export const RiderPortalPrivacyModal: React.FC<RiderPortalPrivacyModalProps> = (
                 </div>
                 <div className="flex justify-between">
                   <span className="text-zinc-400 font-bold uppercase text-[10px]">Active Plate</span>
-                  <span className="font-mono font-bold text-[#18181B]">{plateNumber || 'LSR908KY'}</span>
+                  <span className="font-mono font-bold text-[#18181B]">{plateNumber || 'Not linked'}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-zinc-400 font-bold uppercase text-[10px]">KYC Compliance</span>
@@ -76,6 +78,15 @@ export const RiderPortalPrivacyModal: React.FC<RiderPortalPrivacyModalProps> = (
               <p>
                 Settlement statements, VAT commission receipts, and weekly NIP payout schedules mirror directly with your authenticated Bayniks account.
               </p>
+              {kycStatus !== 'approved' && onOpenKyc && (
+                <button
+                  type="button"
+                  onClick={onOpenKyc}
+                  className="w-full py-2.5 px-4 rounded-xl bg-[#FF5722] hover:bg-[#e64a19] text-white font-black text-xs uppercase tracking-wider transition cursor-pointer"
+                >
+                  Complete KYC Verification
+                </button>
+              )}
             </div>
           ) : (
             <div className="space-y-3" data-testid="privacy-info-content">

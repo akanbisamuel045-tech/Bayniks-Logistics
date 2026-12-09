@@ -88,10 +88,11 @@ export function ProfileSettingsView({
   const { theme, setTheme, isDark } = useTheme();
   const isTest = isUnitTestEnv();
   const useLiveMode = !isTest || isFetchMocked();
+  const hasLiveSession = !useLiveMode || Boolean(getStoredAuth().token);
 
   const LIVE_EMPTY_PROFILE: UserProfileData = {
     displayName: 'Customer Account',
-    senderTag: 'bayniks_user',
+    senderTag: '',
     phone: '',
     email: '',
     company: '',
@@ -378,14 +379,24 @@ export function ProfileSettingsView({
                       </span>
                     )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('edit')}
-                    className="px-3 py-1.5 rounded-xl text-[11px] font-extrabold border transition active:scale-95 shrink-0 flex items-center gap-1 bg-white/10 hover:bg-white/20 text-white border-white/20 cursor-pointer"
-                  >
-                    <Edit3 className="w-3 h-3" />
-                    <span>Edit</span>
-                  </button>
+                  {hasLiveSession ? (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('edit')}
+                      className="px-3 py-1.5 rounded-xl text-[11px] font-extrabold border transition active:scale-95 shrink-0 flex items-center gap-1 bg-white/10 hover:bg-white/20 text-white border-white/20 cursor-pointer"
+                    >
+                      <Edit3 className="w-3 h-3" />
+                      <span>Edit</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => router.push('/auth/signin')}
+                      className="px-3 py-1.5 rounded-xl text-[11px] font-extrabold border transition active:scale-95 shrink-0 bg-[#FF6D1F] hover:bg-[#EA580C] text-white border-transparent cursor-pointer"
+                    >
+                      Sign In
+                    </button>
+                  )}
                 </div>
                 <p className="text-xs text-neutral-300 mt-0.5 font-mono">
                   {profile.phone ? (profile.phone.startsWith('+') ? profile.phone : `+234 ${profile.phone}`) : 'Not signed in'}
@@ -393,9 +404,11 @@ export function ProfileSettingsView({
                 <p className="text-[11px] text-neutral-400 truncate mt-0.5">
                   {profile.email || 'Sign in to sync receipts'}
                 </p>
-                <p className="text-[10px] text-[#FB923C] font-semibold truncate mt-0.5">
-                  @{profile.senderTag}{profile.company ? ` • ${profile.company}` : ''}
-                </p>
+                {profile.senderTag && (
+                  <p className="text-[10px] text-[#FB923C] font-semibold truncate mt-0.5">
+                    @{profile.senderTag}{profile.company ? ` • ${profile.company}` : ''}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -654,15 +667,25 @@ export function ProfileSettingsView({
             </button>
           </div>
 
-          {/* Sign Out Button */}
-          <button
-            type="button"
-            onClick={handleSignOut}
-            className="w-full py-3.5 px-4 rounded-2xl border text-xs font-bold flex items-center justify-center space-x-2 transition active:scale-[0.98] bg-white border-neutral-200 text-rose-600 hover:bg-rose-50 shadow-2xs cursor-pointer"
-          >
-            <LogOut className="w-4 h-4" />
-            <span>Sign Out</span>
-          </button>
+          {/* Sign Out / Sign In Button */}
+          {hasLiveSession ? (
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="w-full py-3.5 px-4 rounded-2xl border text-xs font-bold flex items-center justify-center space-x-2 transition active:scale-[0.98] bg-white border-neutral-200 text-rose-600 hover:bg-rose-50 shadow-2xs cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+              <span>Sign Out</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => router.push('/auth/signin')}
+              className="w-full py-3.5 px-4 rounded-2xl text-xs font-extrabold flex items-center justify-center space-x-2 transition active:scale-[0.98] bg-[#FF6D1F] hover:bg-[#EA580C] text-white shadow-bolt-glow cursor-pointer"
+            >
+              <span>Sign In to Bayniks Account</span>
+            </button>
+          )}
         </div>
       )}
 

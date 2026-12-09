@@ -418,8 +418,10 @@ function VendorWorkstationContent() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                   <div>
-                    <label className="text-[11px] text-slate-600 font-medium">Warehouse Address</label>
+                    <label htmlFor="vendorHubAddressInput" className="text-[11px] text-slate-600 font-medium">Warehouse Address</label>
                     <input
+                      id="vendorHubAddressInput"
+                      name="warehouseAddress"
                       type="text"
                       value={pickup.address}
                       onChange={(e) => setPickup({ ...pickup, address: e.target.value })}
@@ -428,8 +430,10 @@ function VendorWorkstationContent() {
                   </div>
 
                   <div>
-                    <label className="text-[11px] text-slate-600 font-medium">Mandatory Hub Landmark</label>
+                    <label htmlFor="vendorHubLandmarkInput" className="text-[11px] text-slate-600 font-medium">Mandatory Hub Landmark</label>
                     <input
+                      id="vendorHubLandmarkInput"
+                      name="warehouseLandmark"
                       type="text"
                       value={pickup.landmark}
                       onChange={(e) => setPickup({ ...pickup, landmark: e.target.value })}
@@ -438,8 +442,10 @@ function VendorWorkstationContent() {
                   </div>
 
                   <div>
-                    <label className="text-[11px] text-slate-600 font-medium">Hub Contact Person</label>
+                    <label htmlFor="vendorHubContactInput" className="text-[11px] text-slate-600 font-medium">Hub Contact Person</label>
                     <input
+                      id="vendorHubContactInput"
+                      name="hubContactName"
                       type="text"
                       value={pickup.contactName}
                       onChange={(e) => setPickup({ ...pickup, contactName: e.target.value })}
@@ -448,8 +454,10 @@ function VendorWorkstationContent() {
                   </div>
 
                   <div>
-                    <label className="text-[11px] text-slate-600 font-medium">Hub Phone (E.164)</label>
+                    <label htmlFor="vendorHubPhoneInput" className="text-[11px] text-slate-600 font-medium">Hub Phone (E.164)</label>
                     <input
+                      id="vendorHubPhoneInput"
+                      name="hubContactPhone"
                       type="text"
                       value={pickup.contactPhone}
                       onChange={(e) => setPickup({ ...pickup, contactPhone: e.target.value })}

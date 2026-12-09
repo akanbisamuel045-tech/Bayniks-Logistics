@@ -251,18 +251,14 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
     return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
   };
 
-  const handleToggleOnline = () => {
+  const handleToggleOnline = async () => {
     if (kycStatus === 'pending_review') {
       showToast('Documents Under Verification. Account activated soon!');
     }
-    toggleOnlineStatus();
-    if (!isOnline) {
-      playMissionAcceptChime();
-      showToast('You are now ONLINE. Scanning dispatch corridor...');
-    } else {
-      playKeypadChime();
+    const wasOnline = isOnline;
+    await toggleOnlineStatus();
+    if (wasOnline && useRiderStore.getState().riderStatus !== 'available') {
       setDestinationModeAddress(null);
-      showToast('Shift paused. You are now OFFLINE');
     }
   };
 

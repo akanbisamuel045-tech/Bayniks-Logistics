@@ -29,6 +29,7 @@ export const DestinationModeSheet: React.FC<DestinationModeSheetProps> = ({
   const { showToast, savedAddresses, updateSavedAddress } = useRiderStore();
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftAddress, setDraftAddress] = useState('');
+  const [showQuotaInfo, setShowQuotaInfo] = useState(false);
 
   if (!isOpen) return null;
 
@@ -95,8 +96,20 @@ export const DestinationModeSheet: React.FC<DestinationModeSheetProps> = ({
               Deliveries towards destination
             </h3>
             <div className="text-xs text-zinc-500 font-semibold mt-0.5">
-              2 of 2 remaining today • <span className="text-[#FF5722] underline cursor-pointer">Read more</span>
+              2 of 2 remaining today •{' '}
+              <button
+                type="button"
+                onClick={() => setShowQuotaInfo((prev) => !prev)}
+                className="text-[#FF5722] underline cursor-pointer font-semibold"
+              >
+                {showQuotaInfo ? 'Hide info' : 'Read more'}
+              </button>
             </div>
+            {showQuotaInfo && (
+              <p className="text-[11px] text-zinc-500 mt-1 leading-snug">
+                Destination mode matches express drop-offs heading along your selected Lagos corridor up to 2 shifts per day.
+              </p>
+            )}
           </div>
           <button
             type="button"

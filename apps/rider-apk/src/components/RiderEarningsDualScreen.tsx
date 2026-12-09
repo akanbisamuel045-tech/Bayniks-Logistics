@@ -693,10 +693,10 @@ export const RiderEarningsDualScreen: React.FC<RiderEarningsDualScreenProps> = (
             <div className="px-4 pt-2 pb-5">
               <div className="relative h-48 flex">
                 {/* Y-Axis Labels */}
-                <div className="w-14 shrink-0 flex flex-col justify-between text-[10px] font-semibold text-zinc-400 pr-2 py-0.5 text-right tabular-nums whitespace-nowrap">
-                  <span>{currentPeriod.yMaxNaira} ₦</span>
-                  <span>{yMid} ₦</span>
-                  <span>0 ₦</span>
+                <div className="w-16 shrink-0 flex flex-col justify-between text-[10px] font-semibold text-zinc-400 pr-2 py-0.5 text-right tabular-nums whitespace-nowrap">
+                  <span>{formatNairaPlain(currentPeriod.yMaxNaira)}</span>
+                  <span>{formatNairaPlain(yMid)}</span>
+                  <span>₦0</span>
                 </div>
 
                 {/* Plot Area */}

@@ -318,7 +318,7 @@ export function ActiveDeliveriesView({
             </div>
             <div>
               <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#FF6D1F] block">
-                LIVE GPS TELEMETRY ACTIVE
+                {selectedOrder ? 'LIVE GPS TELEMETRY ACTIVE' : 'IDLE • NO ACTIVE COURIERS'}
               </span>
               <h3 className="text-sm sm:text-base font-extrabold text-white">
                 {selectedOrder

@@ -666,6 +666,10 @@ export function App() {
       <RiderPortalPrivacyModal
         mode={infoSheetMode}
         onClose={() => setInfoSheetMode(null)}
+        onOpenKyc={() => {
+          setInfoSheetMode(null);
+          setActiveTab('kyc');
+        }}
       />
 
       {/* Feature 7: Anti-Cheat Mock Location (Fake GPS) Warning Modal */}

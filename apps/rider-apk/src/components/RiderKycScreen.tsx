@@ -819,11 +819,13 @@ export const RiderKycScreen: React.FC<RiderKycScreenProps> = ({ onBack, onComple
 
               {/* Gender */}
               <div>
-                <label className="block text-xs font-bold text-zinc-900 mb-1.5">
+                <label htmlFor="kyc-gender-select" className="block text-xs font-bold text-zinc-900 mb-1.5">
                   Gender
                 </label>
                 <div className="relative">
                   <select
+                    id="kyc-gender-select"
+                    aria-label="Gender"
                     value={gender}
                     onChange={(e) => setGender(e.target.value)}
                     className="w-full h-12 px-4 pr-10 bg-[#F4F4F6] border border-transparent rounded-xl text-sm font-semibold text-zinc-800 focus:outline-none focus:bg-white focus:border-zinc-300 appearance-none transition-all"

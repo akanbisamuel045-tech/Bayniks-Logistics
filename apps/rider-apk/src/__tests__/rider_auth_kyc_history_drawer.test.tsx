@@ -357,6 +357,9 @@ describe('Rider App: Auth, KYC, Delivery History & Left Drawer Suite', () => {
       );
 
       expect(screen.getByText(/BAYNIKS COURIER/i)).toBeDefined();
+      expect(screen.getByText(/4\.92 ★/i)).toBeDefined();
+      expect(screen.getByText(/92%/i)).toBeDefined();
+      expect(screen.getByText(/Bayniks Logistics v1\.0\.0/i)).toBeDefined();
       expect(screen.getByText(/Babajide Adeleke/i)).toBeDefined();
       expect(screen.getByText(/^Earnings$/i)).toBeDefined();
       expect(screen.getByText(/Delivery history/i)).toBeDefined();

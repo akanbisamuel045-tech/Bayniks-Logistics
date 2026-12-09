@@ -155,7 +155,7 @@ export const RiderSettingsScreen: React.FC<RiderSettingsScreenProps> = ({
   const [selectedLanguage, setSelectedLanguage] = useState<string>('English, United Kingdom, GB');
 
   const activeVehicle = vehicles.find((v) => v.id === selectedVehicleId) || vehicles[0] || INITIAL_VEHICLES[0]!;
-  const displayName = riderName || riderUser?.fullName || 'Evans King';
+  const displayName = riderName || riderUser?.fullName || 'Bayniks Courier';
   const displayPhone = riderUser?.phone || '+2347033129971';
   const displayEmail = riderUser?.email || 'evans@bayniks.ng';
   const inviteCode = 'EVANSK1043';
