@@ -218,12 +218,14 @@ export default function TrackingPage({
     }
 
     const currentPos: LatLng = { lat: liveTelemetry.lat, lng: liveTelemetry.lng };
+    const activeStop =
+      trackingData?.stops?.find((s) => s.status !== 'delivered') ||
+      trackingData?.stops?.[trackingData.stops.length - 1];
     const targetPos =
-      routeCoordinates.length > 0
-        ? routeCoordinates[routeCoordinates.length - 1]!
-        : trackingData?.stops[trackingData.stops.length - 1]?.dropoffLocation || currentPos;
+      activeStop?.dropoffLocation ||
+      (routeCoordinates.length > 0 ? routeCoordinates[routeCoordinates.length - 1]! : currentPos);
     return computeRemainingDistanceAndEta(currentPos, targetPos, liveTelemetry.speed || 25);
-  }, [liveTelemetry, routeCoordinates, trackingData?.estimatedDistanceKm]);
+  }, [liveTelemetry, routeCoordinates, trackingData?.estimatedDistanceKm, trackingData?.stops]);
 
   // Local Client Simulation Mode
   const toggleSimulation = () => {

@@ -94,6 +94,7 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
     ratePassenger,
     tripsCompletedToday,
     sendChatMessage,
+    riderUser,
   } = useRiderStore();
 
   const isOnline = riderStatus === 'available' || riderStatus === 'busy';
@@ -901,7 +902,12 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
                     <span className="text-sm font-black text-[#18181B] font-mono tracking-tight">
                       92%
                     </span>
-                    <span className="text-[10px] text-[#FF5722] font-bold">★ 4.92</span>
+                    <span className="text-[10px] text-[#FF5722] font-bold">
+                      ★{' '}
+                      {typeof (riderUser as any)?.rating === 'number'
+                        ? Number((riderUser as any).rating).toFixed(2)
+                        : '4.92'}
+                    </span>
                   </div>
                   <span className="text-[9px] text-[#FF5722] font-bold">Great</span>
                 </div>

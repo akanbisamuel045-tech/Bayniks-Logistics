@@ -11,7 +11,7 @@ import {
   PayoutTransaction,
 } from '../models';
 import { AuthService } from '../services/auth.service';
-import { toGeoJsonPoint } from '@logistics/shared-types';
+import { toGeoJsonPoint, encodeGooglePolyline } from '@logistics/shared-types';
 
 dotenv.config();
 
@@ -321,7 +321,12 @@ export async function seedDemoEcosystem(options?: {
         status: 'pending' as const,
       },
     ],
-    encodedRoutePolyline: 'q_`iF~js|U_ulLnnqC_mqNvxq`@_olLvnqC',
+    encodedRoutePolyline: encodeGooglePolyline([
+      { lat: 6.5181, lng: 3.3768 },
+      { lat: 6.5085, lng: 3.3892 },
+      { lat: 6.4698, lng: 3.4048 },
+      { lat: 6.4281, lng: 3.4246 },
+    ]),
   };
 
   if (liveOrder) {
@@ -372,7 +377,11 @@ export async function seedDemoEcosystem(options?: {
         proofOfDeliveryPhotoUrl: 'https://cdn.bayniks.com/pod/byn-done02-pod.jpg',
       },
     ],
-    encodedRoutePolyline: '_p~iF~ps|U_ulLnnqC_mqNvxq`@',
+    encodedRoutePolyline: encodeGooglePolyline([
+      { lat: 6.4531, lng: 3.3886 },
+      { lat: 6.4495, lng: 3.431 },
+      { lat: 6.4474, lng: 3.4735 },
+    ]),
   };
 
   if (doneOrder) {

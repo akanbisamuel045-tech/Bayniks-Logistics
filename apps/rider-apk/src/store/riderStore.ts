@@ -1167,6 +1167,11 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
       set((state) => ({
         kycStatus: (profile.kycStatus as KycReviewStatus) || state.kycStatus,
         kycRejectionReason: profile.kycRejectionReason || null,
+        riderStatus:
+          !state.activeOrder &&
+          (profile.status === 'available' || profile.status === 'busy' || profile.status === 'offline')
+            ? profile.status
+            : state.riderStatus,
         plateNumber: profile.plateNumber || state.plateNumber,
         riderName: user?.fullName || state.riderName,
         riderUser: state.riderUser
@@ -1176,6 +1181,7 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
               email: user?.email || state.riderUser.email,
               plateNumber: profile.plateNumber || state.riderUser.plateNumber,
               vehicleType: profile.vehicleType || state.riderUser.vehicleType,
+              rating: typeof profile.rating === 'number' ? profile.rating : (state.riderUser as any)?.rating,
               isVerified: user?.isVerified ?? state.riderUser.isVerified,
             }
           : state.riderUser,
