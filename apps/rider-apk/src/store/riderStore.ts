@@ -754,9 +754,13 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
   isAuthModalOpen: false,
   setAuthModalOpen: (open: boolean) => set({ isAuthModalOpen: open }),
 
-  loginRider: async (phone: string, password: string, apiBaseUrl = '') => {
+  loginRider: async (identifier: string, password: string, apiBaseUrl = '') => {
     set({ isSubmitting: true });
-    const normalizedPhone = phone.startsWith('+234') ? phone : `+234${phone.replace(/^0/, '')}`;
+    const trimmed = identifier.trim();
+    const isEmail = trimmed.includes('@');
+    const normalizedPhone = trimmed.startsWith('+234')
+      ? trimmed
+      : `+234${trimmed.replace(/^0/, '')}`;
     const targetUrl = apiBaseUrl || (import.meta as any).env?.VITE_API_BASE_URL || '';
     const allowSimFallback = get().simulationMode && !apiBaseUrl;
 
@@ -767,7 +771,11 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
         const res = await fetch(`${targetUrl}/api/v1/auth/login`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ phone: normalizedPhone, password }),
+          body: JSON.stringify(
+            isEmail
+              ? { email: trimmed.toLowerCase(), password }
+              : { phone: normalizedPhone, password }
+          ),
           signal: controller.signal,
         });
         clearTimeout(timeoutId);
@@ -777,7 +785,7 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
 
         if (!res.ok) {
           set({ isSubmitting: false });
-          return { success: false, error: data.error || 'Invalid phone or password' };
+          return { success: false, error: data.error || 'Invalid credentials or password' };
         }
         if (data.user && token) {
           const riderUser: RiderUser = {
@@ -836,8 +844,8 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
     const mockUser: RiderUser = {
       id: 'usr-rider-' + Math.floor(1000 + Math.random() * 9000),
       fullName: userFullName,
-      phone: normalizedPhone,
-      email: `${userFullName.toLowerCase().replace(/\s+/g, '.')}@bayniks.ng`,
+      phone: isEmail ? '+2348000000000' : normalizedPhone,
+      email: isEmail ? trimmed.toLowerCase() : `${userFullName.toLowerCase().replace(/\s+/g, '.')}@bayniks.ng`,
       role: 'rider',
       isVerified: false,
       plateNumber: get().plateNumber || '',

@@ -14,6 +14,7 @@
     "test": "turbo run test",
     "seed": "npm run seed --workspace=api",
     "demo:seed": "npm run demo:seed --workspace=api",
+    "redis:ensure": "node scripts/ensure-local-redis.mjs",
     "deploy:verify": "node scripts/deploy-verify.mjs"
   },
   "devDependencies": {

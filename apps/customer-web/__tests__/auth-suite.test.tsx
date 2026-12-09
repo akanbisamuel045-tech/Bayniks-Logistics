@@ -203,8 +203,10 @@ describe('Stage 3: Authentication Suite (SignIn, SignUp & 6-Digit OTP)', () => {
       );
 
       const vals = ['1', '2', '3', '4', '5', '6'];
-      vals.forEach((v, idx) => {
-        fireEvent.change(screen.getByLabelText(`OTP Digit ${idx + 1}`), { target: { value: v } });
+      await act(async () => {
+        vals.forEach((v, idx) => {
+          fireEvent.change(screen.getByLabelText(`OTP Digit ${idx + 1}`), { target: { value: v } });
+        });
       });
 
       await vi.waitFor(() => {
@@ -262,7 +264,9 @@ describe('Stage 3: Authentication Suite (SignIn, SignUp & 6-Digit OTP)', () => {
       );
 
       fireEvent.click(screen.getByRole('button', { name: /email address/i }));
-      fireEvent.click(screen.getByRole('button', { name: /sign in to account/i }));
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /sign in to account/i }));
+      });
 
       await vi.waitFor(() => expect(onSuccess).toHaveBeenCalled());
       expect(fetchMock).toHaveBeenCalledWith(
@@ -290,7 +294,9 @@ describe('Stage 3: Authentication Suite (SignIn, SignUp & 6-Digit OTP)', () => {
       fireEvent.change(screen.getByLabelText(/mobile phone/i), {
         target: { value: '08123456789' },
       });
-      fireEvent.click(screen.getByRole('button', { name: /continue to phone verification/i }));
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /continue to phone verification/i }));
+      });
 
       await vi.waitFor(() => expect(onProceed).toHaveBeenCalledWith('+2348123456789'));
       const registerCall = fetchMock.mock.calls.find(([u]) => String(u) === '/api/v1/auth/register');

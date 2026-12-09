@@ -44,6 +44,61 @@ const SURGE_ZONES: Array<{ id: string; label: string; location: LatLng }> = [
   { id: 'vi', label: 'VI 1.5x', location: { lat: 6.4281, lng: 3.4219 } },
 ];
 
+function rewriteShieldFilterNode(node: any): any {
+  if (!Array.isArray(node)) return node;
+  if (
+    (node[0] === '<=' || node[0] === '<') &&
+    Array.isArray(node[1]) &&
+    node[1][0] === 'get' &&
+    node[1][1] === 'ref_length' &&
+    typeof node[2] === 'number'
+  ) {
+    return [
+      'all',
+      ['has', 'ref_length'],
+      [node[0], ['to-number', ['get', 'ref_length'], 99], node[2]],
+    ];
+  }
+  return node.map(rewriteShieldFilterNode);
+}
+
+export function sanitizeOpenFreeMapStyle<T extends Record<string, any>>(styleJson: T): T {
+  if (!styleJson || !Array.isArray((styleJson as any).layers)) return styleJson;
+  return {
+    ...styleJson,
+    layers: (styleJson as any).layers.map((layer: any) =>
+      layer && layer.filter ? { ...layer, filter: rewriteShieldFilterNode(layer.filter) } : layer
+    ),
+  };
+}
+
+const sanitizedRiderStyleCache = new Map<string, Promise<any>>();
+
+async function loadSanitizedRiderStyle(styleUrl: string): Promise<any> {
+  let pending = sanitizedRiderStyleCache.get(styleUrl);
+  if (!pending) {
+    pending = (async () => {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 5000);
+      try {
+        const res = await fetch(styleUrl, { signal: controller.signal });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = await res.json();
+        return sanitizeOpenFreeMapStyle(json);
+      } finally {
+        clearTimeout(timeoutId);
+      }
+    })();
+    sanitizedRiderStyleCache.set(styleUrl, pending);
+  }
+  try {
+    return await pending;
+  } catch {
+    sanitizedRiderStyleCache.delete(styleUrl);
+    return OSM_FALLBACK_STYLE;
+  }
+}
+
 /** Safely probes browser WebGL availability without crashing JSDOM unit tests. */
 function hasWebGLSupport(): boolean {
   if (typeof window === 'undefined' || typeof document === 'undefined') return false;
@@ -310,69 +365,79 @@ const MapLibreVectorCanvas: React.FC<{
     let fellBackToOsm = false;
     let isDisposed = false;
     let loaded = false;
+    let activeMap: maplibregl.Map | null = null;
+    let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const map = new maplibregl.Map({
-      container: containerRef.current,
-      style: OPENFREEMAP_POSITRON_STYLE_URL,
-      center: toLngLatArray(latestFocusRef.current),
-      zoom,
-      pitch,
-      bearing: pitch > 0 ? riderBearing : 0,
-      interactive,
-      attributionControl: false,
-    });
+    const initMap = async () => {
+      const resolvedStyle = await loadSanitizedRiderStyle(OPENFREEMAP_POSITRON_STYLE_URL);
+      if (isDisposed || !containerRef.current) return;
 
-    map.on('style.load', () => {
-      if (isDisposed) return;
-      loaded = true;
-      setStyleReady(true);
-      try {
-        map.jumpTo({
-          center: toLngLatArray(latestFocusRef.current),
-          zoom,
-          pitch,
-          bearing: pitch > 0 ? riderBearing : 0,
-        });
-      } catch {
-        // Ignore camera sync errors
-      }
-    });
+      const map = new maplibregl.Map({
+        container: containerRef.current,
+        style: resolvedStyle,
+        center: toLngLatArray(latestFocusRef.current),
+        zoom,
+        pitch,
+        bearing: pitch > 0 ? riderBearing : 0,
+        interactive,
+        attributionControl: false,
+      });
 
-    // Guard fallback timer in case OpenFreeMap vector style stalls
-    const fallbackTimer = setTimeout(() => {
-      if (!loaded && !fellBackToOsm && !isDisposed) {
-        fellBackToOsm = true;
-        setStyleReady(false);
+      map.on('style.load', () => {
+        if (isDisposed) return;
+        loaded = true;
+        setStyleReady(true);
         try {
-          map.setStyle(OSM_FALLBACK_STYLE);
+          map.jumpTo({
+            center: toLngLatArray(latestFocusRef.current),
+            zoom,
+            pitch,
+            bearing: pitch > 0 ? riderBearing : 0,
+          });
         } catch {
-          // Ignore teardown races
+          // Ignore camera sync errors
         }
-      }
-    }, 5500);
+      });
 
-    map.on('error', (evt: any) => {
-      if (isDisposed || fellBackToOsm || loaded) return;
-      const status = evt?.error?.status;
-      if (status && status >= 400 && evt?.sourceId === undefined) {
-        fellBackToOsm = true;
-        setStyleReady(false);
-        try {
-          map.setStyle(OSM_FALLBACK_STYLE);
-        } catch {
-          // Ignore teardown races
+      // Guard fallback timer in case OpenFreeMap vector style stalls
+      fallbackTimer = setTimeout(() => {
+        if (!loaded && !fellBackToOsm && !isDisposed) {
+          fellBackToOsm = true;
+          setStyleReady(false);
+          try {
+            map.setStyle(OSM_FALLBACK_STYLE);
+          } catch {
+            // Ignore teardown races
+          }
         }
-      }
-    });
+      }, 5500);
 
-    mapRef.current = map;
+      map.on('error', (evt: any) => {
+        if (isDisposed || fellBackToOsm || loaded) return;
+        const status = evt?.error?.status;
+        if (status && status >= 400 && evt?.sourceId === undefined) {
+          fellBackToOsm = true;
+          setStyleReady(false);
+          try {
+            map.setStyle(OSM_FALLBACK_STYLE);
+          } catch {
+            // Ignore teardown races
+          }
+        }
+      });
+
+      activeMap = map;
+      mapRef.current = map;
+    };
+
+    void initMap();
 
     return () => {
       isDisposed = true;
-      clearTimeout(fallbackTimer);
+      if (fallbackTimer) clearTimeout(fallbackTimer);
       markersRef.current.forEach((m) => m.remove());
       markersRef.current = [];
-      map.remove();
+      activeMap?.remove();
       mapRef.current = null;
       setStyleReady(false);
     };

@@ -675,7 +675,7 @@ export function NewShipmentForm({
 
             {/* Size Selector Cards */}
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-2">Select Package Tier</label>
+              <span className="block text-xs font-bold text-slate-700 mb-2">Select Package Tier</span>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <button
                   type="button"
@@ -741,8 +741,10 @@ export function NewShipmentForm({
 
             {/* Add-on Toggles */}
             <div className="pt-2 grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <label className="flex items-center space-x-2.5 p-3 rounded-2xl bg-slate-50 border border-slate-200 cursor-pointer select-none">
+              <label htmlFor="addonFragile" className="flex items-center space-x-2.5 p-3 rounded-2xl bg-slate-50 border border-slate-200 cursor-pointer select-none">
                 <input
+                  id="addonFragile"
+                  name="isFragile"
                   type="checkbox"
                   checked={isFragile}
                   onChange={(e) => setIsFragile(e.target.checked)}
@@ -754,8 +756,10 @@ export function NewShipmentForm({
                 </div>
               </label>
 
-              <label className="flex items-center space-x-2.5 p-3 rounded-2xl bg-slate-50 border border-slate-200 cursor-pointer select-none">
+              <label htmlFor="addonPriority" className="flex items-center space-x-2.5 p-3 rounded-2xl bg-slate-50 border border-slate-200 cursor-pointer select-none">
                 <input
+                  id="addonPriority"
+                  name="isPriority"
                   type="checkbox"
                   checked={isPriority}
                   onChange={(e) => setIsPriority(e.target.checked)}
@@ -767,8 +771,10 @@ export function NewShipmentForm({
                 </div>
               </label>
 
-              <label className="flex items-center space-x-2.5 p-3 rounded-2xl bg-slate-50 border border-slate-200 cursor-pointer select-none">
+              <label htmlFor="addonCargoCover" className="flex items-center space-x-2.5 p-3 rounded-2xl bg-slate-50 border border-slate-200 cursor-pointer select-none">
                 <input
+                  id="addonCargoCover"
+                  name="hasCargoCover"
                   type="checkbox"
                   checked={hasCargoCover}
                   onChange={(e) => setHasCargoCover(e.target.checked)}

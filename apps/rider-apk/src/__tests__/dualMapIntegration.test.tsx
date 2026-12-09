@@ -2,7 +2,7 @@
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BayniksLiveMap } from '../components/map/BayniksLiveMap';
+import { BayniksLiveMap, sanitizeOpenFreeMapStyle } from '../components/map/BayniksLiveMap';
 import { RiderCockpitMapHome } from '../components/RiderCockpitMapHome';
 import { FullMapScreen } from '../components/FullMapScreen';
 import { RiderSettingsScreen } from '../components/RiderSettingsScreen';
@@ -167,6 +167,33 @@ describe('Dual Real Map Integration (#1 Google Maps + #2 MapLibre GL JS)', () =>
     fireEvent.click(engineRow);
     expect(useRiderStore.getState().preferredMapEngine).toBe('maplibre');
     expect(screen.getByTestId('settings-map-engine-row').textContent).toContain('MapLibre Vector (#2 Open-Source)');
+  });
+
+  it('sanitizes OpenFreeMap shield layer ref_length filters against null feature properties', () => {
+    const sampleStyle = {
+      version: 8,
+      layers: [
+        {
+          id: 'highway-shield-non-us',
+          filter: ['all', ['<=', ['get', 'ref_length'], 6], ['match', ['get', 'network'], ['us-highway'], false, true]],
+        },
+        {
+          id: 'highway-shield-us-interstate',
+          filter: ['all', ['<=', ['get', 'ref_length'], 6], ['match', ['get', 'network'], ['us-interstate'], true, false]],
+        },
+        {
+          id: 'road_shield_us',
+          filter: ['all', ['<=', ['get', 'ref_length'], 6]],
+        },
+      ],
+    };
+
+    const sanitized = sanitizeOpenFreeMapStyle(sampleStyle);
+    for (const layer of sanitized.layers) {
+      const json = JSON.stringify(layer.filter);
+      expect(json).toContain('["has","ref_length"]');
+      expect(json).toContain('["to-number",["get","ref_length"],99]');
+    }
   });
 });
 

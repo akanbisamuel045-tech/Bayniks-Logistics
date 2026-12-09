@@ -48,6 +48,7 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
   } = useRiderStore();
 
   const [mode, setMode] = useState<'welcome' | 'login_options' | 'login' | 'register' | 'otp_method' | 'otp'>('login');
+  const [loginMethod, setLoginMethod] = useState<'phone' | 'email'>('phone');
 
   React.useEffect(() => {
     setMode(initialMode);
@@ -100,7 +101,13 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
-    if (!phone || phone.length < 10) {
+    if (loginMethod === 'email') {
+      if (!email.trim() || !email.trim().includes('@')) {
+        setErrorMsg('Please enter a valid rider email address');
+        playErrorChime();
+        return;
+      }
+    } else if (!phone || phone.length < 10) {
       setErrorMsg('Please enter a valid 10 or 11-digit Nigerian phone number');
       playErrorChime();
       return;
@@ -111,13 +118,18 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
       return;
     }
 
-    const res = await loginRider(phone, password);
+    const res = await loginRider(loginMethod === 'email' ? email.trim() : phone, password);
     if (res.success) {
       playMissionAcceptChime();
       onClose();
     } else {
       playErrorChime();
-      setErrorMsg(res.error || 'Failed to sign in. Please verify your phone and password.');
+      setErrorMsg(
+        res.error ||
+          (loginMethod === 'email'
+            ? 'Failed to sign in. Please verify your email and password.'
+            : 'Failed to sign in. Please verify your phone and password.')
+      );
     }
   };
 
@@ -355,27 +367,49 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
                 </p>
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-zinc-700 mb-1">
-                  Nigerian Phone Number
-                </label>
-                <div className="relative">
-                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-zinc-500 flex items-center gap-1.5">
-                    <span>🇳🇬</span> +234
-                  </span>
-                  <input
-                    id="rider-login-phone"
-                    name="phone"
-                    autoComplete="tel-national"
-                    type="tel"
-                    value={phone.replace(/^\+234/, '').replace(/^0/, '')}
-                    onChange={(e) => setPhone(e.target.value)}
-                    placeholder={simulationMode ? '803 123 4567' : '800 000 0000'}
-                    className="w-full pl-24 pr-4 py-3 bg-[#F4F4F5] border border-zinc-200 rounded-2xl text-sm font-semibold text-zinc-900 focus:outline-none focus:border-[#FF5722] focus:bg-white transition-colors"
-                    required
-                  />
+              {loginMethod === 'phone' ? (
+                <div>
+                  <label htmlFor="rider-login-phone" className="block text-xs font-bold text-zinc-700 mb-1">
+                    Nigerian Phone Number
+                  </label>
+                  <div className="relative">
+                    <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-zinc-500 flex items-center gap-1.5">
+                      <span>🇳🇬</span> +234
+                    </span>
+                    <input
+                      id="rider-login-phone"
+                      name="phone"
+                      autoComplete="tel-national"
+                      type="tel"
+                      value={phone.replace(/^\+234/, '').replace(/^0/, '')}
+                      onChange={(e) => setPhone(e.target.value)}
+                      placeholder={simulationMode ? '803 123 4567' : '800 000 0000'}
+                      className="w-full pl-24 pr-4 py-3 bg-[#F4F4F5] border border-zinc-200 rounded-2xl text-sm font-semibold text-zinc-900 focus:outline-none focus:border-[#FF5722] focus:bg-white transition-colors"
+                      required
+                    />
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div>
+                  <label htmlFor="rider-login-email" className="block text-xs font-bold text-zinc-700 mb-1">
+                    Email Address
+                  </label>
+                  <div className="relative">
+                    <Mail size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-400" />
+                    <input
+                      id="rider-login-email"
+                      name="email"
+                      autoComplete="email"
+                      type="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="rider@bayniks.com"
+                      className="w-full pl-10 pr-4 py-3 bg-[#F4F4F5] border border-zinc-200 rounded-2xl text-sm font-semibold text-zinc-900 focus:outline-none focus:border-[#FF5722] focus:bg-white transition-colors"
+                      required
+                    />
+                  </div>
+                </div>
+              )}
 
               <div>
                 <div className="flex items-center justify-between mb-1">
@@ -466,13 +500,24 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
 
                 <button
                   type="button"
-                  onClick={() =>
-                    showToast('Rider login requires your registered Nigerian phone number above.')
-                  }
+                  onClick={() => {
+                    playKeypadChime();
+                    setErrorMsg(null);
+                    setLoginMethod((prev) => (prev === 'phone' ? 'email' : 'phone'));
+                  }}
                   className="w-full h-12 px-4 rounded-full bg-white border border-zinc-200 hover:bg-zinc-50 active:scale-[0.98] text-zinc-800 font-bold text-xs flex items-center justify-center gap-2 transition-all shadow-xs"
                 >
-                  <Mail size={15} className="text-zinc-500" />
-                  <span>Continue with email/username</span>
+                  {loginMethod === 'phone' ? (
+                    <>
+                      <Mail size={15} className="text-zinc-500" />
+                      <span>Continue with email/username</span>
+                    </>
+                  ) : (
+                    <>
+                      <Phone size={15} className="text-zinc-500" />
+                      <span>Continue with Nigerian phone number</span>
+                    </>
+                  )}
                 </button>
               </div>
 

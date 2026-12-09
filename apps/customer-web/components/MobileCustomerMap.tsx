@@ -139,6 +139,69 @@ const MAP_STYLE_OPTIONS: Array<{
   { id: 'osm', label: 'Standard', subtitle: 'Classic OSM', swatchBg: 'bg-[#F5F2EB]' },
 ];
 
+function rewriteShieldFilterNode(node: any): any {
+  if (!Array.isArray(node)) return node;
+  if (
+    (node[0] === '<=' || node[0] === '<') &&
+    Array.isArray(node[1]) &&
+    node[1][0] === 'get' &&
+    node[1][1] === 'ref_length' &&
+    typeof node[2] === 'number'
+  ) {
+    return [
+      'all',
+      ['has', 'ref_length'],
+      [node[0], ['to-number', ['get', 'ref_length'], 99], node[2]],
+    ];
+  }
+  return node.map(rewriteShieldFilterNode);
+}
+
+/**
+ * Normalizes OpenFreeMap shield layer filters (`ref_length`) so features missing
+ * `ref_length` do not emit MapLibre console warnings ("Expected value to be of type number").
+ */
+export function sanitizeOpenFreeMapStyle<T extends Record<string, any>>(styleJson: T): T {
+  if (!styleJson || !Array.isArray((styleJson as any).layers)) return styleJson;
+  return {
+    ...styleJson,
+    layers: (styleJson as any).layers.map((layer: any) =>
+      layer && layer.filter ? { ...layer, filter: rewriteShieldFilterNode(layer.filter) } : layer
+    ),
+  };
+}
+
+const sanitizedStyleCache = new Map<string, Promise<StyleSpecification>>();
+
+async function resolveMapStyleInput(
+  styleOrUrl: string | StyleSpecification,
+  fallbackStyle: string | StyleSpecification
+): Promise<string | StyleSpecification> {
+  if (typeof styleOrUrl !== 'string') return styleOrUrl;
+  let pending = sanitizedStyleCache.get(styleOrUrl);
+  if (!pending) {
+    pending = (async () => {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 5000);
+      try {
+        const res = await fetch(styleOrUrl, { signal: controller.signal });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = await res.json();
+        return sanitizeOpenFreeMapStyle(json) as StyleSpecification;
+      } finally {
+        clearTimeout(timeoutId);
+      }
+    })();
+    sanitizedStyleCache.set(styleOrUrl, pending);
+  }
+  try {
+    return await pending;
+  } catch {
+    sanitizedStyleCache.delete(styleOrUrl);
+    return fallbackStyle;
+  }
+}
+
 function resolvePrimaryStyle(styleId: CustomerMapStyleId): string | StyleSpecification {
   switch (styleId) {
     case 'satellite':
@@ -287,56 +350,74 @@ export function MobileCustomerMap({
 
     maplibregl.setWorkerUrl('/maplibre-gl-worker.mjs');
 
-    let styleSwitchedToFallback = false;
-    const map = new maplibregl.Map({
-      container: mapContainerRef.current,
-      style: resolvePrimaryStyle(activeStyleRef.current),
-      // Strict [lng, lat] GeoJSON ordering for MapLibre
-      center: [userCoords.lng, userCoords.lat],
-      zoom: 15.2,
-      attributionControl: false,
-    });
+    let isDisposed = false;
+    let activeMap: maplibregl.Map | null = null;
+    let activeMarker: maplibregl.Marker | null = null;
 
-    map.on('error', () => {
-      if (!styleSwitchedToFallback) {
-        styleSwitchedToFallback = true;
-        try {
-          map.setStyle(resolveFallbackStyle(activeStyleRef.current));
-        } catch {
-          // Ignore transient style error
+    const initMap = async () => {
+      const styleId = activeStyleRef.current;
+      const resolvedStyle = await resolveMapStyleInput(
+        resolvePrimaryStyle(styleId),
+        resolveFallbackStyle(styleId)
+      );
+      if (isDisposed || !mapContainerRef.current) return;
+
+      let styleSwitchedToFallback = false;
+      const map = new maplibregl.Map({
+        container: mapContainerRef.current,
+        style: resolvedStyle,
+        // Strict [lng, lat] GeoJSON ordering for MapLibre
+        center: [userCoords.lng, userCoords.lat],
+        zoom: 15.2,
+        attributionControl: false,
+      });
+
+      map.on('error', () => {
+        if (!styleSwitchedToFallback) {
+          styleSwitchedToFallback = true;
+          try {
+            map.setStyle(resolveFallbackStyle(activeStyleRef.current));
+          } catch {
+            // Ignore transient style error
+          }
         }
-      }
-    });
+      });
 
-    const marker = new maplibregl.Marker({
-      element: createCustomerBeaconElement(),
-      anchor: 'center',
-      draggable: true,
-    })
-      .setLngLat([userCoords.lng, userCoords.lat])
-      .addTo(map);
+      const marker = new maplibregl.Marker({
+        element: createCustomerBeaconElement(),
+        anchor: 'center',
+        draggable: true,
+      })
+        .setLngLat([userCoords.lng, userCoords.lat])
+        .addTo(map);
 
-    marker.on('dragend', () => {
-      const lngLat = marker.getLngLat();
-      void applyExactPinpoint({ lat: lngLat.lat, lng: lngLat.lng });
-    });
+      marker.on('dragend', () => {
+        const lngLat = marker.getLngLat();
+        void applyExactPinpoint({ lat: lngLat.lat, lng: lngLat.lng });
+      });
 
-    map.on('click', (e) => {
-      void applyExactPinpoint({ lat: e.lngLat.lat, lng: e.lngLat.lng });
-    });
+      map.on('click', (e) => {
+        void applyExactPinpoint({ lat: e.lngLat.lat, lng: e.lngLat.lng });
+      });
 
-    map.on('moveend', () => {
-      if (!isAdjustingPinRef.current) return;
-      const c = map.getCenter();
-      void applyExactPinpoint({ lat: c.lat, lng: c.lng });
-    });
+      map.on('moveend', () => {
+        if (!isAdjustingPinRef.current) return;
+        const c = map.getCenter();
+        void applyExactPinpoint({ lat: c.lat, lng: c.lng });
+      });
 
-    mapRef.current = map;
-    markerRef.current = marker;
+      activeMap = map;
+      activeMarker = marker;
+      mapRef.current = map;
+      markerRef.current = marker;
+    };
+
+    void initMap();
 
     return () => {
-      marker.remove();
-      map.remove();
+      isDisposed = true;
+      activeMarker?.remove();
+      activeMap?.remove();
       mapRef.current = null;
       markerRef.current = null;
     };
@@ -410,16 +491,22 @@ export function MobileCustomerMap({
       // Ignore storage write error
     }
     if (mapRef.current) {
-      try {
-        mapRef.current.setStyle(resolvePrimaryStyle(nextStyle));
-      } catch {
-        // Fallback gently if primary vector style fails
+      void resolveMapStyleInput(
+        resolvePrimaryStyle(nextStyle),
+        resolveFallbackStyle(nextStyle)
+      ).then((resolved) => {
+        if (!mapRef.current || activeStyleRef.current !== nextStyle) return;
         try {
-          mapRef.current.setStyle(resolveFallbackStyle(nextStyle));
+          mapRef.current.setStyle(resolved);
         } catch {
-          // Ignore transient error
+          // Fallback gently if primary vector style fails
+          try {
+            mapRef.current.setStyle(resolveFallbackStyle(nextStyle));
+          } catch {
+            // Ignore transient error
+          }
         }
-      }
+      });
     }
   };
 

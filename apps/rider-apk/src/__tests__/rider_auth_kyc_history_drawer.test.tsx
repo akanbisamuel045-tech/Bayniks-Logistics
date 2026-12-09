@@ -130,6 +130,45 @@ describe('Rider App: Auth, KYC, Delivery History & Left Drawer Suite', () => {
       expect(screen.getByRole('button', { name: /Register as a driver/i })).toBeDefined();
     });
 
+    it('switches to email login mode and posts { email, password } to /api/v1/auth/login', async () => {
+      const prevSimMode = useRiderStore.getState().simulationMode;
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          accessToken: 'rider-email-jwt',
+          refreshToken: 'rider-email-refresh',
+          user: { id: 'r1', fullName: 'Usman Bello', phone: '+2348032225501', email: 'usman.bello@bayniks.com', role: 'rider', isVerified: true },
+        }),
+      } as any);
+
+      try {
+        render(<RiderAuthModal isOpen={true} onClose={vi.fn()} initialMode="login" />);
+
+        fireEvent.click(screen.getByRole('button', { name: /Continue with email\/username/i }));
+        const emailInput = screen.getByLabelText(/^Email Address$/i);
+        const passInput = screen.getByLabelText(/^Password$/i);
+        fireEvent.change(emailInput, { target: { value: 'usman.bello@bayniks.com' } });
+        fireEvent.change(passInput, { target: { value: 'BayniksPass2026!' } });
+        fireEvent.click(screen.getByRole('button', { name: /Sign In to Cockpit/i }));
+
+        await waitFor(() => {
+          expect(fetchSpy).toHaveBeenCalledWith(
+            expect.stringContaining('/api/v1/auth/login'),
+            expect.objectContaining({
+              method: 'POST',
+              body: JSON.stringify({ email: 'usman.bello@bayniks.com', password: 'BayniksPass2026!' }),
+            })
+          );
+        });
+      } finally {
+        fetchSpy.mockRestore();
+        useRiderStore.setState({ simulationMode: prevSimMode, authToken: null });
+        if (typeof window !== 'undefined' && window.localStorage) {
+          window.localStorage.removeItem('bayniks_rider_auth');
+        }
+      }
+    });
+
     it('executes one-tap demo login and closes modal', async () => {
       const handleClose = vi.fn();
       render(<RiderAuthModal isOpen={true} onClose={handleClose} initialMode="login" />);
