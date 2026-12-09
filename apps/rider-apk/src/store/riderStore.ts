@@ -337,8 +337,9 @@ export interface RiderStoreState {
   ) => Promise<{ success: boolean; error?: string }>;
   requestRiderOtp: (
     phone: string,
-    channel?: 'sms' | 'whatsapp',
-    apiBaseUrl?: string
+    channel?: 'sms' | 'whatsapp' | 'email',
+    apiBaseUrl?: string,
+    email?: string
   ) => Promise<{ success: boolean; error?: string }>;
   activeOtpCode: string;
   setActiveOtpCode: (code: string) => void;
@@ -939,7 +940,7 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
     return { success: true };
   },
 
-  requestRiderOtp: async (phone: string, _channel = 'sms', apiBaseUrl = '') => {
+  requestRiderOtp: async (phone: string, channel = 'sms', apiBaseUrl = '', email?: string) => {
     const normalizedPhone = phone.startsWith('+234') ? phone : `+234${phone.replace(/^0/, '')}`;
     const targetUrl = apiBaseUrl || (import.meta as any).env?.VITE_API_BASE_URL || '';
     const allowSimFallback = get().simulationMode && !apiBaseUrl;
@@ -949,13 +950,21 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
         const res = await fetch(`${targetUrl}/api/v1/auth/request-otp`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ phone: normalizedPhone }),
+          body: JSON.stringify({
+            phone: normalizedPhone,
+            channel,
+            ...(email ? { email: email.trim().toLowerCase() } : {}),
+          }),
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
           return { success: false, error: data.error || 'Failed to send verification code' };
         }
-        get().showToast(`Verification code sent to ${normalizedPhone}`);
+        get().showToast(
+          channel === 'email' && (data.email || email)
+            ? `Verification code sent to ${data.email || email}`
+            : `Verification code sent to ${normalizedPhone}`
+        );
         return { success: true };
       } catch (err: any) {
         if (!allowSimFallback) {
@@ -968,7 +977,11 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
       return { success: false, error: 'OTP service API URL is not configured' };
     }
 
-    get().showToast(`Verification code sent to ${normalizedPhone}`);
+    get().showToast(
+      channel === 'email' && email
+        ? `Verification code sent to ${email}`
+        : `Verification code sent to ${normalizedPhone}`
+    );
     return { success: true };
   },
 

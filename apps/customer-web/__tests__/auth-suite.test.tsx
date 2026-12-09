@@ -224,6 +224,7 @@ describe('Stage 3: Authentication Suite (SignIn, SignUp & 6-Digit OTP)', () => {
     });
 
     it('handles clipboard paste of full 6-digit OTP code', () => {
+      vi.useFakeTimers();
       render(
         <ThemeProvider>
           <VerifyOtpView initialPhone="+2348123456789" />
@@ -241,6 +242,42 @@ describe('Stage 3: Authentication Suite (SignIn, SignUp & 6-Digit OTP)', () => {
 
       expect(digit1.value).toBe('9');
       expect(digit6.value).toBe('3');
+
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      vi.useRealTimers();
+    });
+
+    it('switches to Email OTP channel and calls request-otp with channel: email', async () => {
+      const fetchMock = vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ message: 'OTP sent', channel: 'email' }),
+      });
+      global.fetch = fetchMock as any;
+
+      render(
+        <ThemeProvider>
+          <VerifyOtpView initialPhone="+2348123456789" initialEmail="amina@bayniks.ng" />
+        </ThemeProvider>
+      );
+
+      const emailToggleBtn = screen.getByRole('button', { name: /send code to email instead/i });
+      await act(async () => {
+        fireEvent.click(emailToggleBtn);
+      });
+
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/v1/auth/request-otp',
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({
+            phone: '+2348123456789',
+            channel: 'email',
+            email: 'amina@bayniks.ng',
+          }),
+        })
+      );
     });
   });
 

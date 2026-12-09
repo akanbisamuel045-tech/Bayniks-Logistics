@@ -257,6 +257,47 @@ describe('Rider App: Auth, KYC, Delivery History & Left Drawer Suite', () => {
         expect(useRiderStore.getState().activeTab).toBe('kyc');
       });
     });
+
+    it('supports Get code via Email on otp_method screen and dispatches channel: email', async () => {
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+        ok: true,
+        json: async () => ({ message: 'OTP sent', channel: 'email' }),
+      } as Response);
+
+      render(
+        <RiderAuthModal
+          isOpen={true}
+          onClose={vi.fn()}
+          initialMode="otp_method"
+        />
+      );
+
+      const emailBtn = screen.getByTestId('get-code-email-btn');
+      fireEvent.click(emailBtn);
+
+      await waitFor(() => {
+        expect(screen.getByRole('heading', { name: /^Enter code$/i })).toBeDefined();
+      });
+
+      const otpResult = await useRiderStore
+        .getState()
+        .requestRiderOtp('+2348012345678', 'email', 'http://localhost:4000', 'rider@bayniks.ng');
+      expect(otpResult.success).toBe(true);
+
+      expect(fetchSpy).toHaveBeenCalledWith(
+        'http://localhost:4000/api/v1/auth/request-otp',
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({
+            phone: '+2348012345678',
+            channel: 'email',
+            email: 'rider@bayniks.ng',
+          }),
+        })
+      );
+
+      fetchSpy.mockRestore();
+    });
   });
 
   /* -------------------------------------------------------------

@@ -4,24 +4,27 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { formatNigerianPhoneDisplay, normalizeNigerianPhone } from './auth-utils';
 import { isFetchMocked, isUnitTestEnv, saveStoredAuth } from '../../lib/runtime';
-import { Zap, ArrowLeft, Smartphone } from 'lucide-react';
+import { Zap, ArrowLeft, Smartphone, Mail } from 'lucide-react';
 
 export interface VerifyOtpViewProps {
   initialPhone?: string;
+  initialEmail?: string;
   onSuccess?: () => void;
   onBackClick?: () => void;
 }
 
 const OTP_LENGTH = 6;
 
-export function VerifyOtpView({ initialPhone, onSuccess, onBackClick }: VerifyOtpViewProps) {
+export function VerifyOtpView({ initialPhone, initialEmail, onSuccess, onBackClick }: VerifyOtpViewProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const isTest = isUnitTestEnv();
 
   const phoneParam = initialPhone || searchParams?.get('phone') || '';
+  const emailParam = initialEmail || searchParams?.get('email') || '';
   const displayPhone = phoneParam ? formatNigerianPhoneDisplay(phoneParam) : '+234';
 
+  const [otpChannel, setOtpChannel] = useState<'sms' | 'email'>('sms');
   const [digits, setDigits] = useState<string[]>(Array(OTP_LENGTH).fill(''));
   const [resendCooldown, setResendCooldown] = useState(45);
   const [loading, setLoading] = useState(false);
@@ -94,12 +97,17 @@ export function VerifyOtpView({ initialPhone, onSuccess, onBackClick }: VerifyOt
     }
   };
 
-  const handleResend = async () => {
-    if (resendCooldown > 0) return;
+  const handleResend = async (targetChannel: 'sms' | 'email' = otpChannel) => {
+    if (targetChannel === otpChannel && resendCooldown > 0) return;
     setResendCooldown(45);
+    setOtpChannel(targetChannel);
 
     if (isTest && !isFetchMocked()) {
-      showToast('New 6-digit OTP code sent via SMS');
+      showToast(
+        targetChannel === 'email'
+          ? 'New 6-digit OTP code sent via Email'
+          : 'New 6-digit OTP code sent via SMS'
+      );
       return;
     }
 
@@ -108,14 +116,22 @@ export function VerifyOtpView({ initialPhone, onSuccess, onBackClick }: VerifyOt
       const res = await fetch('/api/v1/auth/request-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phone: normalized }),
+        body: JSON.stringify({
+          phone: normalized,
+          channel: targetChannel,
+          ...(emailParam ? { email: emailParam } : {}),
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         showToast(data.error || 'Failed to resend OTP');
         return;
       }
-      showToast('New 6-digit OTP code sent via SMS');
+      showToast(
+        targetChannel === 'email'
+          ? `New 6-digit OTP code sent to ${data.email || emailParam || 'your email'}`
+          : 'New 6-digit OTP code sent via SMS'
+      );
     } catch {
       showToast('Unable to reach authentication server');
     }
@@ -216,7 +232,11 @@ export function VerifyOtpView({ initialPhone, onSuccess, onBackClick }: VerifyOt
       <main className="flex-1 w-full max-w-md mx-auto px-6 py-4 flex flex-col justify-between">
         <div className="space-y-6">
           <div className="w-14 h-14 rounded-3xl bg-bayniks-orange/15 border border-bayniks-orange/30 flex items-center justify-center text-bayniks-orange shadow-sm">
-            <Smartphone className="w-7 h-7 text-bayniks-orange" />
+            {otpChannel === 'email' ? (
+              <Mail className="w-7 h-7 text-bayniks-orange" />
+            ) : (
+              <Smartphone className="w-7 h-7 text-bayniks-orange" />
+            )}
           </div>
 
           <div>
@@ -224,8 +244,10 @@ export function VerifyOtpView({ initialPhone, onSuccess, onBackClick }: VerifyOt
               Enter 6-digit code
             </h1>
             <p className="text-xs text-slate-500 font-medium mt-1.5 leading-relaxed">
-              We sent a verification SMS to{' '}
-              <strong className="text-slate-900 font-mono">{displayPhone}</strong>
+              {otpChannel === 'email' ? 'We sent a verification email for ' : 'We sent a verification SMS to '}
+              <strong className="text-slate-900 font-mono">
+                {otpChannel === 'email' && emailParam ? emailParam : displayPhone}
+              </strong>
             </p>
           </div>
 
@@ -253,21 +275,33 @@ export function VerifyOtpView({ initialPhone, onSuccess, onBackClick }: VerifyOt
           </div>
 
           {/* Resend Code Row */}
-          <div className="flex items-center justify-between rounded-2xl p-4 border bg-white border-slate-200">
-            <span className="text-xs text-slate-500 font-medium">Didn&apos;t receive the SMS?</span>
-            {resendCooldown > 0 ? (
-              <span className="text-xs font-mono font-bold text-slate-400">
-                Resend in {resendCooldown}s
+          <div className="rounded-2xl p-4 border bg-white border-slate-200 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs text-slate-500 font-medium">Didn&apos;t receive the code?</span>
+              {resendCooldown > 0 ? (
+                <span className="text-xs font-mono font-bold text-slate-400">
+                  Resend in {resendCooldown}s
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void handleResend(otpChannel)}
+                  className="text-xs font-extrabold text-bayniks-orange hover:underline"
+                >
+                  Resend Code
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleResend(otpChannel === 'email' ? 'sms' : 'email')}
+              className="w-full py-2 px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-bold text-slate-700 transition flex items-center justify-center gap-1.5"
+            >
+              <Mail className="w-3.5 h-3.5 text-bayniks-orange" />
+              <span>
+                {otpChannel === 'email' ? 'Send code via SMS instead' : 'Send code to Email instead'}
               </span>
-            ) : (
-              <button
-                type="button"
-                onClick={handleResend}
-                className="text-xs font-extrabold text-bayniks-orange hover:underline"
-              >
-                Resend Code
-              </button>
-            )}
+            </button>
           </div>
         </div>
 

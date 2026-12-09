@@ -65,7 +65,7 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
   const [plateNumber, setPlateNumber] = useState('');
   const [otpDigits, setOtpDigits] = useState(['', '', '', '', '', '']);
   const [otpCode, setOtpCode] = useState('');
-  const [otpMethod, setOtpMethod] = useState<'sms' | 'whatsapp'>('sms');
+  const [otpMethod, setOtpMethod] = useState<'sms' | 'whatsapp' | 'email'>('sms');
   const [isResent, setIsResent] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [resendSeconds, setResendSeconds] = useState(22);
@@ -173,7 +173,7 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
     }
   };
 
-  const handleSendOtp = async (channel: 'sms' | 'whatsapp') => {
+  const handleSendOtp = async (channel: 'sms' | 'whatsapp' | 'email') => {
     playKeypadChime();
     setOtpMethod(channel);
     setResendSeconds(22);
@@ -186,7 +186,9 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
     const normalizedPhone = phone.startsWith('+234')
       ? phone
       : `+234${phone.replace(/^0/, '') || '9160575724'}`;
-    const res = await useRiderStore.getState().requestRiderOtp(normalizedPhone, channel);
+    const res = await useRiderStore
+      .getState()
+      .requestRiderOtp(normalizedPhone, channel, '', email.trim() || undefined);
     if (!res.success && res.error) {
       setErrorMsg(res.error);
     }
@@ -200,7 +202,9 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
     const normalizedPhone = phone.startsWith('+234')
       ? phone
       : `+234${phone.replace(/^0/, '') || '9160575724'}`;
-    const res = await useRiderStore.getState().requestRiderOtp(normalizedPhone, otpMethod);
+    const res = await useRiderStore
+      .getState()
+      .requestRiderOtp(normalizedPhone, otpMethod, '', email.trim() || undefined);
     if (!res.success && res.error) {
       setErrorMsg(res.error);
       showToast(res.error);
@@ -748,7 +752,7 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
                   Verification code will be sent to:
                 </p>
                 <p className="text-base font-black text-zinc-900 mt-0.5 tracking-wide">
-                  {displayPhone}
+                  {otpMethod === 'email' && email ? email : displayPhone}
                 </p>
               </div>
 
@@ -776,6 +780,17 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
                     <path d="M12.04 2c-5.46 0-9.91 4.45-9.91 9.91 0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.82 9.82 0 0 0 12.04 2zm5.78 14.18c-.24.68-1.39 1.3-1.92 1.38-.49.08-1.12.11-3.26-.77-2.54-1.05-4.17-3.64-4.3-3.81-.13-.17-1.02-1.36-1.02-2.59 0-1.23.64-1.83.87-2.08.23-.25.5-.31.67-.31.17 0 .34 0 .49.01.16.01.37-.06.58.44.21.51.73 1.77.79 1.9.06.13.1.28.02.45-.08.17-.12.28-.24.42-.12.14-.25.32-.36.43-.12.12-.25.25-.11.49.14.24.63 1.04 1.36 1.68.93.83 1.72 1.09 1.97 1.21.25.12.39.1.53-.06.14-.17.62-.72.78-.97.17-.25.33-.21.56-.12.23.08 1.45.69 1.7 1.04z" />
                   </svg>
                   <span>Get code via WhatsApp</span>
+                </button>
+
+                {/* Button 3: Get code via Email */}
+                <button
+                  type="button"
+                  data-testid="get-code-email-btn"
+                  onClick={() => handleSendOtp('email')}
+                  className="w-full h-14 rounded-full bg-white hover:bg-zinc-50 active:scale-[0.98] text-[#18181B] font-bold text-sm tracking-wide shadow-sm border-2 border-zinc-200 flex items-center justify-center gap-3 transition-all cursor-pointer group"
+                >
+                  <Mail size={19} className="text-[#FF5722] group-hover:scale-110 transition-transform shrink-0" />
+                  <span>Get code via Email</span>
                 </button>
               </div>
 
@@ -820,7 +835,7 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
                   {isResent ? 'Your verification code has been resent' : 'Your verification code has been sent'}
                 </p>
                 <p className="text-base font-black text-zinc-900 mt-0.5 tracking-wide">
-                  {displayPhone}
+                  {otpMethod === 'email' && email ? email : displayPhone}
                 </p>
               </div>
 

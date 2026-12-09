@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { getRedisClient } from '../config/redis';
 import { termiiProvider, mockSentOtps } from '../providers/termii.provider';
+import { emailProvider } from '../providers/email.provider';
 import { normalizeNigerianPhone } from '@logistics/shared-types';
 
 export const OTP_TTL_SECONDS = 300; // 5 minutes
@@ -15,9 +16,12 @@ export class OtpService {
   }
 
   /**
-   * Generates a 6-digit numeric OTP, saves it in Redis, and dispatches via Termii.
+   * Generates a 6-digit numeric OTP, saves it in Redis, and dispatches via Termii SMS or Resend Email.
    */
-  async generateAndSaveOtp(phone: string): Promise<string> {
+  async generateAndSaveOtp(
+    phone: string,
+    options?: { channel?: 'sms' | 'whatsapp' | 'email'; email?: string }
+  ): Promise<string> {
     const normalizedPhone = normalizeNigerianPhone(phone);
     const redis = getRedisClient();
 
@@ -33,8 +37,11 @@ export class OtpService {
     // Reset failed attempts counter
     await redis.set(attemptsKey, 0, 'EX', OTP_TTL_SECONDS);
 
-    // Send SMS via Termii
-    await termiiProvider.sendOtpSms(normalizedPhone, otp);
+    if (options?.channel === 'email' && options.email) {
+      await emailProvider.sendOtpEmail(options.email, otp);
+    } else {
+      await termiiProvider.sendOtpSms(normalizedPhone, otp);
+    }
 
     return otp;
   }

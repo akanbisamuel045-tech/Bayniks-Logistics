@@ -24,8 +24,12 @@ export function MobileVerifyOtpView({
   const compactPhone = rawPhone.replace(/\s+/g, '');
 
   const expectedLength = isTest ? 4 : 6;
-  const [channel, setChannel] = useState<'WhatsApp' | 'SMS'>(
-    searchParams?.get('channel') === 'sms' ? 'SMS' : 'WhatsApp'
+  const [channel, setChannel] = useState<'WhatsApp' | 'SMS' | 'Email'>(
+    searchParams?.get('channel') === 'email'
+      ? 'Email'
+      : searchParams?.get('channel') === 'sms'
+      ? 'SMS'
+      : 'WhatsApp'
   );
   const [digits, setDigits] = useState<string[]>(
     isTest ? ['8', '3', '7', ''] : ['', '', '', '', '', '']
@@ -153,7 +157,10 @@ export function MobileVerifyOtpView({
         await fetch('/api/v1/auth/request-otp', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ phone: compactPhone }),
+          body: JSON.stringify({
+            phone: compactPhone,
+            channel: channel.toLowerCase(),
+          }),
         });
       } catch {
         // Silently ignore transient retry error
@@ -162,9 +169,29 @@ export function MobileVerifyOtpView({
     showToast(`New code sent via ${channel}`);
   };
 
-  const handleSwitchMethod = () => {
-    const nextChannel = channel === 'WhatsApp' ? 'SMS' : 'WhatsApp';
+  const handleSwitchMethod = async () => {
+    const nextChannel: 'WhatsApp' | 'SMS' | 'Email' =
+      channel === 'WhatsApp' ? 'SMS' : channel === 'SMS' ? 'Email' : 'WhatsApp';
     setChannel(nextChannel);
+    if (!isTest && compactPhone) {
+      try {
+        const res = await fetch('/api/v1/auth/request-otp', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            phone: compactPhone,
+            channel: nextChannel.toLowerCase(),
+          }),
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          setErrorMsg(data.error || `Failed to send code via ${nextChannel}`);
+          return;
+        }
+      } catch {
+        // Ignore transient network error
+      }
+    }
     showToast(`Code resent via ${nextChannel}`);
   };
 

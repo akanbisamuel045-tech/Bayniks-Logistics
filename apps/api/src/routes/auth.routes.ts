@@ -123,30 +123,58 @@ authRouter.post(
   createRedisRateLimiter({ windowSeconds: 60, maxRequests: 5, keyPrefix: 'otp-req' }),
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const { phone } = req.body;
-      if (!phone) {
-        res.status(400).json({ error: 'phone is required' });
+      const { phone, email, channel } = req.body;
+      const requestedChannel: 'sms' | 'whatsapp' | 'email' =
+        channel === 'email' || channel === 'whatsapp' ? channel : 'sms';
+
+      if (!phone && !email) {
+        res.status(400).json({ error: 'phone or email is required' });
         return;
       }
 
-      let normalizedPhone: string;
-      try {
-        normalizedPhone = normalizeNigerianPhone(phone);
-      } catch (err: any) {
-        res.status(400).json({ error: err.message });
-        return;
+      let user = null;
+      if (phone) {
+        let normalizedPhone: string;
+        try {
+          normalizedPhone = normalizeNigerianPhone(phone);
+        } catch (err: any) {
+          res.status(400).json({ error: err.message });
+          return;
+        }
+        user = await User.findOne({ phone: normalizedPhone });
+      } else if (email) {
+        user = await User.findOne({ email: String(email).trim().toLowerCase() });
       }
 
-      const user = await User.findOne({ phone: normalizedPhone });
       if (!user) {
-        res.status(404).json({ error: 'No account registered with this phone number' });
+        res.status(404).json({ error: 'No account registered with these credentials' });
         return;
       }
 
-      await otpService.generateAndSaveOtp(normalizedPhone);
+      if (requestedChannel === 'email') {
+        const targetEmail = (user.email || (typeof email === 'string' ? email.trim().toLowerCase() : '')).trim();
+        if (!targetEmail) {
+          res.status(400).json({ error: 'No email address is registered for this account' });
+          return;
+        }
+        await otpService.generateAndSaveOtp(user.phone, {
+          channel: 'email',
+          email: targetEmail,
+        });
+        res.status(200).json({
+          message: 'Verification code sent to email successfully',
+          channel: 'email',
+          phone: user.phone,
+          email: targetEmail,
+        });
+        return;
+      }
+
+      await otpService.generateAndSaveOtp(user.phone, { channel: requestedChannel });
       res.status(200).json({
         message: 'Verification code sent successfully',
-        phone: normalizedPhone,
+        channel: requestedChannel,
+        phone: user.phone,
       });
     } catch (error) {
       next(error);
@@ -160,18 +188,27 @@ authRouter.post(
  */
 authRouter.post('/verify-otp', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const { phone, otp } = req.body;
-    if (!phone || !otp) {
-      res.status(400).json({ error: 'phone and otp are required' });
+    const { phone, email, otp } = req.body;
+    if ((!phone && !email) || !otp) {
+      res.status(400).json({ error: 'phone or email and otp are required' });
       return;
     }
 
     let normalizedPhone: string;
-    try {
-      normalizedPhone = normalizeNigerianPhone(phone);
-    } catch (err: any) {
-      res.status(400).json({ error: err.message });
-      return;
+    if (phone) {
+      try {
+        normalizedPhone = normalizeNigerianPhone(phone);
+      } catch (err: any) {
+        res.status(400).json({ error: err.message });
+        return;
+      }
+    } else {
+      const emailUser = await User.findOne({ email: String(email).trim().toLowerCase() });
+      if (!emailUser) {
+        res.status(404).json({ error: 'User not found' });
+        return;
+      }
+      normalizedPhone = emailUser.phone;
     }
 
     const isValid = await otpService.verifyOtp(normalizedPhone, String(otp));
