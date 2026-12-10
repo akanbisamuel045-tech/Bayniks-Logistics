@@ -1,9 +1,11 @@
 'use client';
 
 import { useEffect } from 'react';
+import { installCustomerAuthRefresh } from '../lib/runtime';
 
 export function ServiceWorkerRegister() {
   useEffect(() => {
+    installCustomerAuthRefresh();
     if (typeof window !== 'undefined') {
       // 1. Instantly delete any stale PWA caches so browser always displays the fresh UI
       if ('caches' in window) {

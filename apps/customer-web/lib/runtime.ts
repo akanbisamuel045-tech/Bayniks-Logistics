@@ -75,31 +75,86 @@ export function clearStoredAuth(): void {
   }
 }
 
-export async function refreshCustomerSession(): Promise<string | null> {
+let customerRefreshInstalled = false;
+let customerRefreshInFlight: Promise<string | null> | null = null;
+
+export async function refreshCustomerSession(rawFetch?: typeof fetch): Promise<string | null> {
+  if (customerRefreshInFlight) return customerRefreshInFlight;
+
   const refreshToken = getStoredRefreshToken();
   if (!refreshToken) return null;
 
-  try {
-    const res = await fetch('/api/v1/auth/refresh', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refreshToken }),
-    });
-    if (!res.ok) {
-      if (res.status === 401 || res.status === 403) {
-        clearStoredAuth();
+  const fetcher = rawFetch || fetch;
+  customerRefreshInFlight = (async () => {
+    try {
+      const origin = resolveApiOrigin();
+      const res = await fetcher(`${origin}/api/v1/auth/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refreshToken }),
+      });
+      if (!res.ok) {
+        if (res.status === 401 || res.status === 403) {
+          clearStoredAuth();
+        }
+        return null;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (data.accessToken) {
+        saveStoredAuth(data.accessToken, data.user ?? undefined, data.refreshToken ?? refreshToken);
+        return data.accessToken as string;
       }
       return null;
+    } catch {
+      return null;
     }
-    const data = await res.json().catch(() => ({}));
-    if (data.accessToken) {
-      saveStoredAuth(data.accessToken, data.user ?? undefined, data.refreshToken ?? refreshToken);
-      return data.accessToken as string;
-    }
-    return null;
-  } catch {
-    return null;
+  })();
+
+  try {
+    return await customerRefreshInFlight;
+  } finally {
+    customerRefreshInFlight = null;
   }
+}
+
+/**
+ * Wraps window.fetch so any authenticated API request returning 401 (expired 15m access token)
+ * silently exchanges the stored refresh token once and retries with the fresh access token.
+ */
+export function installCustomerAuthRefresh(): void {
+  if (customerRefreshInstalled || typeof window === 'undefined') return;
+  customerRefreshInstalled = true;
+
+  const rawFetch = window.fetch.bind(window);
+
+  window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const response = await rawFetch(input, init);
+    if (response.status !== 401) return response;
+
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (url.includes('/api/v1/auth/')) return response;
+
+    const headers = new Headers(
+      init?.headers || (typeof Request !== 'undefined' && input instanceof Request ? input.headers : undefined)
+    );
+    const authHeader = headers.get('Authorization');
+    const usedToken = authHeader && authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+    if (!usedToken) return response;
+
+    const currentToken = getStoredAuth().token;
+    let newToken = currentToken && currentToken !== usedToken ? currentToken : null;
+    if (!newToken) {
+      newToken = await refreshCustomerSession(rawFetch);
+    }
+
+    if (!newToken) {
+      clearStoredAuth();
+      return response;
+    }
+
+    headers.set('Authorization', `Bearer ${newToken}`);
+    return rawFetch(input, { ...init, headers });
+  };
 }
 
 export async function logoutCustomerSession(): Promise<void> {
