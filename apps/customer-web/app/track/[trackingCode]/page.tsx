@@ -30,6 +30,10 @@ import {
 } from 'lucide-react';
 import type { LiveTelemetryPoint } from '../../../components/LiveTrackingMap';
 import { resolveApiOrigin, getStoredAuth } from '../../../lib/runtime';
+import {
+  CancelDeliveryModal,
+  isOrderCancellableByCustomer,
+} from '../../../components/CancelDeliveryModal';
 
 const LiveTrackingMap = dynamic(
   () => import('../../../components/LiveTrackingMap').then((mod) => mod.LiveTrackingMap),
@@ -94,6 +98,9 @@ export default function TrackingPage({
   const [disputeDetails, setDisputeDetails] = useState('');
   const [disputeNotice, setDisputeNotice] = useState<string | null>(null);
   const [isDisputeSubmitting, setIsDisputeSubmitting] = useState(false);
+
+  const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
+  const [cancelNotice, setCancelNotice] = useState<string | null>(null);
 
   // Sync deterministic share URL after client mount (prevents SSR/CSR href hydration mismatch)
   useEffect(() => {
@@ -529,6 +536,15 @@ export default function TrackingPage({
                 </div>
               )}
 
+              {(cancelNotice || trackingData.status === 'cancelled') && (
+                <div
+                  data-testid="track-cancel-confirmation"
+                  className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold"
+                >
+                  {cancelNotice || 'This delivery has been cancelled.'}
+                </div>
+              )}
+
               {/* Verified Proof of Delivery Photos (always rendered when available) */}
               {podStops.map((stop) => (
                 <div
@@ -599,22 +615,44 @@ export default function TrackingPage({
             </div>
 
             {/* Bottom Primary Pill CTA (Black + Touch of Orange) */}
-            <div className="pt-4 max-w-lg w-full mx-auto">
-              <button
-                type="button"
-                onClick={() => void fetchTracking(false)}
-                disabled={isRefreshing}
-                className="w-full h-13 py-3.5 rounded-full bg-[#18181B] hover:bg-black active:scale-[0.98] disabled:opacity-60 text-white font-bold text-sm tracking-wide shadow-lg shadow-black/20 flex items-center justify-center gap-2 transition cursor-pointer"
-              >
-                <span className="w-2 h-2 rounded-full bg-[#FF5722]" />
-                <span>
-                  {isRefreshing
-                    ? 'Refreshing nearby bikes...'
-                    : trackingData.assignedRider
-                    ? 'Refresh Live Location'
-                    : 'Refresh Nearby Bikes (5km)'}
-                </span>
-              </button>
+            <div className="pt-4 max-w-lg w-full mx-auto space-y-2.5">
+              {trackingData.status === 'cancelled' ? (
+                <Link
+                  href="/shipment/new"
+                  className="w-full h-13 py-3.5 rounded-full bg-[#18181B] hover:bg-black text-white font-bold text-sm tracking-wide shadow-lg shadow-black/20 flex items-center justify-center gap-2 transition"
+                >
+                  <span className="w-2 h-2 rounded-full bg-[#FF5722]" />
+                  <span>Book New Delivery</span>
+                </Link>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void fetchTracking(false)}
+                  disabled={isRefreshing}
+                  className="w-full h-13 py-3.5 rounded-full bg-[#18181B] hover:bg-black active:scale-[0.98] disabled:opacity-60 text-white font-bold text-sm tracking-wide shadow-lg shadow-black/20 flex items-center justify-center gap-2 transition cursor-pointer"
+                >
+                  <span className="w-2 h-2 rounded-full bg-[#FF5722]" />
+                  <span>
+                    {isRefreshing
+                      ? 'Refreshing nearby bikes...'
+                      : trackingData.assignedRider
+                      ? 'Refresh Live Location'
+                      : 'Refresh Nearby Bikes (5km)'}
+                  </span>
+                </button>
+              )}
+
+              {isOrderCancellableByCustomer(trackingData.status) && (
+                <button
+                  type="button"
+                  onClick={() => setIsCancelModalOpen(true)}
+                  data-testid="track-cancel-delivery-btn"
+                  className="w-full py-3 rounded-full border border-rose-200 bg-rose-50/70 hover:bg-rose-100 text-rose-700 font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Cancel Delivery</span>
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -810,6 +848,25 @@ export default function TrackingPage({
             </div>
           </div>
         </div>
+      )}
+      {/* Cancel Delivery Confirmation Modal */}
+      {trackingData && (
+        <CancelDeliveryModal
+          isOpen={isCancelModalOpen}
+          trackingCode={trackingData.trackingCode}
+          orderIdOrCode={trackingData.trackingCode}
+          paymentMethod={trackingData.paymentMethod}
+          onClose={() => setIsCancelModalOpen(false)}
+          onCancelled={(result) => {
+            setTrackingData((prev) => (prev ? { ...prev, status: 'cancelled' } : prev));
+            setCancelNotice(
+              result.refunded
+                ? 'Delivery cancelled. Escrow has been refunded to your Bayniks Wallet.'
+                : 'Delivery cancelled successfully.'
+            );
+            setIsCancelModalOpen(false);
+          }}
+        />
       )}
     </div>
   );

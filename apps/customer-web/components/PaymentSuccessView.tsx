@@ -8,6 +8,7 @@ import { useTheme } from './ThemeProvider';
 import { ThemeToggle } from './ThemeToggle';
 import { NewShipmentData } from './NewShipmentForm';
 import { isUnitTestEnv, getStoredAuth, resolveApiOrigin } from '../lib/runtime';
+import { CancelDeliveryModal, isOrderCancellableByCustomer } from './CancelDeliveryModal';
 import {
   Zap,
   CheckCircle2,
@@ -93,6 +94,7 @@ export function PaymentSuccessView({
   const [verifyError, setVerifyError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
 
   useEffect(() => {
     setLiveState(resolvedOrder);
@@ -543,6 +545,17 @@ export function PaymentSuccessView({
           >
             Return to Dispatch Dashboard
           </button>
+
+          {isOrderCancellableByCustomer(activeOrder.status || 'searching_rider') && (
+            <button
+              type="button"
+              onClick={() => setIsCancelModalOpen(true)}
+              data-testid="payment-success-cancel-btn"
+              className="w-full py-3 px-6 rounded-2xl font-bold text-xs transition border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 cursor-pointer"
+            >
+              Cancel Delivery
+            </button>
+          )}
         </div>
       </main>
 
@@ -550,6 +563,43 @@ export function PaymentSuccessView({
       <footer className="py-4 text-center text-[11px] font-mono text-slate-500 shrink-0 border-t border-slate-200 bg-white">
         Escrow Protected by Bayniks Logistics • ₦500k Cargo Insurance Active
       </footer>
+
+      <CancelDeliveryModal
+        isOpen={isCancelModalOpen}
+        trackingCode={activeOrder.trackingCode || activeOrder.waybillId}
+        orderIdOrCode={activeOrder.orderId || activeOrder.trackingCode || activeOrder.waybillId}
+        paymentMethod={activeOrder.paymentMethod}
+        onClose={() => setIsCancelModalOpen(false)}
+        onCancelled={(result) => {
+          setLiveState((prev) => {
+            const updated = prev
+              ? {
+                  ...prev,
+                  status: 'cancelled',
+                  paymentStatus: result.refunded
+                    ? ('refunded' as const)
+                    : prev.paymentStatus,
+                }
+              : prev;
+            if (updated) {
+              try {
+                sessionStorage.setItem(
+                  'bayniks-last-dispatched-order',
+                  JSON.stringify(updated)
+                );
+              } catch {}
+            }
+            return updated;
+          });
+          setIsCancelModalOpen(false);
+          setToastMessage(
+            result.refunded
+              ? 'Delivery cancelled. Escrow refunded to wallet.'
+              : 'Delivery cancelled.'
+          );
+          setTimeout(() => setToastMessage(null), 3500);
+        }}
+      />
     </div>
   );
 }

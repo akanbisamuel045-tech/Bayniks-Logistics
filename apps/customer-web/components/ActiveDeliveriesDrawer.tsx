@@ -5,10 +5,12 @@ import Link from 'next/link';
 import { formatNaira } from '@logistics/shared-types';
 import { Bike, X, Phone, Compass, QrCode } from 'lucide-react';
 import { isUnitTestEnv, getStoredAuth } from '../lib/runtime';
+import { CancelDeliveryModal, isOrderCancellableByCustomer } from './CancelDeliveryModal';
 
 export interface ActiveDeliveryItem {
   trackingCode: string;
   status: string;
+  paymentMethod?: string;
   riderName: string;
   riderBike: string;
   riderPhone: string;
@@ -58,6 +60,7 @@ export function ActiveDeliveriesDrawer({
 }: ActiveDeliveriesDrawerProps) {
   const isTest = isUnitTestEnv();
   const [items, setItems] = useState<ActiveDeliveryItem[]>(isTest ? DEFAULT_ACTIVE_DELIVERIES : []);
+  const [cancelTarget, setCancelTarget] = useState<ActiveDeliveryItem | null>(null);
 
   useEffect(() => {
     if (!isOpen || isTest) return;
@@ -72,6 +75,7 @@ export function ActiveDeliveriesDrawer({
           .map((o: any) => ({
             trackingCode: o.trackingCode,
             status: o.status,
+            paymentMethod: o.paymentMethod,
             riderName: o.assignedRider?.fullName || (o.riderId ? 'Assigned Courier' : 'Searching Nearest Rider'),
             riderBike: o.assignedRider?.plateNumber
               ? `${o.assignedRider.vehicleType || 'Dispatch Bike'} (${o.assignedRider.plateNumber})`
@@ -202,12 +206,34 @@ export function ActiveDeliveriesDrawer({
                   <QrCode className="w-3.5 h-3.5" />
                   <span>QR Pass</span>
                 </button>
+                {isOrderCancellableByCustomer(delivery.status) && (
+                  <button
+                    type="button"
+                    onClick={() => setCancelTarget(delivery)}
+                    data-testid={`drawer-cancel-btn-${delivery.trackingCode}`}
+                    className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 font-bold text-xs transition-all cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                )}
               </div>
             </div>
             ))
           )}
         </div>
       </div>
+
+      <CancelDeliveryModal
+        isOpen={Boolean(cancelTarget)}
+        trackingCode={cancelTarget?.trackingCode || ''}
+        orderIdOrCode={cancelTarget?.trackingCode || ''}
+        paymentMethod={cancelTarget?.paymentMethod}
+        onClose={() => setCancelTarget(null)}
+        onCancelled={(result) => {
+          setItems((prev) => prev.filter((d) => d.trackingCode !== result.trackingCode));
+          setCancelTarget(null);
+        }}
+      />
     </div>
   );
 }

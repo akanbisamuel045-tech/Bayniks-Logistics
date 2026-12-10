@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { Info, X, Clock, ShieldCheck } from 'lucide-react';
 import { isUnitTestEnv, getStoredAuth } from '../lib/runtime';
+import { CancelDeliveryModal, isOrderCancellableByCustomer } from './CancelDeliveryModal';
 
 export type MobileDeliverySummary = MobileRideSummary;
 
@@ -14,6 +15,8 @@ export interface MobileRideSummary {
   dateLabel: string;
   fareFormatted: string;
   status: 'DELIVERED' | 'SCHEDULED';
+  rawStatus?: string;
+  paymentMethod?: string;
   podPhotoUrl?: string;
 }
 
@@ -37,6 +40,10 @@ export function MobileDeliveriesView({
   const [showHowItWorks, setShowHowItWorks] = useState(false);
   const [livePastRides, setLivePastRides] = useState<MobileRideSummary[]>(pastRides);
   const [liveUpcomingRides, setLiveUpcomingRides] = useState<MobileRideSummary[]>(upcomingRides);
+  const [cancelTarget, setCancelTarget] = useState<MobileRideSummary | null>(null);
+  const [cancelledIds, setCancelledIds] = useState<string[]>([]);
+  const [extraCancelledRides, setExtraCancelledRides] = useState<MobileRideSummary[]>([]);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   useEffect(() => {
     if (isTest || pastRides.length > 0 || upcomingRides.length > 0) return;
@@ -61,6 +68,8 @@ export function MobileDeliveriesView({
               minimumFractionDigits: 2,
             })}`,
             status: o.status === 'delivered' || o.status === 'cancelled' ? 'DELIVERED' : 'SCHEDULED',
+            rawStatus: o.status,
+            paymentMethod: o.paymentMethod,
             podPhotoUrl: o.stops?.find((s: any) => Boolean(s?.proofOfDeliveryPhotoUrl))
               ?.proofOfDeliveryPhotoUrl,
           };
@@ -73,11 +82,29 @@ export function MobileDeliveriesView({
       .catch(() => {});
   }, [isTest, pastRides.length, upcomingRides.length]);
 
-  const effectivePastRides = pastRides.length > 0 ? pastRides : livePastRides;
-  const effectiveUpcomingRides = upcomingRides.length > 0 ? upcomingRides : liveUpcomingRides;
+  const basePastRides = pastRides.length > 0 ? pastRides : livePastRides;
+  const seenPastCodes = new Set(extraCancelledRides.map((r) => r.trackingCode));
+  const effectivePastRides = [
+    ...extraCancelledRides,
+    ...basePastRides.filter((r) => !seenPastCodes.has(r.trackingCode)),
+  ];
+
+  const baseUpcomingRides = upcomingRides.length > 0 ? upcomingRides : liveUpcomingRides;
+  const effectiveUpcomingRides = baseUpcomingRides.filter(
+    (r) => !cancelledIds.includes(r.id) && !cancelledIds.includes(r.trackingCode)
+  );
 
   return (
     <div className="w-full min-h-[calc(100dvh-64px)] bg-white flex flex-col lg:hidden pb-4">
+      {toastMessage && (
+        <div
+          data-testid="mobile-deliveries-toast"
+          className="fixed top-4 left-1/2 -translate-x-1/2 z-[85] bg-[#18181B] text-white text-xs font-bold px-4 py-2.5 rounded-full shadow-lg flex items-center gap-2"
+        >
+          <span className="w-2 h-2 rounded-full bg-[#FF5722]" />
+          <span>{toastMessage}</span>
+        </div>
+      )}
       {/* Header: Deliveries + top-right ⓘ info icon */}
       <header className="px-5 pt-5 pb-2 flex items-center justify-between bg-white shrink-0">
         <h1 className="text-[26px] font-extrabold tracking-tight text-[#18181B]">Deliveries</h1>
@@ -181,22 +208,49 @@ export function MobileDeliveriesView({
           )
         ) : effectiveUpcomingRides.length > 0 ? (
           <div className="py-4 space-y-3 flex-1">
-            {effectiveUpcomingRides.map((ride) => (
-              <button
-                type="button"
-                key={ride.id}
-                onClick={() => router.push(`/track/${ride.trackingCode}`)}
-                className="w-full text-left rounded-2xl border border-zinc-200 p-4 flex items-center justify-between bg-white hover:border-[#FF5722] transition"
-              >
-                <div>
-                  <p className="text-sm font-bold text-[#18181B]">{ride.destination}</p>
-                  <p className="text-xs text-zinc-500 mt-0.5">{ride.dateLabel}</p>
+            {effectiveUpcomingRides.map((ride) => {
+              const canCancel = !ride.rawStatus || isOrderCancellableByCustomer(ride.rawStatus);
+              return (
+                <div
+                  key={ride.id}
+                  className="w-full rounded-2xl border border-zinc-200 p-4 bg-white hover:border-[#FF5722] transition space-y-3"
+                >
+                  <button
+                    type="button"
+                    onClick={() => router.push(`/track/${ride.trackingCode}`)}
+                    className="w-full text-left flex items-center justify-between gap-3 cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-[#18181B] truncate">{ride.destination}</p>
+                      <p className="text-xs text-zinc-500 mt-0.5 truncate">{ride.dateLabel}</p>
+                    </div>
+                    <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-[#FF5722]/10 text-[#FF5722] shrink-0">
+                      {ride.fareFormatted}
+                    </span>
+                  </button>
+
+                  {canCancel && (
+                    <div className="pt-2 border-t border-zinc-100 flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => router.push(`/track/${ride.trackingCode}`)}
+                        className="flex-1 py-2 rounded-full bg-[#18181B] hover:bg-black text-white text-xs font-bold transition cursor-pointer"
+                      >
+                        Track
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCancelTarget(ride)}
+                        data-testid={`mobile-cancel-ride-${ride.trackingCode}`}
+                        className="flex-1 py-2 rounded-full border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold transition cursor-pointer"
+                      >
+                        Cancel Delivery
+                      </button>
+                    </div>
+                  )}
                 </div>
-                <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-[#FF5722]/10 text-[#FF5722]">
-                  {ride.fareFormatted}
-                </span>
-              </button>
-            ))}
+              );
+            })}
           </div>
         ) : (
           /* Screenshot 7: Upcoming empty state + Calendar Clock SVG + bottom Schedule a ride CTA */
@@ -326,6 +380,34 @@ export function MobileDeliveriesView({
           </div>
         </div>
       )}
+      <CancelDeliveryModal
+        isOpen={Boolean(cancelTarget)}
+        trackingCode={cancelTarget?.trackingCode || ''}
+        orderIdOrCode={cancelTarget?.trackingCode || cancelTarget?.id || ''}
+        paymentMethod={cancelTarget?.paymentMethod}
+        onClose={() => setCancelTarget(null)}
+        onCancelled={(result) => {
+          if (cancelTarget) {
+            setCancelledIds((prev) => [...prev, cancelTarget.id, cancelTarget.trackingCode]);
+            setExtraCancelledRides((prev) => [
+              {
+                ...cancelTarget,
+                status: 'DELIVERED',
+                rawStatus: 'cancelled',
+                dateLabel: `${cancelTarget.trackingCode} • cancelled`,
+              },
+              ...prev,
+            ]);
+          }
+          setCancelTarget(null);
+          setToastMessage(
+            result.refunded
+              ? `Delivery ${result.trackingCode} cancelled & refunded.`
+              : `Delivery ${result.trackingCode} cancelled.`
+          );
+          setTimeout(() => setToastMessage(null), 3500);
+        }}
+      />
     </div>
   );
 }

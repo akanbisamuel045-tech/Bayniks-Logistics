@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { io, Socket } from 'socket.io-client';
 import { LatLng, SOCKET_EVENTS } from '@logistics/shared-types';
 import { isUnitTestEnv, isFetchMocked, getStoredAuth, resolveApiOrigin } from '../lib/runtime';
+import { CancelDeliveryModal, isOrderCancellableByCustomer } from './CancelDeliveryModal';
 import {
   Zap,
   ArrowLeft,
@@ -25,6 +26,8 @@ export interface ActiveCourierTelemetry {
   title: string;
   category: string;
   status: 'in_transit' | 'awaiting_pickup' | 'delivered';
+  rawStatus?: string;
+  paymentMethod?: string;
   currentStep: number; // 1 to 4
   courierName: string;
   courierRating: number;
@@ -55,6 +58,7 @@ export const INITIAL_TELEMETRY_DATA: ActiveCourierTelemetry[] = [
     title: 'Business documents',
     category: 'Express Bike',
     status: 'in_transit',
+    rawStatus: 'in_transit',
     currentStep: 3,
     courierName: 'Tariq Danladi',
     courierRating: 4.95,
@@ -83,6 +87,7 @@ export const INITIAL_TELEMETRY_DATA: ActiveCourierTelemetry[] = [
     title: 'Birthday gift',
     category: 'Fragile Parcel',
     status: 'awaiting_pickup',
+    rawStatus: 'arrived_pickup',
     currentStep: 1,
     courierName: 'Babatunde Adeleke',
     courierRating: 4.9,
@@ -138,6 +143,7 @@ export function ActiveDeliveriesView({
     INITIAL_TELEMETRY_DATA[0]!.riderLocation
   );
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<ActiveCourierTelemetry | null>(null);
 
   const loadLiveOrders = useCallback(async () => {
     if (!useLiveMode) return;
@@ -172,6 +178,8 @@ export function ActiveDeliveriesView({
           title: stop.packageDescription || 'Parcel Dispatch',
           category: o.vehicleType === 'bike' ? 'Express Bike' : String(o.vehicleType || 'Dispatch'),
           status: isInTransit ? 'in_transit' : 'awaiting_pickup',
+          rawStatus: o.status,
+          paymentMethod: o.paymentMethod,
           currentStep: step,
           courierName: o.assignedRider?.fullName || (o.riderId ? 'Assigned Courier' : 'Searching Rider...'),
           courierRating: typeof o.assignedRider?.rating === 'number' ? o.assignedRider.rating : 4.9,
@@ -551,7 +559,7 @@ export function ActiveDeliveriesView({
                       </p>
                     </div>
                   </div>
-                  <div className="flex items-center space-x-2">
+                  <div className="flex items-center space-x-2 flex-wrap justify-end gap-y-2">
                     {item.courierPhone ? (
                       <a
                         href={`tel:${item.courierPhone}`}
@@ -581,6 +589,18 @@ export function ActiveDeliveriesView({
                     >
                       <MessageSquare className="w-4 h-4 stroke-[2.2]" />
                     </button>
+                    {(item.rawStatus
+                      ? isOrderCancellableByCustomer(item.rawStatus)
+                      : item.status === 'awaiting_pickup') && (
+                      <button
+                        type="button"
+                        onClick={() => setCancelTarget(item)}
+                        data-testid={`active-cancel-btn-${item.trackingCode}`}
+                        className="px-3 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500 text-rose-200 hover:text-white border border-rose-400/30 text-xs font-bold transition active:scale-95 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
@@ -693,6 +713,33 @@ export function ActiveDeliveriesView({
       <footer className="py-3 text-center text-[11px] font-mono text-neutral-400 shrink-0 border-t border-neutral-200 bg-white">
         Live Dispatch Telemetry • Protected by Bayniks Anti-Fraud Verification
       </footer>
+
+      <CancelDeliveryModal
+        isOpen={Boolean(cancelTarget)}
+        trackingCode={cancelTarget?.trackingCode || ''}
+        orderIdOrCode={cancelTarget?.trackingCode || ''}
+        paymentMethod={cancelTarget?.paymentMethod}
+        onClose={() => setCancelTarget(null)}
+        onCancelled={(result) => {
+          const cancelledCode = result.trackingCode;
+          setOrders((prev) => {
+            const remaining = prev.filter((o) => o.trackingCode !== cancelledCode);
+            setSelectedOrder((curr) =>
+              curr && curr.trackingCode === cancelledCode ? remaining[0] || null : curr
+            );
+            return remaining;
+          });
+          setCancelTarget(null);
+          showToast(
+            result.refunded
+              ? `Delivery ${cancelledCode} cancelled & refunded`
+              : `Delivery ${cancelledCode} cancelled`
+          );
+          if (useLiveMode) {
+            void loadLiveOrders();
+          }
+        }}
+      />
     </div>
   );
 }
