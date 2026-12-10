@@ -934,6 +934,16 @@ export function ProfileSettingsView({
             <span>Clear Route & Map Cache</span>
           </button>
 
+          {/* Log Out Button */}
+          <button
+            type="button"
+            onClick={handleSignOut}
+            className="w-full py-3.5 px-4 rounded-2xl border text-xs font-bold flex items-center justify-center space-x-2 transition active:scale-[0.98] bg-white border-neutral-200 text-rose-600 hover:bg-rose-50 shadow-2xs cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" />
+            <span>Log Out</span>
+          </button>
+
           {/* App Version Info */}
           <div className="text-center pt-2">
             <span className="text-[11px] font-mono text-neutral-400">

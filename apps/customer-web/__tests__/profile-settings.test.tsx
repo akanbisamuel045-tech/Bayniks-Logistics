@@ -274,6 +274,20 @@ describe('Stage 16: Profile, Edit Profile & Settings Suite', () => {
 
       expect(mockPush).toHaveBeenCalledWith('/auth/signin');
     });
+
+    it('renders Log Out button in App Settings subview and signs out on click', () => {
+      const handleCustomSignOut = vi.fn();
+      render(
+        <ThemeProvider>
+          <ProfileSettingsView initialTab="settings" onSignOut={handleCustomSignOut} />
+        </ThemeProvider>
+      );
+
+      const logOutBtn = screen.getByRole('button', { name: /Log Out/i });
+      fireEvent.click(logOutBtn);
+
+      expect(handleCustomSignOut).toHaveBeenCalledTimes(1);
+    });
   });
 });
 
