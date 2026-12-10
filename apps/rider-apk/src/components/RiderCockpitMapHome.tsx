@@ -803,10 +803,12 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
               {tripPhase === 'at_pickup' && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setPinErrorMessage(null);
-                    setPinVerifyMode('pickup');
-                    setIsPinVerifyOpen(true);
+                  onClick={async () => {
+                    playMissionAcceptChime();
+                    const ok = await advanceTripPhase();
+                    if (ok) {
+                      showToast('Package collected! In transit — collect 4-digit Delivery PIN from receiver at drop-off.');
+                    }
                   }}
                   data-testid="start-trip-btn"
                   className="w-full py-3.5 px-5 rounded-xl bg-[#18181B] hover:bg-zinc-800 active:scale-[0.98] text-white font-bold text-[15px] flex items-center justify-between shadow-md transition-all cursor-pointer"

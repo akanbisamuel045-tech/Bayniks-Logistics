@@ -591,7 +591,7 @@ export default function TrackingPage({
                   <div className="pt-2 border-t border-zinc-100 flex items-start gap-2 text-[11px] text-zinc-500">
                     <ShieldCheck className="w-4 h-4 text-[#FF5722] shrink-0 mt-0.5" />
                     <span>
-                      4-digit handover PINs stay private to sender and recipient for secure delivery release.
+                      4-digit Delivery PIN is sent to the receiver and given to the rider only before receiving the package (not used at pickup).
                     </span>
                   </div>
                 </div>

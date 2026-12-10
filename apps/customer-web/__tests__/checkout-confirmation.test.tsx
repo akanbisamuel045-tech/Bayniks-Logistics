@@ -94,7 +94,9 @@ describe('Stage 7: Checkout Confirmation & Payment Success Celebration', () => {
 
       expect(screen.getByText(/Payment Confirmed!/i)).toBeDefined();
       expect(screen.getByText('₦4,700.00')).toBeDefined();
-      expect(screen.getByText('4829')).toBeDefined(); // Handover PIN
+      expect(screen.getByText('4829')).toBeDefined(); // Receiver Delivery PIN
+      expect(screen.getByText(/Receiver Delivery PIN/i)).toBeDefined();
+      expect(screen.getByText(/not used at pickup/i)).toBeDefined();
 
       // Verify the IDs that crashed the designer prototype exist and render landmarks
       const pickupEl = document.getElementById('paySuccessPickupDisplay');

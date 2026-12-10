@@ -218,6 +218,7 @@ describe('Stage R12: Full-Stack Multi-Actor E2E Delivery Walkthrough', () => {
     expect(paidOrderDoc?.paymentStatus).toBe('paid');
     const pickupPin = paidOrderDoc!.pickup.pickupPin;
     const deliveryPin = paidOrderDoc!.stops[0]!.deliveryPin;
+    expect(pickupPin).toBe(deliveryPin); // Only one Delivery PIN generated per stop
     const totalFareKobo = paidOrderDoc!.totalFareKobo;
 
     // 3. Create Verified Dispatch Rider, go Online, and Dispatch Nearest Match
@@ -271,19 +272,19 @@ describe('Stage R12: Full-Stack Multi-Actor E2E Delivery Walkthrough', () => {
     expect(acceptRes.body.order.status).toBe('rider_assigned');
     expect(acceptRes.body.order.pickup.pickupPin).toBeUndefined(); // Anti-fraud redaction
 
-    // 5. Rider Arrives at Pickup -> Verifies Sender Pickup PIN -> In Transit
+    // 5. Rider Arrives at Pickup -> Starts Trip directly (NO pickup PIN used at pickup)
     const arrivePickupRes = await request(app)
       .patch(`/api/v1/dispatch/orders/${orderId}/state`)
       .set('Authorization', `Bearer ${riderToken}`)
       .send({ status: 'arrived_pickup' });
     expect(arrivePickupRes.status).toBe(200);
 
-    const verifyPickupRes = await request(app)
-      .post(`/api/v1/dispatch/orders/${orderId}/verify-pickup`)
+    const startTransitRes = await request(app)
+      .patch(`/api/v1/dispatch/orders/${orderId}/state`)
       .set('Authorization', `Bearer ${riderToken}`)
-      .send({ pickupPin });
-    expect(verifyPickupRes.status).toBe(200);
-    expect(verifyPickupRes.body.order.status).toBe('in_transit');
+      .send({ status: 'in_transit' });
+    expect(startTransitRes.status).toBe(200);
+    expect(startTransitRes.body.order.status).toBe('in_transit');
 
     const prePingDoc = await Order.findById(orderId).lean();
 

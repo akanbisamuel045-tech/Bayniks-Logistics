@@ -156,7 +156,8 @@ export function CourierChatView({
               targetOrderKey = active._id || active.trackingCode;
               setResolvedOrderId(String(targetOrderKey));
               if (active.trackingCode) setLiveWaybillId(active.trackingCode);
-              if (active.pickup?.pickupPin) setLivePin(active.pickup.pickupPin);
+              const resolvedPin = active.stops?.[0]?.deliveryPin || active.pickup?.pickupPin;
+              if (resolvedPin) setLivePin(resolvedPin);
             }
           }
         }

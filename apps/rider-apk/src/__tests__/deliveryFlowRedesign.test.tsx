@@ -106,15 +106,9 @@ describe('Delivery Workflow Redesign (Video-Exact End-to-End Flow + Black & Atom
     expect(screen.getByTestId('waiting-timer-badge').textContent).toContain('05:00 Waiting');
     expect(screen.getByTestId('start-trip-btn')).toBeDefined();
 
-    // 3. Start Trip -> Anti-Fraud Pickup PIN Gate -> In Transit with Cash badge & Route details
-    fireEvent.click(screen.getByTestId('start-trip-btn'));
-    const pickupModal = screen.getByTestId('pin-verification-modal');
-    expect(within(pickupModal).getByText('ANTI-FRAUD PICKUP VERIFICATION')).toBeDefined();
-    for (const d of ['4', '8', '2', '9']) {
-      fireEvent.click(within(pickupModal).getByRole('button', { name: d }));
-    }
+    // 3. Start Trip -> Direct transition to In Transit (no pickup PIN modal) with Cash badge & Route details
     await act(async () => {
-      fireEvent.click(within(pickupModal).getByTestId('pin-submit-btn'));
+      fireEvent.click(screen.getByTestId('start-trip-btn'));
     });
 
     expect(useRiderStore.getState().tripPhase).toBe('in_transit');

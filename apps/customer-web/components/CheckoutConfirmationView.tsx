@@ -335,7 +335,7 @@ export function CheckoutConfirmationView({
           orderId: createdOrder._id,
           waybillId: createdOrder.trackingCode,
           trackingCode: createdOrder.trackingCode,
-          handoverPin: createdOrder.pickup?.pickupPin || '',
+          handoverPin: createdOrder.stops?.[0]?.deliveryPin || createdOrder.pickup?.pickupPin || '',
           transactionRef,
           pendingReference: initData.reference,
           status: createdOrder.status || 'pending',
@@ -370,7 +370,7 @@ export function CheckoutConfirmationView({
         setPendingPaystackCheckout({
           orderId: createdOrder._id,
           trackingCode: createdOrder.trackingCode,
-          handoverPin: createdOrder.pickup?.pickupPin || '',
+          handoverPin: createdOrder.stops?.[0]?.deliveryPin || createdOrder.pickup?.pickupPin || '',
           fareKobo: createdOrder.totalFareKobo ?? effectiveShipmentData.totalFareKobo,
           reference: initData.reference,
           authorizationUrl: initData.authorizationUrl || '',
@@ -447,7 +447,9 @@ export function CheckoutConfirmationView({
         waybillId: verifiedOrder?.trackingCode || pendingPaystackCheckout.trackingCode,
         trackingCode: verifiedOrder?.trackingCode || pendingPaystackCheckout.trackingCode,
         handoverPin:
-          verifiedOrder?.pickup?.pickupPin || pendingPaystackCheckout.handoverPin,
+          verifiedOrder?.stops?.[0]?.deliveryPin ||
+          verifiedOrder?.pickup?.pickupPin ||
+          pendingPaystackCheckout.handoverPin,
         transactionRef: pendingPaystackCheckout.reference,
         status: verifiedOrder?.status || 'searching_rider',
         paymentStatus: 'paid' as const,

@@ -131,19 +131,28 @@ describe('Stage R4: Order Cancel API, Strict PIN Gates, Accessible POD & Active 
     expect(screen.queryByTestId('confirm-price-modal')).toBeNull();
   });
 
-  it('prevents FullMapScreen from bypassing 4-digit Sender Pickup PIN at at_pickup', () => {
+  it('advances FullMapScreen directly from at_pickup to in_transit without Pickup PIN and keeps Delivery PIN gate at dropoff', async () => {
     useRiderStore.setState({ tripPhase: 'at_pickup' });
 
-    render(<FullMapScreen isOpen={true} onClose={vi.fn()} />);
+    const { rerender } = render(<FullMapScreen isOpen={true} onClose={vi.fn()} />);
 
     const cta = screen.getByTestId('full-map-mission-cta');
-    expect(cta.textContent).toContain('Verify Sender PIN');
-    fireEvent.click(cta);
+    expect(cta.textContent).toContain('Start Delivery');
+    await act(async () => {
+      fireEvent.click(cta);
+    });
 
-    // Must remain in at_pickup and open PinVerificationModal instead of jumping to in_transit
-    expect(useRiderStore.getState().tripPhase).toBe('at_pickup');
+    expect(useRiderStore.getState().tripPhase).toBe('in_transit');
+    expect(screen.queryByTestId('pin-verification-modal')).toBeNull();
+
+    // At drop-off, strictly enforces Receiver Delivery PIN + POD photo
+    act(() => {
+      useRiderStore.setState({ tripPhase: 'at_dropoff' });
+    });
+    rerender(<FullMapScreen isOpen={true} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByTestId('full-map-mission-cta'));
     const pinModal = screen.getByTestId('pin-verification-modal');
-    expect(within(pinModal).getByText('ANTI-FRAUD PICKUP VERIFICATION')).toBeDefined();
+    expect(within(pinModal).getByText('STOP #1 PROOF OF DELIVERY')).toBeDefined();
   });
 
   it('renders an accessible <button> camera/upload trigger in PinVerificationModal', () => {

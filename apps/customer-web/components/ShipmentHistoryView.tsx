@@ -267,7 +267,7 @@ export function ShipmentHistoryView({
             rating: o.riderRating?.rating,
             txnRef: o.trackingCode,
             trackingCode: o.trackingCode,
-            handoverPin: o.pickup?.pickupPin || stop.deliveryPin || '----',
+            handoverPin: stop.deliveryPin || o.pickup?.pickupPin || '----',
             baseFareKobo: base,
             weightFareKobo: 0,
             vatKobo: vat,

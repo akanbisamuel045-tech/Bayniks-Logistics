@@ -161,7 +161,7 @@ export function CustomerDashboard({
           courierPlate: o.assignedRider?.plateNumber || (o.riderId ? 'Active' : 'Pending'),
           courierVehicle: o.vehicleType === 'bike' ? 'Express Bike' : String(o.vehicleType || 'Express Bike'),
           fareKobo: o.totalFareKobo || 0,
-          handoverPin: o.pickup?.pickupPin || '----',
+          handoverPin: o.stops?.[0]?.deliveryPin || o.pickup?.pickupPin || '----',
           etaMinutes: 12,
           recipientName: o.stops?.[0]?.recipientName || 'Recipient',
           recipientPhone: o.stops?.[0]?.recipientPhone || '',

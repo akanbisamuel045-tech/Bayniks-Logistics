@@ -656,14 +656,34 @@ export class DispatchService {
 
     order.status = targetStatus;
 
-    if (stopSequenceNumber !== undefined) {
-      const targetStop = order.stops.find((s) => s.sequenceNumber === stopSequenceNumber);
-      if (targetStop && targetStatus === 'in_transit') {
-        targetStop.status = 'en_route';
+    if (targetStatus === 'in_transit') {
+      if (stopSequenceNumber !== undefined) {
+        const targetStop = order.stops.find((s) => s.sequenceNumber === stopSequenceNumber);
+        if (targetStop && targetStop.status === 'pending') {
+          targetStop.status = 'en_route';
+        }
+      } else if (order.stops.length > 0 && order.stops[0]!.status === 'pending') {
+        order.stops[0]!.status = 'en_route';
       }
     }
 
     await order.save();
+
+    if (targetStatus === 'in_transit') {
+      try {
+        const [riderUser, riderProfile] = await Promise.all([
+          User.findById(riderUserId).select('fullName phone').lean(),
+          RiderProfile.findOne({ userId: riderUserId }).select('plateNumber').lean(),
+        ]);
+        await notificationService.notifyParcelInTransitToRecipients(
+          order,
+          riderUser || undefined,
+          riderProfile || undefined
+        );
+      } catch (err) {
+        console.error('[NotificationService] Failed to dispatch recipient Delivery PINs:', err);
+      }
+    }
 
     // Stage 16: Notify recipient when rider arrives at dropoff location
     if (targetStatus === 'arrived_dropoff') {

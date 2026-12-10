@@ -531,7 +531,7 @@ function VendorWorkstationContent() {
                   <thead className="bg-slate-50 text-slate-600 font-mono text-[11px] border-b border-slate-200">
                     <tr>
                       <th className="py-2.5 px-3">Tracking Code</th>
-                      <th className="py-2.5 px-3">Pickup PIN</th>
+                      <th className="py-2.5 px-3">Delivery PIN</th>
                       <th className="py-2.5 px-3">Status</th>
                       <th className="py-2.5 px-3">Stops</th>
                       <th className="py-2.5 px-3">Assigned Courier</th>
@@ -555,7 +555,7 @@ function VendorWorkstationContent() {
                           <td className="py-2.5 px-3 font-mono text-slate-900">
                             <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-[11px] font-bold inline-flex items-center gap-1">
                               <Key className="w-3 h-3 text-slate-500" />
-                              <span>{order.pickup.pickupPin}</span>
+                              <span>{order.stops?.[0]?.deliveryPin || order.pickup.pickupPin}</span>
                             </span>
                           </td>
                           <td className="py-2.5 px-3">

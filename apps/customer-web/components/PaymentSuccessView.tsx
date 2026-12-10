@@ -123,7 +123,7 @@ export function PaymentSuccessView({
                 status: o.status || prev.status,
                 paymentStatus: o.paymentStatus || prev.paymentStatus,
                 paymentMethod: o.paymentMethod || prev.paymentMethod,
-                handoverPin: o.pickup?.pickupPin || prev.handoverPin,
+                handoverPin: o.stops?.[0]?.deliveryPin || o.pickup?.pickupPin || prev.handoverPin,
                 fareKobo: o.totalFareKobo ?? prev.fareKobo,
                 courierName: o.assignedRider?.fullName || prev.courierName,
                 courierPlate: o.assignedRider?.plateNumber || prev.courierPlate,
@@ -307,13 +307,13 @@ export function PaymentSuccessView({
       navigator.clipboard.writeText(activeOrder.handoverPin);
     }
     setCopied(true);
-    showToast(`Copied Handover PIN: ${activeOrder.handoverPin}`);
+    showToast(`Copied Delivery PIN: ${activeOrder.handoverPin}`);
     setTimeout(() => setCopied(false), 2500);
   };
 
   const handleWhatsAppShare = () => {
     const text = encodeURIComponent(
-      `Bayniks Delivery Handover Pass\nWaybill: #${activeOrder.waybillId}\nRecipient: ${activeOrder.shipmentData?.recipientName || 'Customer'}\nDestination: ${activeOrder.shipmentData?.dropoffAddress || 'Lagos'}\nHandover PIN: ${activeOrder.handoverPin}\n\nTrack Live: ${typeof window !== 'undefined' ? window.location.origin : 'https://bayniks.com'}/track/${activeOrder.waybillId}`
+      `Bayniks Delivery Handover Pass\nWaybill: #${activeOrder.waybillId}\nRecipient: ${activeOrder.shipmentData?.recipientName || 'Customer'}\nDestination: ${activeOrder.shipmentData?.dropoffAddress || 'Lagos'}\nReceiver Delivery PIN: ${activeOrder.handoverPin}\n(Give this PIN to the Bayniks rider ONLY when receiving your package — not used at pickup)\n\nTrack Live: ${typeof window !== 'undefined' ? window.location.origin : 'https://bayniks.com'}/track/${activeOrder.waybillId}`
     );
     if (typeof window !== 'undefined') {
       window.open(`https://wa.me/?text=${text}`, '_blank');
@@ -437,17 +437,17 @@ export function PaymentSuccessView({
           </div>
         )}
 
-        {/* Handover OTP Verification Card */}
+        {/* Receiver Delivery PIN Card */}
         <div className="rounded-3xl p-5 border text-left flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm bg-white border-slate-200">
           <div>
             <span className="text-[10px] uppercase font-mono font-bold text-slate-500 block tracking-wider">
-              Handover Verification PIN / OTP
+              Receiver Delivery PIN
             </span>
             <div className="font-mono text-3xl font-black text-slate-900 tracking-[0.25em] mt-1">
               {activeOrder.handoverPin}
             </div>
             <p className="text-[10px] text-slate-500 mt-0.5">
-              Give this 4-digit PIN to the courier upon pickup
+              Sent to receiver — not used at pickup. Receiver gives this 4-digit PIN to the rider before collecting the package.
             </p>
           </div>
 
@@ -463,11 +463,11 @@ export function PaymentSuccessView({
             <button
               type="button"
               onClick={handleWhatsAppShare}
-              title="Share Pass via WhatsApp"
+              title="Send PIN to Receiver via WhatsApp"
               className="p-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition flex items-center space-x-1.5"
             >
               <MessageSquare className="w-3.5 h-3.5" />
-              <span className="text-[11px]">WhatsApp</span>
+              <span className="text-[11px]">WhatsApp Receiver</span>
             </button>
           </div>
         </div>

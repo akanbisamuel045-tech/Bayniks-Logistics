@@ -173,9 +173,10 @@ export const FullMapScreen: React.FC<FullMapScreenProps> = ({
       await advanceTripPhase();
       showToast('Arrived at Pickup Location');
     } else if (tripPhase === 'at_pickup') {
-      setPinModalError(null);
-      setPinModalMode('pickup');
-      setIsPinModalOpen(true);
+      const ok = await advanceTripPhase();
+      if (ok) {
+        showToast('Package collected! In transit to receiver.');
+      }
     } else if (tripPhase === 'in_transit') {
       await advanceTripPhase();
       showToast('Arrived at Drop-off Destination');
@@ -251,7 +252,7 @@ export const FullMapScreen: React.FC<FullMapScreenProps> = ({
       puckTop = '355px';
       stepLabel = `STEP 2 OF 4 • AT ${pickupShort.toUpperCase()} PICKUP`;
       etaText = 'At Pickup';
-      ctaText = 'Verify Sender PIN →';
+      ctaText = 'Start Delivery →';
     } else if (tripPhase === 'in_transit') {
       puckLeft = '432px';
       puckTop = '485px';

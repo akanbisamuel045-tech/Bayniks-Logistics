@@ -154,8 +154,13 @@ export const PinVerificationModal: React.FC<PinVerificationModalProps> = ({
               {mode === 'pickup' ? 'ANTI-FRAUD PICKUP VERIFICATION' : `STOP #${stopSequenceNumber} PROOF OF DELIVERY`}
             </span>
             <h2 className="text-lg font-black text-[#18181B]">
-              {mode === 'pickup' ? 'Enter 4-Digit Sender PIN' : `Verify PIN & Photo for ${recipientName}`}
+              {mode === 'pickup' ? 'Enter 4-Digit Sender PIN' : `Verify Receiver PIN & Photo for ${recipientName}`}
             </h2>
+            {mode === 'dropoff' && (
+              <p className="text-[11px] text-zinc-500 mt-0.5">
+                Collect the 4-digit Delivery PIN from the receiver before handing over the package.
+              </p>
+            )}
           </div>
           <button
             type="button"

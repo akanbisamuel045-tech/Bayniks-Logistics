@@ -97,7 +97,7 @@ export class NotificationService {
 
   /**
    * 1. Order Created Notification to Sender.
-   * Queues tracking link & secret 4-Digit Pickup PIN alerts (DND SMS + WhatsApp).
+   * Queues tracking link & Receiver Delivery PIN summary (not used at pickup).
    */
   async notifyOrderCreatedToSender(
     order: IOrder,
@@ -105,7 +105,8 @@ export class NotificationService {
   ): Promise<DispatchNotificationRecord | null> {
     const orderId = order._id.toString();
     const trackingUrl = this.getTrackingUrl(order.trackingCode);
-    const message = `Bayniks: Your dispatch order ${order.trackingCode} is created! Secret 4-digit Pickup PIN: ${order.pickup.pickupPin} (Share ONLY when your bike rider arrives). Track live: ${trackingUrl}`;
+    const deliveryPin = order.stops?.[0]?.deliveryPin || order.pickup.pickupPin;
+    const message = `Bayniks: Your dispatch order ${order.trackingCode} is created! Receiver Delivery PIN: ${deliveryPin} (Not used at pickup — sent to receiver to give the rider before collecting the package). Track live: ${trackingUrl}`;
 
     const sent = await this.dispatchAcrossChannels({
       orderId,
@@ -118,7 +119,7 @@ export class NotificationService {
       channels: this.getTargetChannels(options?.includeWhatsapp),
       templateData: {
         trackingCode: order.trackingCode,
-        pickupPin: order.pickup.pickupPin,
+        deliveryPin,
         trackingUrl,
       },
     });
@@ -144,7 +145,9 @@ export class NotificationService {
     const channels = this.getTargetChannels(options?.includeWhatsapp);
 
     for (const stop of order.stops) {
-      const message = `Bayniks: Your parcel (Stop #${stop.sequenceNumber}) is on the way with Dispatch Rider ${riderName} (Bike: ${plateNumber}). Track live: ${trackingUrl} | Your secret 4-digit Delivery PIN is: ${stop.deliveryPin}. Give this PIN to the rider ONLY upon receiving your parcel.`;
+      const message = riderUser?.fullName
+        ? `Bayniks: Your parcel (Stop #${stop.sequenceNumber}) is on the way with Dispatch Rider ${riderName} (Bike: ${plateNumber}). Track live: ${trackingUrl} | Your secret 4-digit Delivery PIN is: ${stop.deliveryPin}. Give this PIN to the rider ONLY before receiving your package.`
+        : `Bayniks: A parcel (Stop #${stop.sequenceNumber}) has been booked for you. Track live: ${trackingUrl} | Your secret 4-digit Delivery PIN is: ${stop.deliveryPin}. Give this PIN to the rider ONLY before receiving your package.`;
 
       const sent = await this.dispatchAcrossChannels({
         orderId,

@@ -189,7 +189,7 @@ export function ActiveDeliveriesView({
           dropoffLandmark: stop.dropoffLandmark || '',
           recipientName: stop.recipientName || 'Recipient',
           distanceLeftLabel: o.estimatedDistanceKm ? `${o.estimatedDistanceKm} km` : 'Live',
-          handoverPin: o.pickup?.pickupPin || stop.deliveryPin || '----',
+          handoverPin: stop.deliveryPin || o.pickup?.pickupPin || '----',
           etaMinutes: Math.max(5, Math.round((o.estimatedDistanceKm || 4) * 3)),
           distanceKmRemaining: Number(o.estimatedDistanceKm || 4),
           riderLocation: o.pickup?.location || { lat: 6.5244, lng: 3.3792 },

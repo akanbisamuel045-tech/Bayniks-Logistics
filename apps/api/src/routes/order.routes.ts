@@ -100,9 +100,20 @@ orderRouter.post(
         })),
       });
 
-      // 2. Generate Tracking Code & PINs
+      // 2. Generate Tracking Code & Receiver Delivery PINs (not used during pickup)
       const trackingCode = await generateUniqueTrackingCode();
-      const pickupPin = generate4DigitPin();
+      const generatedStops = stops.map((stop, index) => ({
+        sequenceNumber: index + 1,
+        recipientName: stop.recipientName,
+        recipientPhone: stop.recipientPhone,
+        dropoffAddress: stop.dropoffAddress,
+        dropoffLandmark: stop.dropoffLandmark,
+        dropoffLocation: toGeoJsonPoint(stop.dropoffLocation), // [lng, lat]
+        packageDescription: stop.packageDescription,
+        deliveryPin: generate4DigitPin(),
+        status: 'pending' as const,
+      }));
+      const pickupPin = generatedStops[0]?.deliveryPin || generate4DigitPin();
 
       // 3. Status determination based on payment method
       const isPayOnDeliveryOrPickup =
@@ -133,17 +144,7 @@ orderRouter.post(
           contactPhone: pickup.contactPhone,
           pickupPin,
         },
-        stops: stops.map((stop, index) => ({
-          sequenceNumber: index + 1,
-          recipientName: stop.recipientName,
-          recipientPhone: stop.recipientPhone,
-          dropoffAddress: stop.dropoffAddress,
-          dropoffLandmark: stop.dropoffLandmark,
-          dropoffLocation: toGeoJsonPoint(stop.dropoffLocation), // [lng, lat]
-          packageDescription: stop.packageDescription,
-          deliveryPin: generate4DigitPin(),
-          status: 'pending',
-        })),
+        stops: generatedStops,
         encodedRoutePolyline: pricingEstimate.encodedPolyline,
         ...(scheduledDate ? { scheduledFor: scheduledDate } : {}),
       });
@@ -155,11 +156,12 @@ orderRouter.post(
         dispatchService.dispatchOrderToNearestRiders(order._id.toString()).catch(() => {});
       }
 
-      // Dispatches transactional creation alert with Pickup PIN to sender (SMS DND & WhatsApp)
+      // Dispatches transactional creation alert to sender and sends Delivery PIN to receiver(s)
       try {
         await notificationService.notifyOrderCreatedToSender(order);
+        await notificationService.notifyParcelInTransitToRecipients(order);
       } catch (err) {
-        console.error('[NotificationService] Failed to send order creation alert:', err);
+        console.error('[NotificationService] Failed to send order creation alerts:', err);
       }
 
       // Return created order details including PINs for the sender

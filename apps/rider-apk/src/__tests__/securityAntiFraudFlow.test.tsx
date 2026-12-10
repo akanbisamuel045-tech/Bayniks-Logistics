@@ -74,7 +74,7 @@ describe('Security & Anti-Fraud Flow Enforcement (ARCHITECTURE.md)', () => {
     });
   });
 
-  it('blocks Start Trip until valid 4-digit Sender Pickup PIN is submitted and rejects 0000', async () => {
+  it('starts trip directly at pickup without a pickup PIN modal', async () => {
     render(
       <RiderCockpitMapHome
         onOpenDrawer={() => {}}
@@ -85,34 +85,12 @@ describe('Security & Anti-Fraud Flow Enforcement (ARCHITECTURE.md)', () => {
       />
     );
 
-    fireEvent.click(screen.getByTestId('start-trip-btn'));
-    const modal = screen.getByTestId('pin-verification-modal');
-    expect(within(modal).getByText('ANTI-FRAUD PICKUP VERIFICATION')).toBeDefined();
-
-    // Enter test rejection PIN 0000 -> must stay locked at at_pickup and surface error banner
-    for (let i = 0; i < 4; i++) {
-      fireEvent.click(within(modal).getByRole('button', { name: '0' }));
-    }
     await act(async () => {
-      fireEvent.click(within(modal).getByTestId('pin-submit-btn'));
+      fireEvent.click(screen.getByTestId('start-trip-btn'));
     });
 
-    expect(useRiderStore.getState().tripPhase).toBe('at_pickup');
-    expect(within(modal).getByTestId('pin-error-banner').textContent).toContain(
-      'Invalid sender pickup PIN'
-    );
-
-    // Clear and enter valid 4-digit PIN 4829 -> transitions to in_transit
-    fireEvent.click(within(modal).getByRole('button', { name: 'Clear' }));
-    for (const d of ['4', '8', '2', '9']) {
-      fireEvent.click(within(modal).getByRole('button', { name: d }));
-    }
-    await act(async () => {
-      fireEvent.click(within(modal).getByTestId('pin-submit-btn'));
-    });
-
-    expect(useRiderStore.getState().tripPhase).toBe('in_transit');
     expect(screen.queryByTestId('pin-verification-modal')).toBeNull();
+    expect(useRiderStore.getState().tripPhase).toBe('in_transit');
   });
 
   it('requires <300KB POD photo AND valid 4-digit Delivery PIN before completing delivery, and records pinUsed', async () => {
