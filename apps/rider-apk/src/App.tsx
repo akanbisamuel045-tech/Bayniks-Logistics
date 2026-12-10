@@ -100,6 +100,10 @@ export function App() {
             token.startsWith('jwt-mock-rider-session-') ||
             token.startsWith('jwt-rider-session-');
           if (parsed && parsed.riderUser && (isTestMode || !isDummy)) {
+            if (parsed.riderUser.role && parsed.riderUser.role !== 'rider') {
+              window.localStorage.removeItem('bayniks_rider_auth');
+              return;
+            }
             useRiderStore.setState({
               isLoggedIn: true,
               authToken: parsed.authToken,

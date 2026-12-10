@@ -164,4 +164,26 @@ describe('Stage 11: Dispatch Rider SPA UI & Job State Machine', () => {
     // ₦10,000 baseline (1,000,000 kobo) + ₦1,800 earned (180,000 kobo) = 1,180,000 kobo
     expect(finalState.todayEarningsKobo).toBe(1180000);
   }, 15000);
+
+  it('rejects non-rider account roles on loginRider with clear guidance', async () => {
+    const originalFetch = global.fetch;
+    global.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          accessToken: 'cust-jwt',
+          refreshToken: 'cust-ref',
+          user: { id: 'c1', fullName: 'Customer User', phone: '+2349160575724', role: 'customer', isVerified: true },
+        }),
+        { status: 200 }
+      )) as unknown as typeof fetch;
+
+    try {
+      const res = await useRiderStore.getState().loginRider('+2349160575724', 'Password123!', 'http://localhost:4000');
+      expect(res.success).toBe(false);
+      expect(res.error).toContain('registered as a customer');
+      expect(useRiderStore.getState().isLoggedIn).toBe(false);
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
 });

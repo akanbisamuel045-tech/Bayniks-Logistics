@@ -791,6 +791,13 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
           return { success: false, error: data.error || 'Invalid credentials or password' };
         }
         if (data.user && token) {
+          if (data.user.role && data.user.role !== 'rider') {
+            set({ isSubmitting: false });
+            return {
+              success: false,
+              error: `This account is registered as a ${data.user.role}. Please use a Rider account or register a new driver account.`,
+            };
+          }
           const riderUser: RiderUser = {
             id: data.user.id || data.user._id,
             fullName: data.user.fullName,
@@ -1014,6 +1021,13 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
         }
 
         const user = data.user || get().riderUser;
+        if (user?.role && user.role !== 'rider') {
+          set({ isSubmitting: false });
+          return {
+            success: false,
+            error: `This account is registered as a ${user.role}. Please use a Rider account or register a new driver account.`,
+          };
+        }
         try {
           if (typeof window !== 'undefined' && window.localStorage) {
             window.localStorage.setItem(
