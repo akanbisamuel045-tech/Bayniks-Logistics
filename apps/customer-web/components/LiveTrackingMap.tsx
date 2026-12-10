@@ -254,6 +254,8 @@ export function LiveTrackingMap({
   }, [baseRoutePoints, pickup.location, stops]);
 
   const activeRoutePoints = roadRouteCoords.length >= 2 ? roadRouteCoords : baseRoutePoints;
+  const activeRoutePointsRef = useRef<LatLng[]>(activeRoutePoints);
+  activeRoutePointsRef.current = activeRoutePoints;
 
   // 3. Smooth 60fps interpolation refs for assigned rider marker
   const currentRenderPosRef = useRef<LatLng>(
@@ -286,6 +288,8 @@ export function LiveTrackingMap({
   // 4. Initialize real MapLibre GL JS street map
   useEffect(() => {
     if (!webGlAvailable || !containerRef.current || mapRef.current) return;
+
+    maplibregl.setWorkerUrl('/maplibre-gl-worker.mjs');
 
     const map = new maplibregl.Map({
       container: containerRef.current,
@@ -325,17 +329,18 @@ export function LiveTrackingMap({
         ],
       };
 
+      const pts = activeRoutePointsRef.current;
       const routeGeoJson: GeoJSON.FeatureCollection = {
         type: 'FeatureCollection',
         features:
-          activeRoutePoints.length >= 2
+          pts.length >= 2
             ? [
                 {
                   type: 'Feature',
                   properties: {},
                   geometry: {
                     type: 'LineString',
-                    coordinates: activeRoutePoints.map((pt) => [pt.lng, pt.lat]),
+                    coordinates: pts.map((pt) => [pt.lng, pt.lat]),
                   },
                 },
               ]
