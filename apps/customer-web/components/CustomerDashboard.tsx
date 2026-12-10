@@ -575,7 +575,7 @@ export function CustomerDashboard({
                                 {order.trackingCode}
                               </span>
                               <span className="px-2 py-0.5 rounded-md bg-neutral-100 border border-neutral-200 font-mono text-[10px] font-extrabold text-neutral-900">
-                                <span>OTP: </span>
+                                <span>Delivery PIN: </span>
                                 <span>{order.handoverPin}</span>
                               </span>
                             </div>
@@ -804,7 +804,7 @@ export function CustomerDashboard({
                   <div className="bg-neutral-50/80 rounded-2xl p-3.5 border border-neutral-200/70 flex items-center justify-between">
                     <div>
                       <span className="text-[9px] uppercase font-extrabold text-neutral-400 tracking-wider block mb-0.5">
-                        Handover Release OTP
+                        Receiver Delivery PIN
                       </span>
                       <span className="font-mono text-xl font-black text-neutral-900 tracking-[0.25em]">
                         {primaryOrder.handoverPin.slice(0, 2)} {primaryOrder.handoverPin.slice(2)}

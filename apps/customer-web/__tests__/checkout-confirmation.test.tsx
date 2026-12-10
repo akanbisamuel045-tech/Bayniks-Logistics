@@ -33,41 +33,29 @@ describe('Stage 7: Checkout Confirmation & Payment Success Celebration', () => {
       expect(screen.getByText('Victoria Island Towers, Plot 4, Adeola Odeku, Lagos')).toBeDefined();
       expect(screen.getByText('Beside Zenith Bank Head Office')).toBeDefined();
       expect(screen.getByText('Design documents & tech prototype')).toBeDefined();
-      expect(screen.getByText(/Total Escrow Fare/i)).toBeDefined();
+      expect(screen.getByTestId('checkout-paystack-only-card')).toBeDefined();
+      expect(screen.getByText(/Total Fare/i)).toBeDefined();
+      expect(screen.queryByText(/Pay on Pickup/i)).toBeNull();
+      expect(screen.queryByText(/Bayniks Escrow Wallet/i)).toBeNull();
     });
 
-    it('displays error if wallet escrow balance is insufficient', () => {
-      render(
-        <ThemeProvider>
-          <CheckoutConfirmationView walletBalanceKobo={100000} /> {/* ₦1,000 balance vs ₦4,700 fare */}
-        </ThemeProvider>
-      );
-
-      const confirmBtn = screen.getByRole('button', { name: /Confirm & Lock Escrow/i });
-      fireEvent.click(confirmBtn);
-
-      expect(
-        screen.getByText(/Insufficient Bayniks Wallet balance/i)
-      ).toBeDefined();
-    });
-
-    it('simulates dispatch and calls onConfirmSuccess with waybill ID and 4-digit PIN', async () => {
+    it('uses Paystack-only checkout and calls onConfirmSuccess with waybill ID and 4-digit PIN', async () => {
       vi.useFakeTimers();
       const onConfirmSuccessMock = vi.fn();
 
       render(
         <ThemeProvider>
           <CheckoutConfirmationView
-            walletBalanceKobo={5000000} // ₦50,000 balance
+            walletBalanceKobo={5000000}
             onConfirmSuccess={onConfirmSuccessMock}
           />
         </ThemeProvider>
       );
 
-      const confirmBtn = screen.getByRole('button', { name: /Confirm & Lock Escrow/i });
+      const confirmBtn = screen.getByRole('button', { name: /Pay with Paystack/i });
       fireEvent.click(confirmBtn);
 
-      expect(screen.getByText(/Assigning Nearest Bike Courier\.\.\./i)).toBeDefined();
+      expect(screen.getByText(/Preparing Paystack Checkout\.\.\./i)).toBeDefined();
 
       act(() => {
         vi.advanceTimersByTime(800);
@@ -107,7 +95,7 @@ describe('Stage 7: Checkout Confirmation & Payment Success Celebration', () => {
       expect(dropoffEl).not.toBeNull();
       expect(dropoffEl?.textContent).toContain('Adeola Odeku');
 
-      expect(screen.getByText(/Tariq Danladi/i)).toBeDefined();
+      expect(screen.getByTestId('payment-success-pin-card')).toBeDefined();
     });
 
     it('copies 4-digit OTP to clipboard on button click', () => {
@@ -151,14 +139,14 @@ describe('Stage 7: Checkout Confirmation & Payment Success Celebration', () => {
       );
     });
 
-    it('routes to live tracking when Track Live Courier button is clicked', () => {
+    it('routes to live tracking when Track Delivery button is clicked', () => {
       render(
         <ThemeProvider>
           <PaymentSuccessView />
         </ThemeProvider>
       );
 
-      const trackBtn = screen.getByRole('button', { name: /Track Live Courier on Radar/i });
+      const trackBtn = screen.getByRole('button', { name: /Track Delivery/i });
       fireEvent.click(trackBtn);
 
       expect(mockPush).toHaveBeenCalledWith('/track/BYN-LGS-847291');

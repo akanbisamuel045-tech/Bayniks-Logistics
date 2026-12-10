@@ -106,6 +106,7 @@ export function MobileCustomerHome({
     status: string;
     dropoffAddress: string;
     paymentMethod?: string;
+    deliveryPin?: string;
   } | null>(null);
   const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -133,6 +134,7 @@ export function MobileCustomerHome({
             status: firstActive.status,
             dropoffAddress: firstActive.stops?.[0]?.dropoffAddress || firstActive.pickup?.address || '',
             paymentMethod: firstActive.paymentMethod,
+            deliveryPin: firstActive.stops?.[0]?.deliveryPin || undefined,
           });
         } else {
           setActiveOrder(null);
@@ -243,6 +245,21 @@ export function MobileCustomerHome({
                   <p className="text-[11px] text-zinc-300 truncate mt-0.5">
                     {activeOrder.dropoffAddress}
                   </p>
+                  {activeOrder.deliveryPin && (
+                    <button
+                      type="button"
+                      data-testid="mobile-home-delivery-pin"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(activeOrder.deliveryPin!);
+                        setToastMessage(`Copied Delivery PIN: ${activeOrder.deliveryPin}`);
+                        setTimeout(() => setToastMessage(null), 2500);
+                      }}
+                      className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/10 hover:bg-white/20 text-[10px] font-mono font-bold text-[#FF8A50] cursor-pointer"
+                    >
+                      <span>PIN: {activeOrder.deliveryPin}</span>
+                      <span className="text-zinc-400">• Tap to copy</span>
+                    </button>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">

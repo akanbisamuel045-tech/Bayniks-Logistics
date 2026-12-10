@@ -93,6 +93,11 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
     setTripPriceConfirmation,
     ratePassenger,
     tripsCompletedToday,
+    courierScorePercent,
+    courierScoreLabel,
+    courierRating,
+    confirmRatePercent,
+    recentJobsCount,
     sendChatMessage,
     riderUser,
   } = useRiderStore();
@@ -901,17 +906,28 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
                     Courier score
                   </span>
                   <div className="mt-1 flex items-center gap-1">
-                    <span className="text-sm font-black text-[#18181B] font-mono tracking-tight">
-                      92%
+                    <span
+                      data-testid="home-courier-score-percent"
+                      className="text-sm font-black text-[#18181B] font-mono tracking-tight"
+                    >
+                      {simulationMode ? 92 : courierScorePercent}%
                     </span>
                     <span className="text-[10px] text-[#FF5722] font-bold">
                       ★{' '}
-                      {typeof (riderUser as any)?.rating === 'number'
-                        ? Number((riderUser as any).rating).toFixed(2)
-                        : '4.92'}
+                      {simulationMode
+                        ? '4.92'
+                        : Number(
+                            typeof courierRating === 'number'
+                              ? courierRating
+                              : typeof (riderUser as any)?.rating === 'number'
+                              ? (riderUser as any).rating
+                              : 5.0
+                          ).toFixed(2)}
                     </span>
                   </div>
-                  <span className="text-[9px] text-[#FF5722] font-bold">Great</span>
+                  <span className="text-[9px] text-[#FF5722] font-bold">
+                    {simulationMode ? 'Great' : courierScoreLabel}
+                  </span>
                 </div>
 
                 <div
@@ -932,10 +948,19 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
                   <span className="text-[10px] text-zinc-500 font-bold block truncate">
                     Confirm rate
                   </span>
-                  <span className="text-sm font-black text-[#18181B] font-mono tracking-tight block mt-1">
-                    100%
+                  <span
+                    data-testid="home-confirm-rate-percent"
+                    className="text-sm font-black text-[#18181B] font-mono tracking-tight block mt-1"
+                  >
+                    {simulationMode ? 100 : confirmRatePercent}%
                   </span>
-                  <span className="text-[9px] text-zinc-400 font-medium">Past 50 jobs</span>
+                  <span className="text-[9px] text-zinc-400 font-medium">
+                    {simulationMode
+                      ? 'Past 50 jobs'
+                      : recentJobsCount > 0
+                      ? `Past ${recentJobsCount} ${recentJobsCount === 1 ? 'job' : 'jobs'}`
+                      : 'No jobs yet'}
+                  </span>
                 </div>
               </div>
 

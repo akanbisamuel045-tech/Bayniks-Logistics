@@ -1,3 +1,4 @@
+import dns from 'dns';
 import mongoose from 'mongoose';
 import './env';
 
@@ -20,11 +21,26 @@ export async function connectMongo(uri?: string): Promise<typeof mongoose> {
   const isSrvAtlas = resolvedUri.startsWith('mongodb+srv://');
 
   // Ensure 2dsphere and unique indexes are automatically built; give Atlas SRV + TLS 10s
-  await mongoose.connect(resolvedUri, {
+  const connectOpts = {
     autoIndex: true,
     serverSelectionTimeoutMS: isSrvAtlas ? 10000 : 5000,
     appName: 'bayniks-api',
-  });
+  };
+
+  try {
+    await mongoose.connect(resolvedUri, connectOpts);
+  } catch (err: any) {
+    if (isSrvAtlas && String(err?.message || err).includes('querySrv')) {
+      try {
+        dns.setServers(['8.8.8.8', '1.1.1.1']);
+      } catch {
+        // Ignore if environment forbids changing DNS servers
+      }
+      await mongoose.connect(resolvedUri, connectOpts);
+    } else {
+      throw err;
+    }
+  }
 
   return mongoose;
 }

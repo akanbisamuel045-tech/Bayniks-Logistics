@@ -260,6 +260,13 @@ export interface RiderStoreState {
   tripsCompletedToday: number;
   distanceCoveredKm: number;
   onTimeSlaPercent: number;
+  courierScorePercent: number;
+  courierScoreLabel: string;
+  courierRating: number;
+  confirmRatePercent: number;
+  recentJobsCount: number;
+  riderCancelRatePercent: number;
+  customerCancelRatePercent: number;
 
   // In-App Chat State
   chatMessages: Array<{
@@ -748,6 +755,13 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
   tripsCompletedToday: 0,
   distanceCoveredKm: 0,
   onTimeSlaPercent: 99.4,
+  courierScorePercent: 100,
+  courierScoreLabel: 'New',
+  courierRating: 5.0,
+  confirmRatePercent: 100,
+  recentJobsCount: 0,
+  riderCancelRatePercent: 0,
+  customerCancelRatePercent: 0,
   chatMessages: [],
 
   // Auth state & actions
@@ -2527,6 +2541,32 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
           tripsCompletedToday: typeof data.tripsCompletedToday === 'number' ? data.tripsCompletedToday : state.tripsCompletedToday,
           distanceCoveredKm: typeof data.distanceCoveredKm === 'number' ? data.distanceCoveredKm : state.distanceCoveredKm,
           onTimeSlaPercent: typeof data.onTimeSlaPercent === 'number' ? data.onTimeSlaPercent : state.onTimeSlaPercent,
+          courierScorePercent:
+            typeof data.courierScorePercent === 'number'
+              ? data.courierScorePercent
+              : state.courierScorePercent,
+          courierScoreLabel:
+            typeof data.courierScoreLabel === 'string'
+              ? data.courierScoreLabel
+              : state.courierScoreLabel,
+          courierRating:
+            typeof data.courierRating === 'number' ? data.courierRating : state.courierRating,
+          confirmRatePercent:
+            typeof data.confirmRatePercent === 'number'
+              ? data.confirmRatePercent
+              : state.confirmRatePercent,
+          recentJobsCount:
+            typeof data.recentJobsCount === 'number'
+              ? data.recentJobsCount
+              : state.recentJobsCount,
+          riderCancelRatePercent:
+            typeof data.riderCancelRatePercent === 'number'
+              ? data.riderCancelRatePercent
+              : state.riderCancelRatePercent,
+          customerCancelRatePercent:
+            typeof data.customerCancelRatePercent === 'number'
+              ? data.customerCancelRatePercent
+              : state.customerCancelRatePercent,
           shiftSettledTrips: data.settledTrips || state.shiftSettledTrips,
           plateNumber: data.plateNumber || state.plateNumber,
           homeDepot: data.homeDepot || state.homeDepot,

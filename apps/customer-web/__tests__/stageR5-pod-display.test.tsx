@@ -129,9 +129,9 @@ describe('Stage R5: Customer Verified Proof-of-Delivery Photo Display', () => {
       expect(screen.getByText(/Send Motorbike/i)).toBeDefined();
     });
     expect(screen.getAllByText(/2 bikes within 5km/i).length).toBeGreaterThan(0);
-    expect(screen.getByText(/Adepele Street, Ikeja/i)).toBeDefined();
-    expect(screen.getByText(/Onigbongbo, Ikeja/i)).toBeDefined();
-    expect(screen.getByText(/Cash/i)).toBeDefined();
+    expect(screen.getAllByText(/Adepele Street, Ikeja/i).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText(/Onigbongbo, Ikeja/i).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText(/Paystack/i)).toBeDefined();
   });
 });
 

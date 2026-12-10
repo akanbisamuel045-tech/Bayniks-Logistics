@@ -52,9 +52,11 @@ describe('Stage R3: Mobile Booking Parity, Paystack Unpaid Guard, Shipment Subro
     const exactBadge = screen.getByTestId('exact-pinpoint-badge');
     expect(exactBadge.className).toContain('whitespace-nowrap');
 
-    // Select Document parcel size + Card / Paystack inside the mobile controls
+    // Select Document parcel size; payment is locked exclusively to Paystack (card_bank)
     fireEvent.click(mobileSize!.querySelectorAll('button')[0]!);
-    fireEvent.click(mobilePayFare!.querySelectorAll('button')[2]!);
+    expect(screen.queryByText(/Pay on Pickup/i)).toBeNull();
+    expect(screen.queryByText(/Escrow Wallet/i)).toBeNull();
+    expect(screen.queryByText(/Pay on Delivery/i)).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: /continue payment/i }));
 

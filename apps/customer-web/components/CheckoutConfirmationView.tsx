@@ -96,12 +96,7 @@ export function CheckoutConfirmationView({
   const [liveWalletBalanceKobo, setLiveWalletBalanceKobo] = useState<number>(
     walletBalanceKobo ?? (isTest ? 3425000 : 0)
   );
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethodChoice>(() =>
-    mapDraftPaymentChoice(
-      effectiveShipmentData?.paymentMethod,
-      isTest ? 'wallet_escrow' : 'pay_on_pickup'
-    )
-  );
+  const paymentMethod: PaymentMethodChoice = 'card';
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submissionError, setSubmissionError] = useState<string | null>(null);
   const [pendingPaystackCheckout, setPendingPaystackCheckout] = useState<{
@@ -116,17 +111,6 @@ export function CheckoutConfirmationView({
   } | null>(null);
   const [isVerifyingPaystack, setIsVerifyingPaystack] = useState(false);
   const [copiedAccount, setCopiedAccount] = useState(false);
-
-  useEffect(() => {
-    if (effectiveShipmentData?.paymentMethod) {
-      setPaymentMethod(
-        mapDraftPaymentChoice(
-          effectiveShipmentData.paymentMethod,
-          isTest ? 'wallet_escrow' : 'pay_on_pickup'
-        )
-      );
-    }
-  }, [effectiveShipmentData?.paymentMethod, isTest]);
 
   useEffect(() => {
     if (isTest || walletBalanceKobo !== undefined) return;
@@ -176,12 +160,6 @@ export function CheckoutConfirmationView({
 
   const handleConfirmAndDispatch = async () => {
     setSubmissionError(null);
-
-    if (paymentMethod === 'wallet_escrow' && !isWalletSufficient) {
-      setSubmissionError('Insufficient Bayniks Wallet balance. Please top up or select another method.');
-      return;
-    }
-
     setIsSubmitting(true);
 
     if (isTest) {
@@ -227,14 +205,7 @@ export function CheckoutConfirmationView({
         return;
       }
 
-      const apiPaymentMethod: PaymentMethod =
-        paymentMethod === 'wallet_escrow'
-          ? 'wallet'
-          : paymentMethod === 'card' || paymentMethod === 'bank_transfer'
-          ? 'card_bank'
-          : paymentMethod === 'pay_on_delivery'
-          ? 'pay_on_delivery'
-          : 'pay_on_pickup';
+      const apiPaymentMethod: PaymentMethod = 'card_bank';
 
       const stopsPayload =
         effectiveShipmentData.stops && effectiveShipmentData.stops.length > 0
@@ -289,28 +260,8 @@ export function CheckoutConfirmationView({
       let resolvedOrderStatus: string = createdOrder?.status || 'pending';
       let transactionRef = createdOrder?._id || createdOrder?.trackingCode;
 
-      if (paymentMethod === 'wallet_escrow' && createdOrder?._id) {
-        const payRes = await fetch('/api/v1/wallet/pay-order', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({ orderId: createdOrder._id }),
-        });
-        if (!payRes.ok) {
-          const payErr = await payRes.json().catch(() => ({}));
-          setSubmissionError(payErr.error || 'Wallet escrow lock failed');
-          setIsSubmitting(false);
-          return;
-        }
-        resolvedPaymentStatus = 'paid';
-        resolvedOrderStatus = 'searching_rider';
-      } else if (
-        (paymentMethod === 'card' || paymentMethod === 'bank_transfer') &&
-        createdOrder?._id
-      ) {
-        const channel = paymentMethod === 'bank_transfer' ? 'bank_transfer' : 'card';
+      if (createdOrder?._id) {
+        const channel: 'card' | 'bank_transfer' = 'card';
         const callbackUrl =
           typeof window !== 'undefined'
             ? `${window.location.origin}/shipment/success?orderId=${encodeURIComponent(createdOrder._id)}`
@@ -596,166 +547,33 @@ export function CheckoutConfirmationView({
           </div>
         </div>
 
-        {/* 3. Payment Method Choice */}
-        <div className="space-y-3">
-          <div className="flex items-center justify-between px-1">
-            <span className="text-xs font-mono font-bold uppercase text-slate-500">
-              Payment Method & Escrow
-            </span>
-            <span className="text-[11px] font-mono text-bayniks-orange font-bold">
-              Atomic Multi-Doc Hold
-            </span>
+        {/* 3. Paystack Only Payment Banner */}
+        <div
+          data-testid="checkout-paystack-only-card"
+          className="p-4 rounded-2xl border border-zinc-200 bg-[#18181B] text-white flex items-center justify-between gap-3"
+        >
+          <div className="flex items-center space-x-3">
+            <div className="w-9 h-9 rounded-xl bg-white/10 text-[#FF5722] flex items-center justify-center">
+              <CreditCard className="w-4 h-4" />
+            </div>
+            <div>
+              <div className="text-xs font-extrabold text-white">Pay with Paystack</div>
+              <div className="text-[11px] text-zinc-400 mt-0.5">
+                Card, Bank Transfer, or USSD • Instant Dispatch
+              </div>
+            </div>
           </div>
 
-          <div className="space-y-2.5">
-            {/* Pay on Pickup Option (Instant Live Dispatch) */}
-            <div
-              onClick={() => setPaymentMethod('pay_on_pickup')}
-              className={`p-4 rounded-2xl border cursor-pointer transition flex items-center justify-between ${
-                paymentMethod === 'pay_on_pickup'
-                  ? 'border-bayniks-orange bg-orange-50/50 ring-1 ring-bayniks-orange shadow-sm'
-                  : 'border-slate-200 bg-white hover:border-slate-300'
-              }`}
-            >
-              <div className="flex items-center space-x-3">
-                <div className="w-9 h-9 rounded-xl bg-[#18181B] text-[#FF5722] flex items-center justify-center">
-                  <Banknote className="w-4 h-4" />
-                </div>
-                <div>
-                  <div className="text-xs font-extrabold text-slate-900">
-                    Pay on Pickup (Cash / Transfer)
-                  </div>
-                  <div className="text-[11px] font-mono text-slate-500 mt-0.5">
-                    Immediately broadcasts to nearest Bayniks riders
-                  </div>
-                </div>
-              </div>
-
-              <span className="text-[10px] font-mono font-bold text-[#FF5722]">Instant</span>
-            </div>
-
-            {/* Wallet Escrow Option */}
-            <div
-              onClick={() => setPaymentMethod('wallet_escrow')}
-              className={`p-4 rounded-2xl border cursor-pointer transition flex items-center justify-between ${
-                paymentMethod === 'wallet_escrow'
-                  ? 'border-bayniks-orange bg-orange-50/50 ring-1 ring-bayniks-orange shadow-sm'
-                  : 'border-slate-200 bg-white hover:border-slate-300'
-              }`}
-            >
-              <div className="flex items-center space-x-3">
-                <div className="w-9 h-9 rounded-xl bg-bayniks-orange text-white flex items-center justify-center shadow-xs">
-                  <Zap className="w-4 h-4" />
-                </div>
-                <div>
-                  <div className="text-xs font-extrabold text-slate-900">
-                    Bayniks Escrow Wallet
-                  </div>
-                  <div className="text-[11px] font-mono text-slate-500 mt-0.5">
-                    Balance: {formatNaira(effectiveWalletBalance)}
-                  </div>
-                </div>
-              </div>
-
-              <div className="text-right">
-                <span
-                  className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full ${
-                    isWalletSufficient
-                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                      : 'bg-rose-50 text-rose-700 border border-rose-200'
-                  }`}
-                >
-                  {isWalletSufficient ? 'Available' : 'Insufficient'}
-                </span>
-              </div>
-            </div>
-
-            {/* Paystack Card Option */}
-            <div
-              onClick={() => setPaymentMethod('card')}
-              className={`p-4 rounded-2xl border cursor-pointer transition flex items-center justify-between ${
-                paymentMethod === 'card'
-                  ? 'border-bayniks-orange bg-orange-50/50 ring-1 ring-bayniks-orange shadow-sm'
-                  : 'border-slate-200 bg-white hover:border-slate-300'
-              }`}
-            >
-              <div className="flex items-center space-x-3">
-                <div className="w-9 h-9 rounded-xl bg-sky-50 text-sky-600 border border-sky-200 flex items-center justify-center">
-                  <CreditCard className="w-4 h-4" />
-                </div>
-                <div>
-                  <div className="text-xs font-extrabold text-slate-900">
-                    Paystack Debit Card
-                  </div>
-                  <div className="text-[11px] font-mono text-slate-500 mt-0.5">
-                    Visa, Mastercard, Verve (Instant Tokenization)
-                  </div>
-                </div>
-              </div>
-
-              <span className="text-[10px] font-mono text-slate-400">Direct Pay</span>
-            </div>
-
-            {/* Bank Transfer Option */}
-            <div
-              onClick={() => setPaymentMethod('bank_transfer')}
-              className={`p-4 rounded-2xl border cursor-pointer transition flex items-center justify-between ${
-                paymentMethod === 'bank_transfer'
-                  ? 'border-bayniks-orange bg-orange-50/50 ring-1 ring-bayniks-orange shadow-sm'
-                  : 'border-slate-200 bg-white hover:border-slate-300'
-              }`}
-            >
-              <div className="flex items-center space-x-3">
-                <div className="w-9 h-9 rounded-xl bg-purple-50 text-purple-600 border border-purple-200 flex items-center justify-center">
-                  <Landmark className="w-4 h-4" />
-                </div>
-                <div>
-                  <div className="text-xs font-extrabold text-slate-900">
-                    Direct Bank Transfer
-                  </div>
-                  <div className="text-[11px] font-mono text-slate-500 mt-0.5">
-                    Instant Dedicated Virtual Account
-                  </div>
-                </div>
-              </div>
-
-              <span className="text-[10px] font-mono text-slate-400">Monnify / Paystack</span>
-            </div>
-
-            {effectiveShipmentData?.paymentMethod === 'pay_on_delivery' && (
-              <div
-                onClick={() => setPaymentMethod('pay_on_delivery')}
-                className={`p-4 rounded-2xl border cursor-pointer transition flex items-center justify-between ${
-                  paymentMethod === 'pay_on_delivery'
-                    ? 'border-bayniks-orange bg-orange-50/50 ring-1 ring-bayniks-orange shadow-sm'
-                    : 'border-slate-200 bg-white hover:border-slate-300'
-                }`}
-              >
-                <div className="flex items-center space-x-3">
-                  <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 border border-amber-200 flex items-center justify-center">
-                    <Banknote className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <div className="text-xs font-extrabold text-slate-900">
-                      Pay on Delivery
-                    </div>
-                    <div className="text-[11px] font-mono text-slate-500 mt-0.5">
-                      Recipient settles dispatch rider at drop-off
-                    </div>
-                  </div>
-                </div>
-
-                <span className="text-[10px] font-mono font-bold text-[#FF5722]">Instant</span>
-              </div>
-            )}
-          </div>
+          <span className="text-[10px] font-mono font-bold text-[#FF5722] uppercase">
+            Paystack
+          </span>
         </div>
 
         {/* 4. Total Fare Calculation Banner */}
         <div className="p-4 rounded-2xl bg-orange-50/80 border border-orange-200 flex items-center justify-between">
           <div>
             <span className="text-[10px] font-mono uppercase text-slate-500 block font-semibold">
-              Total Escrow Fare
+              Total Fare
             </span>
             <div className="text-2xl font-mono font-black text-slate-900">
               {formatNaira(effectiveShipmentData.totalFareKobo)}
@@ -763,8 +581,8 @@ export function CheckoutConfirmationView({
           </div>
 
           <div className="text-right text-[11px] font-mono text-slate-500">
-            <div>VAT & Insurance Included</div>
-            <div className="text-emerald-700 font-bold">Held safely until 4-digit OTP</div>
+            <div>VAT &amp; Insurance Included</div>
+            <div className="text-[#FF5722] font-bold">Protected by 4-digit Delivery PIN</div>
           </div>
         </div>
 
@@ -774,12 +592,13 @@ export function CheckoutConfirmationView({
             type="button"
             disabled={isSubmitting}
             onClick={handleConfirmAndDispatch}
-            className="w-full py-4 px-6 bg-bayniks-orange hover:bg-bayniks-orangeDark text-white font-extrabold text-sm rounded-2xl shadow-bolt-glow active:scale-[0.98] transition flex items-center justify-center space-x-2 disabled:opacity-50"
+            className="w-full py-4 px-6 bg-[#18181B] hover:bg-black text-white font-extrabold text-sm rounded-full shadow-lg active:scale-[0.98] transition flex items-center justify-center space-x-2 disabled:opacity-50 cursor-pointer"
           >
+            <span className="w-2 h-2 rounded-full bg-[#FF5722]" />
             <span>
               {isSubmitting
-                ? 'Assigning Nearest Bike Courier...'
-                : `Confirm & Lock Escrow (${formatNaira(effectiveShipmentData.totalFareKobo)})`}
+                ? 'Preparing Paystack Checkout...'
+                : `Pay with Paystack (${formatNaira(effectiveShipmentData.totalFareKobo)})`}
             </span>
             <span>→</span>
           </button>

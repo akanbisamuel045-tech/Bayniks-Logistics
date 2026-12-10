@@ -23,10 +23,9 @@ import {
   Star,
   Phone,
   ShieldCheck,
-  ChevronDown,
-  ChevronUp,
-  Wallet,
-  Banknote,
+  CreditCard,
+  Copy,
+  Check,
 } from 'lucide-react';
 import type { LiveTelemetryPoint } from '../../../components/LiveTrackingMap';
 import { resolveApiOrigin, getStoredAuth } from '../../../lib/runtime';
@@ -78,7 +77,7 @@ export default function TrackingPage({
   const [shareUrl, setShareUrl] = useState<string>(
     `https://bayniks.com/track/${trackingCode}`
   );
-  const [showFullDetails, setShowFullDetails] = useState(false);
+  const [pinCopied, setPinCopied] = useState(false);
 
   // Live telemetry state
   const [liveTelemetry, setLiveTelemetry] = useState<LiveTelemetryPoint | null>(null);
@@ -118,7 +117,10 @@ export default function TrackingPage({
         setError(null);
         setErrorType(null);
 
-        const res = await fetch(`/api/v1/orders/track/${trackingCode.toUpperCase()}`);
+        const { token } = getStoredAuth();
+        const res = await fetch(`/api/v1/orders/track/${trackingCode.toUpperCase()}`, {
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        });
         if (!res.ok) {
           if (res.status === 404 || res.status === 400) {
             setErrorType('not_found');
@@ -428,36 +430,18 @@ export default function TrackingPage({
                 </div>
               </div>
 
-              {/* Clean Payment / Status / Details Row (matching Image 2 Cash row) */}
+              {/* Clean Payment / Status Row */}
               <div className="flex items-center justify-between px-1 py-1">
                 <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800">
-                  {trackingData.paymentMethod === 'pay_on_pickup' ? (
-                    <>
-                      <Banknote className="w-4 h-4 text-[#FF5722]" />
-                      <span>Cash</span>
-                    </>
-                  ) : (
-                    <>
-                      <Wallet className="w-4 h-4 text-[#FF5722]" />
-                      <span>Wallet Escrow</span>
-                    </>
-                  )}
+                  <CreditCard className="w-4 h-4 text-[#FF5722]" />
+                  <span>Paystack</span>
                   <span className="text-zinc-300">•</span>
                   <OrderStatusBadge status={trackingData.status} />
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => setShowFullDetails((prev) => !prev)}
-                  className="text-xs font-bold text-zinc-600 hover:text-zinc-900 inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <span>{showFullDetails ? 'Hide details' : 'Route details'}</span>
-                  {showFullDetails ? (
-                    <ChevronUp className="w-3.5 h-3.5" />
-                  ) : (
-                    <ChevronDown className="w-3.5 h-3.5" />
-                  )}
-                </button>
+                <span className="text-[11px] font-bold text-zinc-500">
+                  Ride Details
+                </span>
               </div>
 
               {/* Assigned Rider Quick Actions (Chat, Call, Rate, Dispute) */}
@@ -573,45 +557,106 @@ export default function TrackingPage({
                 </div>
               ))}
 
-              {/* Expandable Route Waypoints & Anti-Fraud Shield */}
-              {showFullDetails && (
-                <div className="rounded-2xl border border-zinc-200 bg-white p-4 space-y-3 animate-fadeIn">
-                  <div className="space-y-3 border-l-2 border-zinc-200 ml-2 pl-4">
-                    <div className="relative">
-                      <div className="absolute -left-[21px] top-1 w-2.5 h-2.5 rounded-full bg-[#FF5722] ring-4 ring-white" />
-                      <div className="text-[10px] font-mono font-bold text-[#FF5722]">PICKUP</div>
+              {/* Receiver Delivery PIN Card (accessible anytime to authenticated sender) */}
+              {(() => {
+                const deliveryPin =
+                  trackingData.receiverDeliveryPin || trackingData.stops?.[0]?.deliveryPin;
+                if (
+                  !deliveryPin ||
+                  trackingData.status === 'delivered' ||
+                  trackingData.status === 'cancelled'
+                ) {
+                  return null;
+                }
+                const pinWhatsappUrl = `https://wa.me/?text=${encodeURIComponent(
+                  `Bayniks Delivery PIN for waybill #${trackingData.trackingCode}: ${deliveryPin}\nGive this 4-digit PIN to the rider only when receiving your package.\nTrack live: ${shareUrl}`
+                )}`;
+                return (
+                  <div
+                    data-testid="track-delivery-pin-card"
+                    className="rounded-2xl bg-[#18181B] text-white p-3.5 flex items-center justify-between gap-3"
+                  >
+                    <div>
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 block">
+                        Receiver Delivery PIN
+                      </span>
+                      <div className="font-mono text-2xl font-black tracking-[0.24em] text-white mt-0.5">
+                        {deliveryPin}
+                      </div>
+                      <p className="text-[10px] text-zinc-400 mt-0.5">
+                        Share with receiver — given to rider at drop-off
+                      </p>
+                    </div>
+                    <div className="flex flex-col gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        data-testid="track-copy-pin-btn"
+                        onClick={() => {
+                          if (typeof navigator !== 'undefined' && navigator.clipboard) {
+                            navigator.clipboard.writeText(deliveryPin);
+                          }
+                          setPinCopied(true);
+                          setTimeout(() => setPinCopied(false), 2000);
+                        }}
+                        className="px-3 py-1.5 rounded-full bg-[#FF5722] hover:bg-[#E64A19] text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 transition cursor-pointer"
+                      >
+                        {pinCopied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                        <span>{pinCopied ? 'Copied' : 'Copy PIN'}</span>
+                      </button>
+                      <a
+                        href={pinWhatsappUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 transition"
+                      >
+                        <Share2 className="w-3 h-3 text-[#FF5722]" />
+                        <span>Send PIN</span>
+                      </a>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Always-Visible Route Waypoints & Ride Details */}
+              <div
+                data-testid="always-visible-ride-details"
+                className="rounded-2xl border border-zinc-200 bg-white p-4 space-y-3"
+              >
+                <div className="space-y-3 border-l-2 border-zinc-200 ml-2 pl-4">
+                  <div className="relative">
+                    <div className="absolute -left-[21px] top-1 w-2.5 h-2.5 rounded-full bg-[#FF5722] ring-4 ring-white" />
+                    <div className="text-[10px] font-mono font-bold text-[#FF5722]">PICKUP</div>
+                    <div className="text-xs font-semibold text-zinc-900">
+                      {trackingData.pickup.address}
+                    </div>
+                    <div className="text-[11px] text-zinc-500">
+                      Landmark: {trackingData.pickup.landmark}
+                    </div>
+                  </div>
+
+                  {trackingData.stops.map((stop) => (
+                    <div key={stop.sequenceNumber} className="relative pt-1">
+                      <div className="absolute -left-[21px] top-2 w-2.5 h-2.5 rounded-full bg-zinc-900 ring-4 ring-white" />
+                      <div className="text-[10px] font-mono font-bold text-zinc-500">
+                        STOP {stop.sequenceNumber}: {stop.recipientName}
+                      </div>
                       <div className="text-xs font-semibold text-zinc-900">
-                        {trackingData.pickup.address}
+                        {stop.dropoffAddress}
                       </div>
                       <div className="text-[11px] text-zinc-500">
-                        Landmark: {trackingData.pickup.landmark}
+                        Landmark: {stop.dropoffLandmark}
                       </div>
                     </div>
-
-                    {trackingData.stops.map((stop) => (
-                      <div key={stop.sequenceNumber} className="relative pt-1">
-                        <div className="absolute -left-[21px] top-2 w-2.5 h-2.5 rounded-full bg-zinc-900 ring-4 ring-white" />
-                        <div className="text-[10px] font-mono font-bold text-zinc-500">
-                          STOP {stop.sequenceNumber}: {stop.recipientName}
-                        </div>
-                        <div className="text-xs font-semibold text-zinc-900">
-                          {stop.dropoffAddress}
-                        </div>
-                        <div className="text-[11px] text-zinc-500">
-                          Landmark: {stop.dropoffLandmark}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-
-                  <div className="pt-2 border-t border-zinc-100 flex items-start gap-2 text-[11px] text-zinc-500">
-                    <ShieldCheck className="w-4 h-4 text-[#FF5722] shrink-0 mt-0.5" />
-                    <span>
-                      4-digit Delivery PIN is sent to the receiver and given to the rider only before receiving the package (not used at pickup).
-                    </span>
-                  </div>
+                  ))}
                 </div>
-              )}
+
+                <div className="pt-2 border-t border-zinc-100 flex items-start gap-2 text-[11px] text-zinc-500">
+                  <ShieldCheck className="w-4 h-4 text-[#FF5722] shrink-0 mt-0.5" />
+                  <span>
+                    4-digit Delivery PIN is sent to the receiver and given to the rider only before receiving the package (not used at pickup).
+                  </span>
+                </div>
+              </div>
             </div>
 
             {/* Bottom Primary Pill CTA (Black + Touch of Orange) */}

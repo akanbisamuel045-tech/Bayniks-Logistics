@@ -180,6 +180,29 @@ function createBikeIconElement(isAssignedRider: boolean): HTMLElement {
   return el;
 }
 
+/**
+ * Detects straight / linearly-interpolated polylines (like offline 5-point fallbacks)
+ * so the map fetches true road-following OSRM driving geometry instead.
+ */
+function isNearlyStraightPolyline(points: LatLng[]): boolean {
+  if (points.length < 10) return true;
+  const start = points[0]!;
+  const end = points[points.length - 1]!;
+  const dx = end.lng - start.lng;
+  const dy = end.lat - start.lat;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-10) return true;
+  const len = Math.sqrt(lenSq);
+
+  let maxDev = 0;
+  for (let i = 1; i < points.length - 1; i++) {
+    const pt = points[i]!;
+    const dev = Math.abs(dy * pt.lng - dx * pt.lat + end.lng * start.lat - end.lat * start.lng) / len;
+    if (dev > maxDev) maxDev = dev;
+  }
+  return maxDev < 0.00015;
+}
+
 export function LiveTrackingMap({
   pickup,
   stops,
@@ -203,7 +226,7 @@ export function LiveTrackingMap({
   const [roadRouteCoords, setRoadRouteCoords] = useState<LatLng[]>([]);
   const [webGlAvailable] = useState<boolean>(() => hasWebGLSupport());
 
-  // 1. Decode backend polyline if rich, else fall back to pickup -> stops
+  // 1. Decode backend polyline if rich & road-following, else fall back to pickup -> stops
   const baseRoutePoints = useMemo(() => {
     if (encodedPolyline && encodedPolyline.trim().length > 0) {
       try {
@@ -216,23 +239,31 @@ export function LiveTrackingMap({
     return [pickup.location, ...stops.map((s) => s.dropoffLocation)];
   }, [encodedPolyline, pickup.location, stops]);
 
-  // 2. Fetch real road geometry from OSRM when only straight endpoints exist
+  const waypointKey = useMemo(() => {
+    const pts = [pickup.location, ...stops.map((s) => s.dropoffLocation)];
+    return pts.map((pt) => `${pt.lng.toFixed(5)},${pt.lat.toFixed(5)}`).join(';');
+  }, [pickup.location.lat, pickup.location.lng, stops]);
+
+  const hasTrueRoadPolyline = useMemo(
+    () => baseRoutePoints.length >= 10 && !isNearlyStraightPolyline(baseRoutePoints),
+    [baseRoutePoints]
+  );
+
+  // 2. Fetch real road geometry from OSRM whenever stored polyline is missing or straight
   useEffect(() => {
-    if (baseRoutePoints.length >= 4) {
+    if (hasTrueRoadPolyline) {
       setRoadRouteCoords(baseRoutePoints);
       return;
     }
 
-    const waypoints = [pickup.location, ...stops.map((s) => s.dropoffLocation)];
-    if (waypoints.length < 2) {
-      setRoadRouteCoords(waypoints);
+    if (!waypointKey || !waypointKey.includes(';')) {
+      setRoadRouteCoords(baseRoutePoints);
       return;
     }
 
     const controller = new AbortController();
-    const coordStr = waypoints.map((pt) => `${pt.lng},${pt.lat}`).join(';');
     fetch(
-      `https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=full&geometries=geojson`,
+      `https://router.project-osrm.org/route/v1/driving/${waypointKey}?overview=full&geometries=geojson`,
       { signal: controller.signal }
     )
       .then((res) => (res.ok ? res.json() : null))
@@ -251,7 +282,8 @@ export function LiveTrackingMap({
       });
 
     return () => controller.abort();
-  }, [baseRoutePoints, pickup.location, stops]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waypointKey, hasTrueRoadPolyline]);
 
   const activeRoutePoints = roadRouteCoords.length >= 2 ? roadRouteCoords : baseRoutePoints;
   const activeRoutePointsRef = useRef<LatLng[]>(activeRoutePoints);
@@ -462,7 +494,11 @@ export function LiveTrackingMap({
               ]
             : [],
       });
+      if (activeRoutePoints.length >= 10) {
+        fitMapToBounds(map);
+      }
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeRoutePoints]);
 
   // 5. Sync Pickup & Dropoff Markers with Image-2 Pill Badges

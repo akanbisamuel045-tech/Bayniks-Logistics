@@ -11,6 +11,7 @@ import {
 import { Order, User, RiderProfile } from '../models';
 import { getRedisClient } from '../config/redis';
 import { requireAuth, requireVerified, requireRoles } from '../middleware/auth.middleware';
+import { authService } from '../services/auth.service';
 import { getPricingService } from '../services/pricing.service';
 import { telemetryService } from '../services/telemetry.service';
 import { dispatchService, DispatchError } from '../services/dispatch.service';
@@ -373,7 +374,21 @@ orderRouter.get(
         }
       }
 
-      // Sanitize: Redact pickupPin and deliveryPins
+      // Optional authenticated viewer check: allow only the order's sender (or admin) to view Receiver Delivery PIN
+      let canViewDeliveryPin = false;
+      const authHeader = req.headers.authorization;
+      if (authHeader && authHeader.startsWith('Bearer ')) {
+        try {
+          const viewer = authService.verifyAccessToken(authHeader.slice(7).trim());
+          if (viewer && (viewer.sub === order.senderId.toString() || viewer.role === 'admin')) {
+            canViewDeliveryPin = true;
+          }
+        } catch {
+          // Invalid/expired token falls back to unauthenticated public tracking view
+        }
+      }
+
+      // Sanitize: Redact pickupPin always, and redact deliveryPins for unauthenticated / third-party viewers
       const sanitizedTracking = {
         trackingCode: order.trackingCode,
         status: order.status,
@@ -400,9 +415,13 @@ orderRouter.get(
           dropoffLocation: fromGeoJsonPoint(s.dropoffLocation as any),
           packageDescription: s.packageDescription,
           status: s.status,
+          ...(canViewDeliveryPin && s.deliveryPin ? { deliveryPin: s.deliveryPin } : {}),
           proofOfDeliveryPhotoUrl: s.proofOfDeliveryPhotoUrl,
           deliveredAt: s.deliveredAt,
         })),
+        ...(canViewDeliveryPin && order.stops?.[0]?.deliveryPin
+          ? { receiverDeliveryPin: order.stops[0].deliveryPin }
+          : {}),
         encodedRoutePolyline: order.encodedRoutePolyline,
         ...(order.riderRating?.rating
           ? {

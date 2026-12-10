@@ -336,6 +336,61 @@ export class OfflineMapsProvider implements IMapsProvider {
     let totalDistanceKm = 0;
     let totalDurationMinutes = 0;
 
+    // Fetch live OSRM road-following geometry outside automated test runners
+    if (
+      process.env.NODE_ENV !== 'test' &&
+      !process.env.VITEST &&
+      allWaypoints.length >= 2 &&
+      typeof fetch === 'function'
+    ) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 4000);
+      try {
+        const coordStr = allWaypoints.map((pt) => `${pt.lng},${pt.lat}`).join(';');
+        const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=full&geometries=polyline`;
+        const osrmRes = await fetch(osrmUrl, { signal: controller.signal });
+        if (osrmRes.ok) {
+          const osrmData = (await osrmRes.json()) as {
+            code?: string;
+            routes?: Array<{
+              geometry?: string;
+              distance?: number;
+              duration?: number;
+              legs?: Array<{ distance?: number; duration?: number }>;
+            }>;
+          };
+          const best = osrmData?.routes?.[0];
+          if (osrmData?.code === 'Ok' && best?.geometry && typeof best.distance === 'number') {
+            const osrmLegs: RouteLeg[] = [];
+            for (let i = 0; i < allWaypoints.length - 1; i++) {
+              const rawLeg = best.legs?.[i];
+              const legDistKm = Number(((rawLeg?.distance || 0) / 1000).toFixed(2));
+              const legDurMin = Math.max(5, Math.round((rawLeg?.duration || 0) / 60) + 4);
+              osrmLegs.push({
+                distanceKm: legDistKm,
+                durationMinutes: legDurMin,
+                startLocation: allWaypoints[i]!,
+                endLocation: allWaypoints[i + 1]!,
+              });
+            }
+            return {
+              distanceKm: Number((best.distance / 1000).toFixed(2)),
+              durationMinutes: Math.max(
+                5,
+                Math.round(((best.duration || 0) / 60) * 1.25) + 4
+              ),
+              encodedPolyline: best.geometry,
+              legs: osrmLegs,
+            };
+          }
+        }
+      } catch {
+        // Fallback smoothly to deterministic offline Haversine routing below
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+
     const polylineCoordinates: LatLng[] = [];
 
     for (let i = 0; i < allWaypoints.length - 1; i++) {

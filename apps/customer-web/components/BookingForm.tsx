@@ -89,7 +89,7 @@ export function BookingForm({
   // Vehicle Selection (Exclusively bike for parcel logistics)
   const [vehicleType] = useState<VehicleType>('bike');
   const [packageSize, setPackageSize] = useState<PackageSizeCategory>('standard');
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('pay_on_pickup');
+  const paymentMethod: PaymentMethod = 'card_bank';
 
   // Pickup details (uses customer's exact pinpoint when provided/resolved; editable by customer)
   const resolvedInitialCoords = initialPickup?.location || initialPickupLocation || {
@@ -176,20 +176,12 @@ export function BookingForm({
     }
   }, []);
 
-  // Hydrate sender identity & saved default payment method in live browser
+  // Hydrate sender identity in live browser (Paystack-only checkout)
   useEffect(() => {
     if (isTest) return;
     const { user } = getStoredAuth();
     if (user?.fullName) setSenderName((prev) => prev || user.fullName || '');
     if (user?.phone) setSenderPhone((prev) => prev || user.phone || '');
-    if (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
-      const savedPref = localStorage.getItem('bayniks_default_payment_method');
-      if (savedPref === 'card') {
-        setPaymentMethod('card_bank');
-      } else if (savedPref === 'cash') {
-        setPaymentMethod('pay_on_pickup');
-      }
-    }
   }, [isTest]);
 
   // Sync exact customer pinpoint from Map/Home when user hasn't manually edited pickup
@@ -996,34 +988,24 @@ export function BookingForm({
           ))}
         </div>
 
-        {/* 5 & 6. Payment Method & Live Fare Breakdown (Desktop >= lg only; hidden on mobile view) */}
+        {/* 5 & 6. Paystack Badge & Live Fare Breakdown (Desktop >= lg only; hidden on mobile view) */}
         <div className="hidden lg:block space-y-5" data-testid="desktop-only-payment-fare">
-          <div>
-            <label className="text-xs font-bold uppercase tracking-wider text-slate-600 mb-2 block font-mono">
-              Payment & Escrow Method
-            </label>
-            <div className="grid grid-cols-2 gap-2">
-              {[
-                { id: 'pay_on_pickup' as PaymentMethod, name: 'Pay on Pickup', sub: 'Cash / Transfer at pickup' },
-                { id: 'wallet' as PaymentMethod, name: 'Escrow Wallet', sub: 'Atomic Zero-Latency Hold' },
-                { id: 'card_bank' as PaymentMethod, name: 'Card / Paystack', sub: 'Mastercard, Visa, Verve' },
-                { id: 'pay_on_delivery' as PaymentMethod, name: 'Pay on Delivery', sub: 'Recipient Settles Rider' },
-              ].map((pm) => (
-                <button
-                  key={pm.id}
-                  type="button"
-                  onClick={() => setPaymentMethod(pm.id)}
-                  className={`p-3 rounded-xl border text-left text-xs transition-all ${
-                    paymentMethod === pm.id
-                      ? 'bg-orange-50 border-bayniks-orange ring-1 ring-bayniks-orange text-slate-900 shadow-sm'
-                      : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
-                  }`}
-                >
-                  <div className="font-bold text-slate-900">{pm.name}</div>
-                  <div className="text-[10px] text-slate-500 mt-0.5">{pm.sub}</div>
-                </button>
-              ))}
+          <div
+            data-testid="paystack-only-badge-desktop"
+            className="rounded-2xl px-4 py-3 bg-[#18181B] text-white flex items-center justify-between gap-3"
+          >
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-xl bg-white/10 text-[#FF5722] flex items-center justify-center shrink-0">
+                <CreditCard className="w-4 h-4" />
+              </div>
+              <div>
+                <div className="text-xs font-bold text-white">Pay with Paystack</div>
+                <div className="text-[10px] text-zinc-400">Card, Bank Transfer &amp; USSD</div>
+              </div>
             </div>
+            <span className="text-[10px] font-mono font-bold text-[#FF5722] uppercase">
+              Secured
+            </span>
           </div>
 
           <div className="clay-card rounded-2xl p-4 space-y-2.5 bg-white border border-slate-200 shadow-sm">
@@ -1075,44 +1057,12 @@ export function BookingForm({
           </div>
         </div>
 
-        {/* Compact Mobile Payment Method & Estimated Fare (< lg) */}
+        {/* Compact Mobile Estimated Fare & Paystack Note (< lg) */}
         <div className="lg:hidden space-y-3" data-testid="mobile-payment-fare-summary">
-          <div>
-            <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-2 block">
-              Payment Method
-            </label>
-            <div className="grid grid-cols-2 gap-2">
-              {[
-                { id: 'pay_on_pickup' as PaymentMethod, name: 'Pay on Pickup', icon: Banknote },
-                { id: 'wallet' as PaymentMethod, name: 'Escrow Wallet', icon: Zap },
-                { id: 'card_bank' as PaymentMethod, name: 'Card / Paystack', icon: CreditCard },
-                { id: 'pay_on_delivery' as PaymentMethod, name: 'Pay on Delivery', icon: Banknote },
-              ].map((pm) => {
-                const IconComp = pm.icon;
-                const selected = paymentMethod === pm.id;
-                return (
-                  <button
-                    key={pm.id}
-                    type="button"
-                    onClick={() => setPaymentMethod(pm.id)}
-                    className={`px-3 py-2.5 rounded-xl border text-left text-xs transition-all flex items-center gap-2 ${
-                      selected
-                        ? 'bg-orange-50 border-bayniks-orange ring-1 ring-bayniks-orange text-slate-900 shadow-xs'
-                        : 'bg-white border-slate-200 text-slate-700'
-                    }`}
-                  >
-                    <IconComp className="w-3.5 h-3.5 text-bayniks-orange shrink-0" />
-                    <span className="font-bold truncate">{pm.name}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
           <div className="rounded-2xl px-4 py-3 bg-orange-50/70 border border-orange-200 flex items-center justify-between">
             <div>
               <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
-                Estimated Fare
+                Estimated Fare • Paystack
               </span>
               <span className="text-[11px] text-slate-600 font-medium">
                 {isCalculatingFare

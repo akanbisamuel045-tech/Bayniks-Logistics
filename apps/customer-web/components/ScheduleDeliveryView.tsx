@@ -233,7 +233,7 @@ export function ScheduleDeliveryView({
             },
             body: JSON.stringify({
               vehicleType: 'bike',
-              paymentMethod: 'pay_on_pickup',
+              paymentMethod: 'card_bank',
               scheduledFor: baseDate.toISOString(),
               pickup: {
                 address: pickupAddress,

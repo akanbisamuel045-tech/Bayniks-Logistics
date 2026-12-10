@@ -17,6 +17,7 @@ export interface MobileRideSummary {
   status: 'DELIVERED' | 'SCHEDULED';
   rawStatus?: string;
   paymentMethod?: string;
+  deliveryPin?: string;
   podPhotoUrl?: string;
 }
 
@@ -70,6 +71,7 @@ export function MobileDeliveriesView({
             status: o.status === 'delivered' || o.status === 'cancelled' ? 'DELIVERED' : 'SCHEDULED',
             rawStatus: o.status,
             paymentMethod: o.paymentMethod,
+            deliveryPin: o.stops?.[0]?.deliveryPin || undefined,
             podPhotoUrl: o.stops?.find((s: any) => Boolean(s?.proofOfDeliveryPhotoUrl))
               ?.proofOfDeliveryPhotoUrl,
           };
@@ -228,6 +230,33 @@ export function MobileDeliveriesView({
                       {ride.fareFormatted}
                     </span>
                   </button>
+
+                  {ride.deliveryPin && (
+                    <div
+                      data-testid={`mobile-ride-pin-${ride.trackingCode}`}
+                      className="rounded-xl bg-[#18181B] text-white px-3 py-2 flex items-center justify-between gap-2"
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                          Delivery PIN
+                        </span>
+                        <span className="font-mono text-sm font-black tracking-[0.2em]">
+                          {ride.deliveryPin}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(ride.deliveryPin!);
+                          setToastMessage(`Copied Delivery PIN: ${ride.deliveryPin}`);
+                          setTimeout(() => setToastMessage(null), 2500);
+                        }}
+                        className="px-2.5 py-1 rounded-full bg-[#FF5722] text-white text-[10px] font-bold cursor-pointer"
+                      >
+                        Copy
+                      </button>
+                    </div>
+                  )}
 
                   {canCancel && (
                     <div className="pt-2 border-t border-zinc-100 flex items-center gap-2">

@@ -175,7 +175,21 @@ export const DriverScoreActivityScreen: React.FC<DriverScoreActivityScreenProps>
     return 'trips';
   });
 
-  const { liveActivityWeeks, simulationMode } = useRiderStore();
+  const {
+    liveActivityWeeks,
+    simulationMode,
+    courierScorePercent,
+    courierScoreLabel,
+    courierRating,
+    recentJobsCount,
+    riderCancelRatePercent,
+    customerCancelRatePercent,
+  } = useRiderStore();
+  const displayScorePercent = simulationMode ? 92 : courierScorePercent;
+  const displayScoreLabel = simulationMode ? 'Great' : courierScoreLabel;
+  const displayRating = simulationMode ? 4.92 : courierRating;
+  const displayRiderCancelRate = simulationMode ? 6 : riderCancelRatePercent;
+  const displayCustomerCancelRate = simulationMode ? 1 : customerCancelRatePercent;
   const activeWeeks =
     !simulationMode && liveActivityWeeks && liveActivityWeeks.length > 0
       ? liveActivityWeeks
@@ -312,21 +326,31 @@ export const DriverScoreActivityScreen: React.FC<DriverScoreActivityScreenProps>
                   stroke="#18181B"
                   strokeWidth="10"
                   strokeDasharray="251.2"
-                  strokeDashoffset={251.2 * (1 - 0.92)}
+                  strokeDashoffset={251.2 * (1 - Math.max(0, Math.min(100, displayScorePercent)) / 100)}
                   strokeLinecap="round"
                 />
               </svg>
               <div className="absolute inset-0 flex flex-col items-center justify-center">
-                <span className="text-3xl font-black text-zinc-950 font-mono">92%</span>
-                <span className="text-[11px] font-extrabold text-[#FF5722]">Great</span>
+                <span className="text-3xl font-black text-zinc-950 font-mono">
+                  {displayScorePercent}%
+                </span>
+                <span className="text-[11px] font-extrabold text-[#FF5722]">
+                  {displayScoreLabel}
+                </span>
               </div>
             </div>
 
             <div className="text-sm font-bold text-zinc-800 mt-3">
-              Rating: 4.92 ★ • Verified Courier
+              Rating: {displayRating.toFixed(2)} ★ • Verified Courier
             </div>
             <div className="text-xs text-zinc-500 font-medium mt-1">
-              Calculated dynamically based on your past 100 deliveries
+              {simulationMode
+                ? 'Calculated dynamically based on your past 100 deliveries'
+                : recentJobsCount > 0
+                ? `Calculated dynamically from your past ${recentJobsCount} ${
+                    recentJobsCount === 1 ? 'delivery' : 'deliveries'
+                  }`
+                : 'Complete deliveries to build your live courier score'}
             </div>
           </div>
 
@@ -340,7 +364,9 @@ export const DriverScoreActivityScreen: React.FC<DriverScoreActivityScreenProps>
                 <div className="font-bold text-zinc-800">Cancellation rate</div>
                 <div className="text-[11px] text-zinc-400">Orders cancelled after accepting</div>
               </div>
-              <span className="font-mono font-bold text-[#FF5722]">6%</span>
+              <span className="font-mono font-bold text-[#FF5722]">
+                {displayRiderCancelRate}%
+              </span>
             </div>
 
             <div className="flex items-center justify-between text-sm py-1.5 border-b border-zinc-100">
@@ -348,7 +374,9 @@ export const DriverScoreActivityScreen: React.FC<DriverScoreActivityScreenProps>
                 <div className="font-bold text-zinc-800">Customer cancelled before pickup</div>
                 <div className="text-[11px] text-zinc-400">Arrived late to pickup location</div>
               </div>
-              <span className="font-mono font-bold text-zinc-700">1%</span>
+              <span className="font-mono font-bold text-zinc-700">
+                {displayCustomerCancelRate}%
+              </span>
             </div>
 
             <div className="flex items-center justify-between text-sm py-1.5 border-b border-zinc-100">

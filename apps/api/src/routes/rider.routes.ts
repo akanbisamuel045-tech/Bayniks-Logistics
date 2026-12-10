@@ -283,7 +283,7 @@ riderRouter.get(
       const fourWeeksAgo = new Date(startOfDay);
       fourWeeksAgo.setDate(fourWeeksAgo.getDate() - 27);
 
-      const [completedOrders, recentOrders, wallet, profile, recentPayouts, userRecord] =
+      const [completedOrders, recentOrders, last50Orders, wallet, profile, recentPayouts, userRecord] =
         await Promise.all([
           Order.find({
             riderId: riderUserId,
@@ -304,6 +304,13 @@ riderRouter.get(
           })
             .sort({ createdAt: -1 })
             .limit(100)
+            .lean(),
+          Order.find({
+            riderId: riderUserId,
+          })
+            .sort({ createdAt: -1 })
+            .limit(50)
+            .select('status cancelledBy riderRating')
             .lean(),
           Wallet.findOne({ userId: riderUserId }).lean(),
           RiderProfile.findOne({ userId: riderUserId }).lean(),
@@ -641,12 +648,68 @@ riderRouter.get(
             ]
           : [];
 
+      // Compute original Courier Score, Rating, and Confirm Rate from last 50 assigned jobs
+      const recentJobsCount = last50Orders.length;
+      const deliveredCount50 = last50Orders.filter((o: any) => o.status === 'delivered').length;
+      const riderCancelledCount50 = last50Orders.filter(
+        (o: any) => o.status === 'cancelled' && o.cancelledBy === 'rider'
+      ).length;
+      const customerCancelledCount50 = last50Orders.filter(
+        (o: any) => o.status === 'cancelled' && o.cancelledBy !== 'rider'
+      ).length;
+      const confirmDenom = deliveredCount50 + riderCancelledCount50;
+      const confirmRatePercent =
+        confirmDenom > 0 ? Math.round((deliveredCount50 / confirmDenom) * 100) : 100;
+
+      const ratedOrders50 = last50Orders.filter(
+        (o: any) => typeof o.riderRating?.rating === 'number'
+      );
+      const courierRating =
+        ratedOrders50.length > 0
+          ? Number(
+              (
+                ratedOrders50.reduce((sum: number, o: any) => sum + Number(o.riderRating.rating), 0) /
+                ratedOrders50.length
+              ).toFixed(2)
+            )
+          : Number((typeof profile?.rating === 'number' ? profile.rating : 5.0).toFixed(2));
+
+      const courierScorePercent =
+        recentJobsCount === 0
+          ? 100
+          : Math.max(
+              0,
+              Math.min(100, Math.round(confirmRatePercent * 0.65 + (courierRating / 5) * 100 * 0.35))
+            );
+      const courierScoreLabel =
+        recentJobsCount === 0
+          ? 'New'
+          : courierScorePercent >= 90
+          ? 'Excellent'
+          : courierScorePercent >= 80
+          ? 'Great'
+          : courierScorePercent >= 65
+          ? 'Good'
+          : 'Low';
+      const riderCancelRatePercent =
+        recentJobsCount > 0 ? Math.round((riderCancelledCount50 / recentJobsCount) * 100) : 0;
+      const customerCancelRatePercent =
+        recentJobsCount > 0 ? Math.round((customerCancelledCount50 / recentJobsCount) * 100) : 0;
+
       res.status(200).json({
         todayEarningsKobo,
         walletBalanceKobo: balanceKobo,
         isDebtLocked: Boolean(wallet?.isDebtLocked || balanceKobo <= -MAX_CASH_DEBT_LIMIT_KOBO),
         tripsCompletedToday: completedOrders.length,
         onTimeSlaPercent: 99.4,
+        courierScorePercent,
+        courierScoreLabel,
+        courierRating,
+        confirmRatePercent,
+        recentJobsCount,
+        ratedTripsCount: ratedOrders50.length,
+        riderCancelRatePercent,
+        customerCancelRatePercent,
         distanceCoveredKm: Number(totalDistanceKm.toFixed(1)),
         bankDetails: resolvedBank,
         homeDepot: profile?.homeDepot || 'Yaba Central',

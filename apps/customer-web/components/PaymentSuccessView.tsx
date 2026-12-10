@@ -339,70 +339,44 @@ export function PaymentSuccessView({
   };
 
   return (
-    <div className="min-h-screen w-full flex flex-col justify-between bg-slate-50 text-slate-900">
-      {/* Toast Notification */}
+    <div className="min-h-screen w-full flex flex-col justify-between bg-white text-[#18181B]">
+      {/* Minimal Toast Notification */}
       {toastMessage && (
-        <div className="fixed top-5 left-1/2 -translate-x-1/2 z-50 bg-bayniks-orange text-white text-xs font-bold px-4 py-2.5 rounded-full shadow-bolt-glow flex items-center space-x-2 animate-bounce">
-          <Zap className="w-4 h-4" />
+        <div className="fixed top-5 left-1/2 -translate-x-1/2 z-50 bg-[#18181B] text-white text-xs font-bold px-4 py-2.5 rounded-full shadow-lg flex items-center gap-2">
+          <span className="w-2 h-2 rounded-full bg-[#FF5722]" />
           <span>{toastMessage}</span>
         </div>
       )}
 
-      {/* Top Header */}
-      <header className="px-6 py-4 flex items-center justify-between max-w-xl w-full mx-auto shrink-0 border-b border-slate-200 bg-white">
-        <div className="flex items-center space-x-2">
-          <div className="w-8 h-8 rounded-xl bg-bayniks-orange text-white font-mono font-bold flex items-center justify-center shadow-bolt-glow text-sm">
-            <Zap className="w-4 h-4" />
-          </div>
-          <span className="font-mono font-extrabold text-sm tracking-wider text-slate-900">BAYNIKS</span>
+      {/* Minimal Header */}
+      <header className="px-5 py-4 flex items-center justify-center max-w-md w-full mx-auto shrink-0">
+        <div className="flex items-center gap-2">
+          <span className="w-2.5 h-2.5 rounded-full bg-[#FF5722]" />
+          <span className="font-mono font-black text-sm tracking-widest text-[#18181B]">
+            BAYNIKS
+          </span>
         </div>
-
-        <div className="w-8" />
       </header>
 
-      {/* Main Celebration Chassis */}
-      <main className="flex-1 w-full max-w-xl mx-auto px-6 py-6 overflow-y-auto space-y-6 text-center">
-        {/* Animated Status Circle */}
-        <div
-          className={`w-20 h-20 rounded-full border-2 mx-auto flex items-center justify-center shadow-sm transform transition hover:scale-105 ${
-            isUnpaidPending
-              ? 'bg-amber-100 border-amber-500 text-amber-600'
-              : 'bg-orange-100 border-bayniks-orange text-bayniks-orange'
-          }`}
-        >
-          {isUnpaidPending ? (
-            <Clock className="w-10 h-10 text-amber-600" />
-          ) : (
-            <CheckCircle2 className="w-10 h-10 text-bayniks-orange" />
-          )}
-        </div>
-
-        <div>
-          <span
-            className={`px-3.5 py-1 rounded-full font-mono text-[10px] font-extrabold uppercase tracking-wider inline-flex items-center space-x-1.5 border ${
+      {/* Ultra-Simple Payment Confirmed Body */}
+      <main className="flex-1 w-full max-w-md mx-auto px-5 py-4 flex flex-col justify-center space-y-5 text-center">
+        {/* Status Icon + Title + Amount */}
+        <div className="space-y-2">
+          <div
+            className={`w-14 h-14 rounded-full mx-auto flex items-center justify-center ${
               isUnpaidPending
-                ? 'bg-amber-50 text-amber-700 border-amber-200'
-                : 'bg-orange-50 text-bayniks-orange border-orange-200'
+                ? 'bg-amber-50 border border-amber-300 text-amber-600'
+                : 'bg-[#18181B] text-[#FF5722]'
             }`}
           >
-            <span
-              className={`w-1.5 h-1.5 rounded-full animate-ping ${
-                isUnpaidPending ? 'bg-amber-500' : 'bg-bayniks-orange'
-              }`}
-            />
-            <span>
-              {isUnpaidPending
-                ? 'PAYMENT PENDING • AWAITING CONFIRMATION'
-                : isPayOnArrival
-                ? `${effectiveStatus.replace(/_/g, ' ').toUpperCase()} • ${
-                    activeOrder.paymentMethod === 'pay_on_delivery' ? 'PAY ON DELIVERY' : 'PAY ON PICKUP'
-                  }`
-                : effectiveStatus === 'rider_assigned'
-                ? 'COURIER ASSIGNED • LIVE RADAR ACTIVE'
-                : 'COURIER DISPATCHED • REDIS GEO-MATCHED'}
-            </span>
-          </span>
-          <h1 className="text-2xl sm:text-3xl font-black tracking-tight mt-2.5 text-slate-900">
+            {isUnpaidPending ? (
+              <Clock className="w-7 h-7" />
+            ) : (
+              <CheckCircle2 className="w-7 h-7" />
+            )}
+          </div>
+
+          <h1 className="text-2xl font-black tracking-tight text-[#18181B]">
             {isPaid
               ? 'Payment Confirmed!'
               : isPayOnArrival
@@ -411,139 +385,114 @@ export function PaymentSuccessView({
                 : 'Order Dispatched (Pay on Pickup)'
               : 'Awaiting Payment Confirmation'}
           </h1>
-          <p className="text-3xl sm:text-4xl font-mono font-black text-bayniks-orange mt-1">
+
+          <p className="text-3xl font-mono font-black text-[#FF5722]">
             {formatNaira(activeOrder.fareKobo)}
           </p>
-          <p className="text-[11px] font-mono text-slate-500 mt-1">
-            Reference: {activeOrder.transactionRef}
+
+          <p className="text-xs font-mono text-zinc-500">
+            Waybill #{activeOrder.waybillId}
           </p>
         </div>
 
+        {/* Unpaid Pending Paystack Verification Card */}
         {isUnpaidPending && (
-          <div className="rounded-2xl p-4 bg-amber-50 border border-amber-200 text-left space-y-2.5">
-            <div className="flex items-start gap-2 text-xs text-amber-900 font-medium">
-              <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+          <div className="rounded-2xl p-4 bg-zinc-50 border border-zinc-200 text-left space-y-2.5">
+            <div className="flex items-start gap-2 text-xs text-zinc-700">
+              <AlertCircle className="w-4 h-4 text-[#FF5722] shrink-0 mt-0.5" />
               <span>
-                Your shipment is saved as pending until Paystack confirms payment. Dispatch starts automatically once settled.
+                Waiting for Paystack confirmation. Tap below if you have already completed payment.
               </span>
             </div>
-            {verifyError && <p className="text-[11px] text-rose-700 font-semibold">{verifyError}</p>}
+            {verifyError && <p className="text-[11px] text-rose-600 font-semibold">{verifyError}</p>}
             <button
               type="button"
               disabled={isVerifyingRef}
               onClick={handleVerifyPendingPayment}
-              className="w-full py-2.5 px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold transition disabled:opacity-50"
+              className="w-full py-2.5 px-4 rounded-full bg-[#18181B] hover:bg-black text-white text-xs font-bold transition disabled:opacity-50 cursor-pointer"
             >
               {isVerifyingRef ? 'Verifying with Paystack...' : 'Verify Paystack Payment Now'}
             </button>
           </div>
         )}
 
-        {/* Receiver Delivery PIN Card */}
-        <div className="rounded-3xl p-5 border text-left flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm bg-white border-slate-200">
-          <div>
-            <span className="text-[10px] uppercase font-mono font-bold text-slate-500 block tracking-wider">
-              Receiver Delivery PIN
-            </span>
-            <div className="font-mono text-3xl font-black text-slate-900 tracking-[0.25em] mt-1">
-              {activeOrder.handoverPin}
-            </div>
-            <p className="text-[10px] text-slate-500 mt-0.5">
-              Sent to receiver — not used at pickup. Receiver gives this 4-digit PIN to the rider before collecting the package.
-            </p>
+        {/* Simple Receiver Delivery PIN Card */}
+        <div
+          data-testid="payment-success-pin-card"
+          className="rounded-3xl p-5 bg-zinc-50 border border-zinc-200 space-y-3"
+        >
+          <span className="text-[10px] uppercase font-bold text-zinc-500 block tracking-widest">
+            Receiver Delivery PIN
+          </span>
+          <div className="font-mono text-4xl font-black text-[#18181B] tracking-[0.28em]">
+            {activeOrder.handoverPin}
           </div>
+          <p className="text-[11px] text-zinc-500 leading-relaxed">
+            Share with receiver — not used at pickup. Always accessible on your tracking and deliveries page.
+          </p>
 
-          <div className="flex items-center space-x-2">
+          <div className="grid grid-cols-2 gap-2 pt-1">
             <button
               type="button"
               onClick={handleCopyOtp}
-              className="px-4 py-2.5 rounded-xl bg-bayniks-orange text-white text-xs font-extrabold shadow-bolt-glow active:scale-95 transition flex items-center gap-1.5"
+              className="py-2.5 px-3 rounded-full bg-[#18181B] hover:bg-black text-white text-xs font-bold active:scale-[0.98] transition flex items-center justify-center gap-1.5 cursor-pointer"
             >
-              {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+              {copied ? <Check className="w-3.5 h-3.5 text-[#FF5722]" /> : <Copy className="w-3.5 h-3.5 text-[#FF5722]" />}
               <span>{copied ? 'Copied' : 'Copy PIN'}</span>
             </button>
             <button
               type="button"
               onClick={handleWhatsAppShare}
               title="Send PIN to Receiver via WhatsApp"
-              className="p-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition flex items-center space-x-1.5"
+              className="py-2.5 px-3 rounded-full bg-white hover:bg-zinc-100 border border-zinc-300 text-[#18181B] text-xs font-bold active:scale-[0.98] transition flex items-center justify-center gap-1.5 cursor-pointer"
             >
-              <MessageSquare className="w-3.5 h-3.5" />
-              <span className="text-[11px]">WhatsApp Receiver</span>
+              <MessageSquare className="w-3.5 h-3.5 text-[#FF5722]" />
+              <span>WhatsApp</span>
             </button>
           </div>
         </div>
 
-        {/* Itemized Order & Route Summary */}
-        <div className="rounded-3xl p-5 border text-left space-y-3.5 bg-white border-slate-200 shadow-sm">
-          <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-            <span className="text-slate-500 font-mono font-bold uppercase text-[10px]">
-              Waybill Tracking ID
-            </span>
-            <span className="font-mono font-extrabold text-slate-900 text-xs">
-              #{activeOrder.waybillId}
-            </span>
-          </div>
-
-          <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-            <span className="text-slate-500 font-mono font-bold uppercase text-[10px]">
-              Assigned Motorcycle Courier
-            </span>
-            <span className="font-bold text-slate-900 text-xs flex items-center gap-1">
-              <span>{activeOrder.courierName}</span>
-              <span className="inline-flex items-center gap-0.5 text-bayniks-orange">
-                <Star className="w-3 h-3 fill-bayniks-orange text-bayniks-orange" />
-                <span>{activeOrder.courierRating}</span>
-              </span>
-              <span>({activeOrder.courierPlate})</span>
-            </span>
-          </div>
-
-          {/* Explicitly rendered Pickup & Dropoff elements with landmarks */}
-          <div className="space-y-2.5 text-xs">
-            <div>
-              <span className="text-slate-500 font-mono uppercase text-[10px] block">
-                Pickup Address & Landmark
-              </span>
-              <div id="paySuccessPickupDisplay" className="font-medium text-slate-900 mt-0.5">
-                {activeOrder.shipmentData?.pickupAddress || ''}
-              </div>
-              <div className="text-[11px] text-slate-500 font-mono">
-                Landmark: {activeOrder.shipmentData?.pickupLandmark || ''}
+        {/* Minimal 2-Line Route Summary */}
+        <div className="rounded-2xl p-4 border border-zinc-200 bg-white text-left space-y-2.5 text-xs">
+          <div className="flex items-start gap-2.5">
+            <span className="w-2 h-2 rounded-full bg-[#FF5722] mt-1.5 shrink-0" />
+            <div className="min-w-0">
+              <span className="text-[10px] font-bold uppercase text-zinc-400 block">Pickup</span>
+              <div id="paySuccessPickupDisplay" className="font-semibold text-[#18181B] truncate">
+                {activeOrder.shipmentData?.pickupAddress || 'Lagos Pickup'}
               </div>
             </div>
+          </div>
 
-            <div>
-              <span className="text-slate-500 font-mono uppercase text-[10px] block">
-                Drop-off Destination & Landmark
-              </span>
-              <div id="paySuccessDropoffDisplay" className="font-medium text-slate-900 mt-0.5">
-                {activeOrder.shipmentData?.dropoffAddress || ''}
-              </div>
-              <div className="text-[11px] text-slate-500 font-mono">
-                Landmark: {activeOrder.shipmentData?.dropoffLandmark || ''}
+          <div className="flex items-start gap-2.5">
+            <span className="w-2 h-2 rounded-full bg-[#18181B] mt-1.5 shrink-0" />
+            <div className="min-w-0">
+              <span className="text-[10px] font-bold uppercase text-zinc-400 block">Drop-off</span>
+              <div id="paySuccessDropoffDisplay" className="font-semibold text-[#18181B] truncate">
+                {activeOrder.shipmentData?.dropoffAddress || 'Lagos Drop-off'}
               </div>
             </div>
           </div>
         </div>
 
-        {/* Action Buttons */}
-        <div className="space-y-3 pt-2">
+        {/* Simple Action Buttons */}
+        <div className="space-y-2.5 pt-1">
           <button
             type="button"
             onClick={handleTrack}
-            className="w-full py-4 px-6 bg-bayniks-orange hover:bg-bayniks-orangeDark text-white font-extrabold text-sm rounded-2xl shadow-bolt-glow active:scale-[0.98] transition flex items-center justify-center space-x-2"
+            className="w-full py-3.5 px-6 bg-[#18181B] hover:bg-black text-white font-bold text-sm rounded-full shadow-lg shadow-black/15 active:scale-[0.98] transition flex items-center justify-center gap-2 cursor-pointer"
           >
-            <span>Track Live Courier on Radar</span>
+            <span className="w-2 h-2 rounded-full bg-[#FF5722]" />
+            <span>Track Delivery</span>
             <span>→</span>
           </button>
 
           <button
             type="button"
             onClick={handleDashboard}
-            className="w-full py-3.5 px-6 rounded-2xl font-bold text-xs transition border bg-white border-slate-300 text-slate-700 hover:bg-slate-100"
+            className="w-full py-3 px-6 rounded-full font-bold text-xs transition border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
           >
-            Return to Dispatch Dashboard
+            Back to Home
           </button>
 
           {isOrderCancellableByCustomer(activeOrder.status || 'searching_rider') && (
@@ -551,7 +500,7 @@ export function PaymentSuccessView({
               type="button"
               onClick={() => setIsCancelModalOpen(true)}
               data-testid="payment-success-cancel-btn"
-              className="w-full py-3 px-6 rounded-2xl font-bold text-xs transition border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 cursor-pointer"
+              className="w-full py-2.5 px-6 rounded-full font-bold text-xs transition text-rose-600 hover:bg-rose-50 cursor-pointer"
             >
               Cancel Delivery
             </button>
@@ -559,10 +508,7 @@ export function PaymentSuccessView({
         </div>
       </main>
 
-      {/* Footer */}
-      <footer className="py-4 text-center text-[11px] font-mono text-slate-500 shrink-0 border-t border-slate-200 bg-white">
-        Escrow Protected by Bayniks Logistics • ₦500k Cargo Insurance Active
-      </footer>
+      <div className="h-4 shrink-0" />
 
       <CancelDeliveryModal
         isOpen={isCancelModalOpen}

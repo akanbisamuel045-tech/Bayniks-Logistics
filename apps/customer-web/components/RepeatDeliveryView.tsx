@@ -257,7 +257,7 @@ export function RepeatDeliveryView({
           },
           body: JSON.stringify({
             vehicleType: 'bike',
-            paymentMethod: 'pay_on_pickup',
+            paymentMethod: 'card_bank',
             pickup: {
               address: route.pickup,
               landmark: route.pickupLandmark,

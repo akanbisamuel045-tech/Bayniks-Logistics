@@ -83,6 +83,7 @@ export const PublicOrderStopSchema = z.object({
   dropoffLocation: LatLngSchema,
   packageDescription: z.string(),
   status: OrderStopStatusSchema,
+  deliveryPin: z.string().optional(),
   proofOfDeliveryPhotoUrl: z.string().optional(),
   deliveredAt: z.string().optional(),
 });
@@ -130,6 +131,7 @@ export const PublicTrackingResponseSchema = z.object({
     contactName: z.string(),
   }),
   stops: z.array(PublicOrderStopSchema),
+  receiverDeliveryPin: z.string().optional(),
   encodedRoutePolyline: z.string().optional(),
   riderRating: z
     .object({

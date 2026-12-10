@@ -282,7 +282,7 @@ describe('Customer Web Mobile Redesign Suite (7 Reference Screens)', () => {
       expect(stored).not.toBeNull();
       const parsed = JSON.parse(stored!);
       expect(parsed.totalFareKobo).toBeGreaterThan(0);
-      expect(parsed.paymentMethod).toBe('pay_on_pickup');
+      expect(parsed.paymentMethod).toBe('card_bank');
       expect(parsed.packageSize).toBe('medium');
     });
 

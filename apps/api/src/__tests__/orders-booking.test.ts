@@ -364,9 +364,19 @@ describe('Stage 6: Order Creation, Security & Public Tracking Lookup', () => {
       expect(typeof data.encodedRoutePolyline).toBe('string');
       expect(data.encodedRoutePolyline.length).toBeGreaterThan(0);
 
-      // Anti-Fraud PIN Privacy Guard (Golden Rule)
+      // Anti-Fraud PIN Privacy Guard (Golden Rule) — unauthenticated caller cannot see PINs
       expect((data.pickup as any).pickupPin).toBeUndefined();
       expect((data.stops[0] as any).deliveryPin).toBeUndefined();
+      expect((data as any).receiverDeliveryPin).toBeUndefined();
+
+      // Authenticated sender CAN access their own Receiver Delivery PIN from tracking anytime
+      const senderRes = await request(app)
+        .get(`/api/v1/orders/track/${testTrackingCode}`)
+        .set('Authorization', `Bearer ${customerToken}`);
+      expect(senderRes.status).toBe(200);
+      expect(senderRes.body.receiverDeliveryPin).toMatch(/^\d{4}$/);
+      expect(senderRes.body.stops[0].deliveryPin).toBe(senderRes.body.receiverDeliveryPin);
+      expect(senderRes.body.pickup.pickupPin).toBeUndefined();
     });
   });
 

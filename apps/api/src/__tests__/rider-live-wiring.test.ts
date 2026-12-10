@@ -210,6 +210,12 @@ describe('Rider Live Backend API Wiring (Preferences, Notifications, Scheduled O
 
     expect(res.status).toBe(200);
     expect(res.body.todayEarningsKobo).toBe(200000);
+    expect(res.body.courierScorePercent).toBeGreaterThanOrEqual(0);
+    expect(res.body.courierScorePercent).toBeLessThanOrEqual(100);
+    expect(typeof res.body.courierScoreLabel).toBe('string');
+    expect(typeof res.body.courierRating).toBe('number');
+    expect(res.body.confirmRatePercent).toBe(100);
+    expect(res.body.recentJobsCount).toBeGreaterThanOrEqual(1);
     expect(res.body.bankDetails.bankName).toBe('Access Bank Plc');
     expect(res.body.vehicles).toHaveLength(2);
     expect(res.body.earningsPeriods).toHaveLength(4);
