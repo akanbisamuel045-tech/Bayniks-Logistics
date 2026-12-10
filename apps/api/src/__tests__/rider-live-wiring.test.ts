@@ -218,6 +218,54 @@ describe('Rider Live Backend API Wiring (Preferences, Notifications, Scheduled O
     expect(res.body.notifications.length).toBeGreaterThanOrEqual(1);
   });
 
+  it('includes delivered orders today in todayEarningsKobo and tripsCompletedToday even when top-level deliveredAt is absent', async () => {
+    const noTopLevelDeliveredAtOrder = await Order.create({
+      trackingCode: 'LGS-NODATE-102',
+      senderId: customerUserId,
+      riderId: riderUserId,
+      vehicleType: 'bike',
+      paymentMethod: 'pay_on_pickup',
+      paymentStatus: 'paid',
+      status: 'delivered',
+      estimatedDistanceKm: 4.1,
+      totalFareKobo: 220000,
+      platformCommissionKobo: 33000,
+      riderEarningKobo: 187000,
+      pickup: {
+        address: 'Adepele St, Ikeja',
+        landmark: 'Computer Village',
+        location: toGeoJsonPoint({ lat: 6.5933, lng: 3.3421 }),
+        contactName: 'Samuel',
+        contactPhone: '+2348021112233',
+        pickupPin: '1122',
+      },
+      stops: [
+        {
+          sequenceNumber: 1,
+          recipientName: 'Sam',
+          recipientPhone: '+2348034445566',
+          dropoffAddress: 'Onigbongbo, Ikeja',
+          dropoffLandmark: 'Maryland Mall',
+          dropoffLocation: toGeoJsonPoint({ lat: 6.578, lng: 3.368 }),
+          packageDescription: 'Box',
+          deliveryPin: '8310',
+          status: 'delivered',
+          deliveredAt: new Date(),
+        },
+      ],
+    });
+
+    const res = await request(app)
+      .get('/api/v1/riders/shift-summary')
+      .set('Authorization', `Bearer ${riderToken}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.todayEarningsKobo).toBe(387000);
+    expect(res.body.tripsCompletedToday).toBe(2);
+
+    await Order.findByIdAndDelete(noTopLevelDeliveredAtOrder._id);
+  });
+
   it('returns live inbox notifications and scheduled orders matching bike class', async () => {
     const notifRes = await request(app)
       .get('/api/v1/riders/notifications')

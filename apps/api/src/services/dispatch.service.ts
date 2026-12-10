@@ -1014,6 +1014,7 @@ export class DispatchService {
       );
     }
     order.status = 'delivered';
+    order.deliveredAt = targetStop.deliveredAt || new Date();
     await order.save();
 
     // Stage 16: Final Delivery Confirmation & Receipt Alert to Sender

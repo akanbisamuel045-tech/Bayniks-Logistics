@@ -407,8 +407,9 @@ describe('Stage 15: Anti-Fraud 4-Digit PIN Verification, Photo POD (<300KB), Esc
       expect(res.body.ok).toBe(true);
 
       const completedOrder = await Order.findById(order._id);
-      // 1. Order Status is DELIVERED
+      // 1. Order Status is DELIVERED & top-level deliveredAt is stamped
       expect(completedOrder!.status).toBe('delivered');
+      expect(completedOrder!.deliveredAt).toBeDefined();
       expect(completedOrder!.stops[1]!.status).toBe('delivered');
 
       // 2. Deferred Route Polyline Archival (Golden Rule 5)

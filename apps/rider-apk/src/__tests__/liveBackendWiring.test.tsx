@@ -483,5 +483,52 @@ describe('Feature 2: Live Backend API & Real-Time Wiring', () => {
       expect.any(Function)
     );
   });
+
+  it('completeCurrentTrip increments both todayEarningsKobo and tripsCompletedToday optimistically', () => {
+    useRiderStore.setState({
+      simulationMode: true,
+      authToken: null,
+      todayEarningsKobo: 187000,
+      tripsCompletedToday: 1,
+      walletBalanceKobo: 0,
+      activeOrder: {
+        _id: 'ord-comp-1',
+        trackingCode: 'LGS-COMP-1',
+        vehicleType: 'bike',
+        status: 'arrived_dropoff',
+        paymentMethod: 'wallet',
+        totalFareKobo: 200000,
+        riderEarningKobo: 170000,
+        estimatedDistanceKm: 4.5,
+        pickup: {
+          address: 'Yaba Hub',
+          landmark: 'Ozone',
+          location: { lat: 6.51, lng: 3.37 },
+          contactName: 'Ada',
+          contactPhone: '+2348011112222',
+        },
+        stops: [
+          {
+            sequenceNumber: 1,
+            recipientName: 'Chidi',
+            recipientPhone: '+2348033334444',
+            dropoffAddress: 'VI Towers',
+            dropoffLandmark: 'Zenith',
+            dropoffLocation: { lat: 6.43, lng: 3.42 },
+            packageDescription: 'Envelope',
+            status: 'en_route',
+          },
+        ],
+      },
+    });
+
+    useRiderStore.getState().completeCurrentTrip();
+
+    const updated = useRiderStore.getState();
+    expect(updated.todayEarningsKobo).toBe(357000);
+    expect(updated.tripsCompletedToday).toBe(2);
+    expect(updated.tripPhase).toBe('idle');
+    expect(updated.activeOrder).toBeNull();
+  });
 });
 

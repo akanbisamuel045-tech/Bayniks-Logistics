@@ -2265,7 +2265,14 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
   },
 
   completeCurrentTrip: (meta) => {
-    const { activeOrder, todayEarningsKobo, deliveryHistory, walletBalanceKobo, isDebtLocked } = get();
+    const {
+      activeOrder,
+      todayEarningsKobo,
+      tripsCompletedToday,
+      deliveryHistory,
+      walletBalanceKobo,
+      isDebtLocked,
+    } = get();
     const earningsEarned = activeOrder?.riderEarningKobo || 0;
     const isCashOrder =
       activeOrder?.paymentMethod === 'pay_on_pickup' ||
@@ -2342,6 +2349,7 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
       isDebtLocked: nextIsLocked,
       isProximityArrivalPromptOpen: false,
       todayEarningsKobo: todayEarningsKobo + earningsEarned,
+      tripsCompletedToday: (tripsCompletedToday || 0) + 1,
       deliveryHistory: historyRecord ? [historyRecord, ...deliveryHistory] : deliveryHistory,
       waitingSecondsLeft: 300,
       tripPriceConfirmation: priceConfirmPayload,

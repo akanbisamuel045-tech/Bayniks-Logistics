@@ -288,9 +288,15 @@ riderRouter.get(
           Order.find({
             riderId: riderUserId,
             status: 'delivered',
-            deliveredAt: { $gte: startOfDay },
+            $or: [
+              { deliveredAt: { $gte: startOfDay } },
+              { deliveredAt: { $exists: false }, 'stops.deliveredAt': { $gte: startOfDay } },
+              { deliveredAt: null, 'stops.deliveredAt': { $gte: startOfDay } },
+              { deliveredAt: { $exists: false }, updatedAt: { $gte: startOfDay } },
+              { deliveredAt: null, updatedAt: { $gte: startOfDay } },
+            ],
           })
-            .sort({ deliveredAt: -1 })
+            .sort({ deliveredAt: -1, updatedAt: -1 })
             .lean(),
           Order.find({
             riderId: riderUserId,
@@ -312,14 +318,24 @@ riderRouter.get(
       let totalDistanceKm = 0;
 
       const settledTrips = completedOrders.map((o: any) => {
-        const earning = o.riderEarningKobo || 0;
+        const earning =
+          typeof o.riderEarningKobo === 'number' && o.riderEarningKobo > 0
+            ? o.riderEarningKobo
+            : Math.max(0, (o.totalFareKobo || 0) - (o.platformCommissionKobo || 0));
         todayEarningsKobo += earning;
         totalDistanceKm += o.estimatedDistanceKm || 0;
+
+        const completedTs =
+          o.deliveredAt ||
+          o.stops?.find((s: any) => s?.deliveredAt)?.deliveredAt ||
+          o.updatedAt;
 
         return {
           id: o.trackingCode,
           orderId: o._id?.toString(),
-          time: o.deliveredAt ? new Date(o.deliveredAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Earlier',
+          time: completedTs
+            ? new Date(completedTs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+            : 'Earlier',
           from: o.pickup?.landmark || o.pickup?.address || 'Pickup Point',
           to: o.stops?.[0]?.dropoffLandmark || o.stops?.[0]?.dropoffAddress || 'Destination',
           distanceKm: o.estimatedDistanceKm || 0,
