@@ -165,6 +165,41 @@ describe('Stage 3: Authentication Suite (SignIn, SignUp & 6-Digit OTP)', () => {
 
       expect(onProceedMock).toHaveBeenCalledWith('+2348123456789');
     });
+
+    it('allows selecting Email OTP verification on SignUpView and dispatches request-otp with channel: email', async () => {
+      const fetchMock = vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ message: 'Registered' }),
+      });
+      global.fetch = fetchMock as any;
+
+      render(
+        <ThemeProvider>
+          <SignUpView />
+        </ThemeProvider>
+      );
+
+      fireEvent.click(screen.getByTestId('signup-verify-email'));
+      const submitBtn = screen.getByRole('button', { name: /continue to email verification/i });
+      await act(async () => {
+        fireEvent.click(submitBtn);
+      });
+
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/v1/auth/register',
+        expect.objectContaining({ method: 'POST' })
+      );
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/v1/auth/request-otp',
+        expect.objectContaining({
+          method: 'POST',
+          body: expect.stringContaining('"channel":"email"'),
+        })
+      );
+      expect(mockPush).toHaveBeenCalledWith(
+        expect.stringContaining('channel=email')
+      );
+    });
   });
 
   describe('4. VerifyOtpView Component (6-Digit Backend Contract)', () => {

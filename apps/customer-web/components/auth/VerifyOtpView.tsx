@@ -24,7 +24,9 @@ export function VerifyOtpView({ initialPhone, initialEmail, onSuccess, onBackCli
   const emailParam = initialEmail || searchParams?.get('email') || '';
   const displayPhone = phoneParam ? formatNigerianPhoneDisplay(phoneParam) : '+234';
 
-  const [otpChannel, setOtpChannel] = useState<'sms' | 'email'>('sms');
+  const [otpChannel, setOtpChannel] = useState<'sms' | 'email'>(
+    searchParams?.get('channel') === 'email' ? 'email' : 'sms'
+  );
   const [digits, setDigits] = useState<string[]>(Array(OTP_LENGTH).fill(''));
   const [resendCooldown, setResendCooldown] = useState(45);
   const [loading, setLoading] = useState(false);

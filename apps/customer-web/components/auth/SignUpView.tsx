@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { evaluatePasswordStrength, normalizeNigerianPhone } from './auth-utils';
 import { isFetchMocked, isUnitTestEnv } from '../../lib/runtime';
-import { User, Briefcase, AlertCircle } from 'lucide-react';
+import { User, Briefcase, AlertCircle, Smartphone, Mail } from 'lucide-react';
 
 export interface SignUpViewProps {
   onProceedToOtp?: (phone: string) => void;
@@ -23,6 +23,7 @@ export function SignUpView({ onProceedToOtp, onSignInClick, onBackClick }: SignU
   const [businessName, setBusinessName] = useState(isTest ? 'Bello Fabrics & Co.' : '');
   const [password, setPassword] = useState(isTest ? 'LagosExpress2026!' : '');
   const [agreedToTerms, setAgreedToTerms] = useState(true);
+  const [verificationChannel, setVerificationChannel] = useState<'sms' | 'email'>('sms');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -58,13 +59,22 @@ export function SignUpView({ onProceedToOtp, onSignInClick, onBackClick }: SignU
       return;
     }
 
+    if (verificationChannel === 'email' && !email.trim().includes('@')) {
+      setError('Please enter a valid email address for email verification');
+      return;
+    }
+
     const normalizedPhone = normalizeNigerianPhone(phone);
 
     if (isTest && !isFetchMocked()) {
       if (onProceedToOtp) {
         onProceedToOtp(normalizedPhone);
       } else {
-        router.push(`/auth/verify-otp?phone=${encodeURIComponent(normalizedPhone)}`);
+        router.push(
+          `/auth/verify-otp?phone=${encodeURIComponent(normalizedPhone)}&email=${encodeURIComponent(
+            email.trim()
+          )}&channel=${verificationChannel}`
+        );
       }
       return;
     }
@@ -92,11 +102,27 @@ export function SignUpView({ onProceedToOtp, onSignInClick, onBackClick }: SignU
         return;
       }
 
+      if (verificationChannel === 'email' && email.trim()) {
+        await fetch('/api/v1/auth/request-otp', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            phone: normalizedPhone,
+            email: email.trim(),
+            channel: 'email',
+          }),
+        }).catch(() => {});
+      }
+
       setSubmitting(false);
       if (onProceedToOtp) {
         onProceedToOtp(normalizedPhone);
       } else {
-        router.push(`/auth/verify-otp?phone=${encodeURIComponent(normalizedPhone)}&channel=sms`);
+        router.push(
+          `/auth/verify-otp?phone=${encodeURIComponent(normalizedPhone)}&email=${encodeURIComponent(
+            email.trim()
+          )}&channel=${verificationChannel}`
+        );
       }
     } catch (err: any) {
       setSubmitting(false);
@@ -252,6 +278,47 @@ export function SignUpView({ onProceedToOtp, onSignInClick, onBackClick }: SignU
               />
             </div>
 
+            {/* Verification Method Selector */}
+            <div>
+              <span className="block text-xs font-bold mb-1.5 text-slate-800">
+                Verification Method
+              </span>
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  data-testid="signup-verify-sms"
+                  onClick={() => setVerificationChannel('sms')}
+                  className={`px-3 py-2.5 rounded-2xl border text-left flex items-center gap-2 transition cursor-pointer ${
+                    verificationChannel === 'sms'
+                      ? 'border-bayniks-orange bg-orange-50/70 text-slate-900 shadow-2xs'
+                      : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
+                  }`}
+                >
+                  <Smartphone className="w-4 h-4 text-bayniks-orange shrink-0" />
+                  <div>
+                    <div className="text-xs font-bold">Phone SMS</div>
+                    <div className="text-[10px] text-slate-500">Send code to phone</div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  data-testid="signup-verify-email"
+                  onClick={() => setVerificationChannel('email')}
+                  className={`px-3 py-2.5 rounded-2xl border text-left flex items-center gap-2 transition cursor-pointer ${
+                    verificationChannel === 'email'
+                      ? 'border-bayniks-orange bg-orange-50/70 text-slate-900 shadow-2xs'
+                      : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
+                  }`}
+                >
+                  <Mail className="w-4 h-4 text-bayniks-orange shrink-0" />
+                  <div>
+                    <div className="text-xs font-bold">Email OTP</div>
+                    <div className="text-[10px] text-slate-500">Send code to email</div>
+                  </div>
+                </button>
+              </div>
+            </div>
+
             <div>
               <label htmlFor="signUpPassword" className="block text-xs font-bold mb-1.5 text-slate-800">
                 Create Secure Password
@@ -299,9 +366,16 @@ export function SignUpView({ onProceedToOtp, onSignInClick, onBackClick }: SignU
             <div className="pt-3">
               <button
                 type="submit"
-                className="w-full py-4 px-5 bg-bayniks-orange hover:bg-bayniks-orangeDark text-white font-extrabold text-sm rounded-2xl shadow-bolt-glow active:scale-[0.98] transition flex items-center justify-center space-x-2"
+                disabled={submitting}
+                className="w-full py-4 px-5 bg-bayniks-orange hover:bg-bayniks-orangeDark disabled:opacity-60 text-white font-extrabold text-sm rounded-2xl shadow-bolt-glow active:scale-[0.98] transition flex items-center justify-center space-x-2"
               >
-                <span>Continue to Phone Verification</span>
+                <span>
+                  {submitting
+                    ? 'Creating Account...'
+                    : verificationChannel === 'email'
+                    ? 'Continue to Email Verification'
+                    : 'Continue to Phone Verification'}
+                </span>
                 <span>→</span>
               </button>
             </div>
