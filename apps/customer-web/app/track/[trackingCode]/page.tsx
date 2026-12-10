@@ -653,6 +653,16 @@ export default function TrackingPage({
                   <span>Cancel Delivery</span>
                 </button>
               )}
+
+              {(trackingData.status === 'in_transit' ||
+                trackingData.status === 'arrived_dropoff') && (
+                <p
+                  data-testid="track-in-transit-cancel-note"
+                  className="text-center text-[11px] text-zinc-500 px-2"
+                >
+                  Package is already with your rider. Need to cancel? Tap Issue above or contact your rider.
+                </p>
+              )}
             </div>
           </div>
         </div>

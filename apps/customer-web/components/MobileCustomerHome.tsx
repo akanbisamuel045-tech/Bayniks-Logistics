@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   Search,
   CalendarClock,
@@ -22,6 +23,8 @@ import {
   searchCustomerLocations,
   ResolvedPinAddress,
 } from '../lib/locationSearch';
+import { isUnitTestEnv, isFetchMocked, getStoredAuth } from '../lib/runtime';
+import { CancelDeliveryModal, isOrderCancellableByCustomer } from './CancelDeliveryModal';
 
 export interface SuggestedDestination {
   id: string;
@@ -98,8 +101,45 @@ export function MobileCustomerHome({
   const [searchResults, setSearchResults] = useState<PlacePrediction[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [resolvedPickup, setResolvedPickup] = useState<ResolvedPinAddress | null>(initialPickup);
+  const [activeOrder, setActiveOrder] = useState<{
+    trackingCode: string;
+    status: string;
+    dropoffAddress: string;
+    paymentMethod?: string;
+  } | null>(null);
+  const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const router = useRouter();
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const shouldFocusSearchRef = useRef(false);
+
+  useEffect(() => {
+    if (isUnitTestEnv() && !isFetchMocked()) return;
+    const { token } = getStoredAuth();
+    if (!token) return;
+
+    fetch('/api/v1/orders/my-orders', {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!Array.isArray(data?.orders)) return;
+        const firstActive = data.orders.find(
+          (o: any) => o.status !== 'delivered' && o.status !== 'cancelled'
+        );
+        if (firstActive) {
+          setActiveOrder({
+            trackingCode: firstActive.trackingCode,
+            status: firstActive.status,
+            dropoffAddress: firstActive.stops?.[0]?.dropoffAddress || firstActive.pickup?.address || '',
+            paymentMethod: firstActive.paymentMethod,
+          });
+        } else {
+          setActiveOrder(null);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const trimmedQuery = searchQuery.trim();
   const isActivelySearching = trimmedQuery.length >= 2;
@@ -184,6 +224,52 @@ export function MobileCustomerHome({
             >
               <span className="w-10 h-1 rounded-full bg-zinc-300 group-hover:bg-[#FF5722] transition-colors" />
             </button>
+
+            {activeOrder && (
+              <div
+                data-testid="mobile-home-active-order-card"
+                className="mb-3 rounded-2xl bg-[#18181B] text-white p-3 flex items-center justify-between gap-2.5 shadow-sm"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full bg-[#FF5722] shrink-0" />
+                    <span className="text-xs font-mono font-bold truncate">
+                      {activeOrder.trackingCode}
+                    </span>
+                    <span className="text-[10px] text-zinc-400 uppercase font-semibold truncate">
+                      • {activeOrder.status.replace(/_/g, ' ')}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-zinc-300 truncate mt-0.5">
+                    {activeOrder.dropoffAddress}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => router.push(`/track/${activeOrder.trackingCode}`)}
+                    className="px-2.5 py-1.5 rounded-full bg-[#FF5722] hover:bg-[#E64A19] text-white text-[11px] font-bold transition cursor-pointer"
+                  >
+                    Track
+                  </button>
+                  {isOrderCancellableByCustomer(activeOrder.status) ? (
+                    <button
+                      type="button"
+                      onClick={() => setIsCancelModalOpen(true)}
+                      data-testid={`mobile-home-cancel-btn-${activeOrder.trackingCode}`}
+                      className="px-2.5 py-1.5 rounded-full bg-rose-500/20 hover:bg-rose-500 text-rose-200 hover:text-white border border-rose-400/30 text-[11px] font-bold transition cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  ) : (
+                    <span className="text-[10px] text-zinc-400 font-medium px-1">
+                      With rider
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
 
             <div className="bg-[#F4F4F5] rounded-2xl px-3.5 py-2 flex items-center justify-between gap-2">
               <button
@@ -581,6 +667,36 @@ export function MobileCustomerHome({
             </button>
           </div>
         </div>
+      )}
+
+      {toastMessage && (
+        <div
+          data-testid="mobile-home-cancel-toast"
+          className="fixed top-4 left-1/2 -translate-x-1/2 z-[85] bg-[#18181B] text-white text-xs font-bold px-4 py-2.5 rounded-full shadow-lg flex items-center gap-2"
+        >
+          <span className="w-2 h-2 rounded-full bg-[#FF5722]" />
+          <span>{toastMessage}</span>
+        </div>
+      )}
+
+      {activeOrder && (
+        <CancelDeliveryModal
+          isOpen={isCancelModalOpen}
+          trackingCode={activeOrder.trackingCode}
+          orderIdOrCode={activeOrder.trackingCode}
+          paymentMethod={activeOrder.paymentMethod}
+          onClose={() => setIsCancelModalOpen(false)}
+          onCancelled={(result) => {
+            setActiveOrder(null);
+            setIsCancelModalOpen(false);
+            setToastMessage(
+              result.refunded
+                ? `Delivery ${result.trackingCode} cancelled & refunded.`
+                : `Delivery ${result.trackingCode} cancelled.`
+            );
+            setTimeout(() => setToastMessage(null), 3500);
+          }}
+        />
       )}
     </div>
   );

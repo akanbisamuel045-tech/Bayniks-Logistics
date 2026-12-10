@@ -2,7 +2,8 @@
 
 import React, { useState, useMemo, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { isUnitTestEnv, getStoredAuth } from '../lib/runtime';
+import { isUnitTestEnv, isFetchMocked, getStoredAuth } from '../lib/runtime';
+import { CancelDeliveryModal, isOrderCancellableByCustomer } from './CancelDeliveryModal';
 import {
   Search,
   Filter,
@@ -27,6 +28,8 @@ export interface ActiveDeliveryOrder {
   trackingCode: string;
   displayId: string;
   status: 'in_transit' | 'awaiting_pickup' | 'delivered';
+  rawStatus?: string;
+  paymentMethod?: string;
   statusText: string;
   desc: string;
   vehicle: string;
@@ -53,6 +56,7 @@ export const INITIAL_ACTIVE_ORDERS: ActiveDeliveryOrder[] = [
     trackingCode: 'BYN-LGS-847291',
     displayId: '#BF12345',
     status: 'in_transit',
+    rawStatus: 'in_transit',
     statusText: 'In Transit',
     desc: 'BillingFast Express Order',
     vehicle: 'Express Bike ⚡',
@@ -77,6 +81,7 @@ export const INITIAL_ACTIVE_ORDERS: ActiveDeliveryOrder[] = [
     trackingCode: 'BYN-LGS-482019',
     displayId: '#473215090',
     status: 'awaiting_pickup',
+    rawStatus: 'arrived_pickup',
     statusText: 'Awaiting Pickup',
     desc: 'Business documents',
     vehicle: 'Toyota Probox 🚗',
@@ -121,13 +126,18 @@ export function CustomerDashboard({
 }: CustomerDashboardProps) {
   const router = useRouter();
   const isTest = isUnitTestEnv();
+  const useLiveMode = !isTest || isFetchMocked();
 
-  const [orders, setOrders] = useState<ActiveDeliveryOrder[]>(isTest ? INITIAL_ACTIVE_ORDERS : []);
+  const [orders, setOrders] = useState<ActiveDeliveryOrder[]>(
+    useLiveMode ? [] : INITIAL_ACTIVE_ORDERS
+  );
   const [customerName, setCustomerName] = useState(isTest ? 'Kainul Stevano' : 'Customer');
   const [liveBalanceKobo, setLiveBalanceKobo] = useState<number>(walletBalanceKobo ?? (isTest ? 3425000 : 0));
+  const [cancelTarget, setCancelTarget] = useState<ActiveDeliveryOrder | null>(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   useEffect(() => {
-    if (isTest) return;
+    if (isTest && !isFetchMocked()) return;
     const { token, user } = getStoredAuth();
     if (user?.fullName) setCustomerName(user.fullName);
     if (!token) return;
@@ -138,35 +148,39 @@ export function CustomerDashboard({
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!Array.isArray(data?.orders)) return;
-        const mapped: ActiveDeliveryOrder[] = data.orders.map((o: any) => ({
-          id: o._id || o.trackingCode,
-          trackingCode: o.trackingCode,
-          displayId: `#${o.trackingCode}`,
-          status:
-            o.status === 'delivered'
-              ? 'delivered'
-              : o.status === 'in_transit' || o.status === 'picked_up' || o.status === 'rider_assigned'
-              ? 'in_transit'
-              : 'awaiting_pickup',
-          statusText: String(o.status || 'searching_rider').replace(/_/g, ' '),
-          desc: o.stops?.[0]?.packageDescription || 'Parcel Dispatch',
-          vehicle: o.vehicleType || 'bike',
-          pickupAddress: o.pickup?.address || '',
-          pickupLandmark: o.pickup?.landmark || '',
-          dropoffAddress: o.stops?.[0]?.dropoffAddress || '',
-          dropoffLandmark: o.stops?.[0]?.dropoffLandmark || '',
-          etaText: o.status === 'delivered' ? 'Delivered' : 'Live',
-          courierName: o.assignedRider?.fullName || (o.riderId ? 'Assigned Rider' : 'Matching Rider...'),
-          courierRating: typeof o.assignedRider?.rating === 'number' ? o.assignedRider.rating : 4.9,
-          courierPlate: o.assignedRider?.plateNumber || (o.riderId ? 'Active' : 'Pending'),
-          courierVehicle: o.vehicleType === 'bike' ? 'Express Bike' : String(o.vehicleType || 'Express Bike'),
-          fareKobo: o.totalFareKobo || 0,
-          handoverPin: o.stops?.[0]?.deliveryPin || o.pickup?.pickupPin || '----',
-          etaMinutes: 12,
-          recipientName: o.stops?.[0]?.recipientName || 'Recipient',
-          recipientPhone: o.stops?.[0]?.recipientPhone || '',
-          shipperName: o.pickup?.contactName || user?.fullName || 'Sender',
-        }));
+        const mapped: ActiveDeliveryOrder[] = data.orders
+          .filter((o: any) => o.status !== 'cancelled')
+          .map((o: any) => ({
+            id: o._id || o.trackingCode,
+            trackingCode: o.trackingCode,
+            displayId: `#${o.trackingCode}`,
+            status:
+              o.status === 'delivered'
+                ? 'delivered'
+                : o.status === 'in_transit' || o.status === 'arrived_dropoff' || o.status === 'picked_up'
+                ? 'in_transit'
+                : 'awaiting_pickup',
+            rawStatus: o.status,
+            paymentMethod: o.paymentMethod,
+            statusText: String(o.status || 'searching_rider').replace(/_/g, ' '),
+            desc: o.stops?.[0]?.packageDescription || 'Parcel Dispatch',
+            vehicle: o.vehicleType || 'bike',
+            pickupAddress: o.pickup?.address || '',
+            pickupLandmark: o.pickup?.landmark || '',
+            dropoffAddress: o.stops?.[0]?.dropoffAddress || '',
+            dropoffLandmark: o.stops?.[0]?.dropoffLandmark || '',
+            etaText: o.status === 'delivered' ? 'Delivered' : 'Live',
+            courierName: o.assignedRider?.fullName || (o.riderId ? 'Assigned Rider' : 'Matching Rider...'),
+            courierRating: typeof o.assignedRider?.rating === 'number' ? o.assignedRider.rating : 4.9,
+            courierPlate: o.assignedRider?.plateNumber || (o.riderId ? 'Active' : 'Pending'),
+            courierVehicle: o.vehicleType === 'bike' ? 'Express Bike' : String(o.vehicleType || 'Express Bike'),
+            fareKobo: o.totalFareKobo || 0,
+            handoverPin: o.stops?.[0]?.deliveryPin || o.pickup?.pickupPin || '----',
+            etaMinutes: 12,
+            recipientName: o.stops?.[0]?.recipientName || 'Recipient',
+            recipientPhone: o.stops?.[0]?.recipientPhone || '',
+            shipperName: o.pickup?.contactName || user?.fullName || 'Sender',
+          }));
         setOrders(mapped);
       })
       .catch(() => {});
@@ -624,7 +638,20 @@ export function CustomerDashboard({
                           <span className="text-xs text-neutral-400">{order.courierName}</span>
                         </div>
 
-                        <div className="flex items-center space-x-2">
+                        <div className="flex items-center space-x-2 flex-wrap gap-y-1.5">
+                          {(order.rawStatus
+                            ? isOrderCancellableByCustomer(order.rawStatus)
+                            : order.status === 'awaiting_pickup') && (
+                            <button
+                              type="button"
+                              onClick={() => setCancelTarget(order)}
+                              data-testid={`dashboard-cancel-btn-${order.trackingCode}`}
+                              className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-extrabold transition active:scale-95 cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          )}
+
                           <button
                             type="button"
                             onClick={() => alert(`Tracking link copied for ${order.displayId}`)}
@@ -804,6 +831,34 @@ export function CustomerDashboard({
           </div>
         </div>
       </div>
+
+      {toastMessage && (
+        <div
+          data-testid="dashboard-cancel-toast"
+          className="fixed bottom-6 right-6 z-50 bg-[#18181B] text-white text-xs font-bold px-4 py-2.5 rounded-full shadow-lg flex items-center gap-2"
+        >
+          <span className="w-2 h-2 rounded-full bg-[#FF5722]" />
+          <span>{toastMessage}</span>
+        </div>
+      )}
+
+      <CancelDeliveryModal
+        isOpen={Boolean(cancelTarget)}
+        trackingCode={cancelTarget?.trackingCode || ''}
+        orderIdOrCode={cancelTarget?.trackingCode || ''}
+        paymentMethod={cancelTarget?.paymentMethod}
+        onClose={() => setCancelTarget(null)}
+        onCancelled={(result) => {
+          setOrders((prev) => prev.filter((o) => o.trackingCode !== result.trackingCode));
+          setCancelTarget(null);
+          setToastMessage(
+            result.refunded
+              ? `Delivery ${result.trackingCode} cancelled & refunded.`
+              : `Delivery ${result.trackingCode} cancelled.`
+          );
+          setTimeout(() => setToastMessage(null), 3500);
+        }}
+      />
     </div>
   );
 }
