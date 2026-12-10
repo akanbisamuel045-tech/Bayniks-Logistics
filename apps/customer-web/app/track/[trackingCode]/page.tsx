@@ -37,7 +37,7 @@ const LiveTrackingMap = dynamic(
     ssr: false,
     loading: () => (
       <div className="w-full h-full min-h-[340px] bg-[#EEF2F5] flex flex-col items-center justify-center text-slate-500 text-xs font-medium space-y-2">
-        <div className="w-7 h-7 border-2 border-[#138653] border-t-transparent rounded-full animate-spin" />
+        <div className="w-7 h-7 border-2 border-[#FF5722] border-t-transparent rounded-full animate-spin" />
         <span>Loading street map...</span>
       </div>
     ),
@@ -286,7 +286,7 @@ export default function TrackingPage({
 
       {isLoading ? (
         <div className="flex-1 flex flex-col items-center justify-center space-y-3 bg-white">
-          <div className="w-9 h-9 border-3 border-[#138653] border-t-transparent rounded-full animate-spin" />
+          <div className="w-9 h-9 border-3 border-[#FF5722] border-t-transparent rounded-full animate-spin" />
           <span className="text-xs font-medium text-zinc-500">Loading live delivery map...</span>
         </div>
       ) : error || !trackingData ? (
@@ -320,7 +320,7 @@ export default function TrackingPage({
             )}
             <Link
               href="/"
-              className="px-5 py-2.5 bg-[#138653] hover:bg-[#0F6B43] text-white font-semibold text-xs rounded-full transition-all"
+              className="px-5 py-2.5 bg-[#18181B] hover:bg-black text-white font-semibold text-xs rounded-full transition-all"
             >
               Return Home
             </Link>
@@ -342,7 +342,7 @@ export default function TrackingPage({
                 </Link>
 
                 <div className="flex-1 min-w-0 text-center text-xs sm:text-sm font-semibold text-zinc-900 truncate px-1">
-                  <span className="text-[#138653] font-bold">{pickupLabel}</span>
+                  <span className="text-[#FF5722] font-bold">{pickupLabel}</span>
                   <span className="mx-1.5 text-zinc-400">→</span>
                   <span className="font-bold text-zinc-900">{dropoffLabel}</span>
                 </div>
@@ -354,7 +354,7 @@ export default function TrackingPage({
                     rel="noopener noreferrer"
                     aria-label="Share tracking link on WhatsApp"
                     title="Share on WhatsApp"
-                    className="w-8 h-8 rounded-full hover:bg-emerald-50 text-emerald-700 flex items-center justify-center transition"
+                    className="w-8 h-8 rounded-full hover:bg-orange-50 text-zinc-800 hover:text-[#FF5722] flex items-center justify-center transition"
                   >
                     <Share2 className="w-4 h-4" />
                   </a>
@@ -389,11 +389,11 @@ export default function TrackingPage({
               {/* Mobile Bottom Sheet Grabber */}
               <div className="w-10 h-1 rounded-full bg-zinc-300 mx-auto mb-1 lg:hidden" />
 
-              {/* Primary Card (matching Image 2 green-bordered card) */}
-              <div className="rounded-2xl border-2 border-[#138653] bg-white p-3.5 flex items-center justify-between gap-3">
+              {/* Primary Card (Black border + touch of Orange) */}
+              <div className="rounded-2xl border-2 border-[#18181B] bg-white p-3.5 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-12 h-10 rounded-xl bg-emerald-50 border border-emerald-100 flex items-center justify-center shrink-0">
-                    <Bike className="w-6 h-6 text-[#138653]" />
+                  <div className="w-12 h-10 rounded-xl bg-[#18181B] flex items-center justify-center shrink-0">
+                    <Bike className="w-6 h-6 text-[#FF5722]" />
                   </div>
                   <div className="min-w-0">
                     <div className="text-sm font-extrabold text-zinc-900 truncate">
@@ -426,12 +426,12 @@ export default function TrackingPage({
                 <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800">
                   {trackingData.paymentMethod === 'pay_on_pickup' ? (
                     <>
-                      <Banknote className="w-4 h-4 text-[#138653]" />
+                      <Banknote className="w-4 h-4 text-[#FF5722]" />
                       <span>Cash</span>
                     </>
                   ) : (
                     <>
-                      <Wallet className="w-4 h-4 text-[#138653]" />
+                      <Wallet className="w-4 h-4 text-[#FF5722]" />
                       <span>Wallet Escrow</span>
                     </>
                   )}
@@ -460,7 +460,7 @@ export default function TrackingPage({
                     <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
                     <span>{trackingData.assignedRider.rating.toFixed(1)}</span>
                     <span className="text-zinc-300">•</span>
-                    <span className={isSocketConnected ? 'text-emerald-700' : 'text-amber-600'}>
+                    <span className={isSocketConnected ? 'text-zinc-900' : 'text-zinc-500'}>
                       {isSocketConnected ? 'Live GPS' : 'Syncing'}
                     </span>
                   </div>
@@ -523,7 +523,7 @@ export default function TrackingPage({
               {disputeNotice && (
                 <div
                   data-testid="track-dispute-confirmation"
-                  className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold"
+                  className="p-2.5 rounded-xl bg-orange-50 border border-orange-200 text-zinc-900 text-xs font-semibold"
                 >
                   {disputeNotice}
                 </div>
@@ -537,14 +537,14 @@ export default function TrackingPage({
                   className="p-3 rounded-2xl bg-zinc-50 border border-zinc-200 space-y-2"
                 >
                   <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-900">
                       Verified Proof of Delivery Photo
                     </span>
                     <a
                       href={stop.proofOfDeliveryPhotoUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="text-[11px] font-bold text-[#138653] hover:underline"
+                      className="text-[11px] font-bold text-[#FF5722] hover:underline"
                     >
                       View Full
                     </a>
@@ -562,8 +562,8 @@ export default function TrackingPage({
                 <div className="rounded-2xl border border-zinc-200 bg-white p-4 space-y-3 animate-fadeIn">
                   <div className="space-y-3 border-l-2 border-zinc-200 ml-2 pl-4">
                     <div className="relative">
-                      <div className="absolute -left-[21px] top-1 w-2.5 h-2.5 rounded-full bg-[#138653] ring-4 ring-white" />
-                      <div className="text-[10px] font-mono font-bold text-[#138653]">PICKUP</div>
+                      <div className="absolute -left-[21px] top-1 w-2.5 h-2.5 rounded-full bg-[#FF5722] ring-4 ring-white" />
+                      <div className="text-[10px] font-mono font-bold text-[#FF5722]">PICKUP</div>
                       <div className="text-xs font-semibold text-zinc-900">
                         {trackingData.pickup.address}
                       </div>
@@ -589,7 +589,7 @@ export default function TrackingPage({
                   </div>
 
                   <div className="pt-2 border-t border-zinc-100 flex items-start gap-2 text-[11px] text-zinc-500">
-                    <ShieldCheck className="w-4 h-4 text-[#138653] shrink-0 mt-0.5" />
+                    <ShieldCheck className="w-4 h-4 text-[#FF5722] shrink-0 mt-0.5" />
                     <span>
                       4-digit handover PINs stay private to sender and recipient for secure delivery release.
                     </span>
@@ -598,19 +598,22 @@ export default function TrackingPage({
               )}
             </div>
 
-            {/* Bottom Primary Pill CTA (matching Image 2 green pill button) */}
+            {/* Bottom Primary Pill CTA (Black + Touch of Orange) */}
             <div className="pt-4 max-w-lg w-full mx-auto">
               <button
                 type="button"
                 onClick={() => void fetchTracking(false)}
                 disabled={isRefreshing}
-                className="w-full h-13 py-3.5 rounded-full bg-[#138653] hover:bg-[#0F6B43] active:scale-[0.98] disabled:opacity-60 text-white font-bold text-sm tracking-wide shadow-md shadow-emerald-900/15 transition cursor-pointer"
+                className="w-full h-13 py-3.5 rounded-full bg-[#18181B] hover:bg-black active:scale-[0.98] disabled:opacity-60 text-white font-bold text-sm tracking-wide shadow-lg shadow-black/20 flex items-center justify-center gap-2 transition cursor-pointer"
               >
-                {isRefreshing
-                  ? 'Refreshing nearby bikes...'
-                  : trackingData.assignedRider
-                  ? 'Refresh Live Location'
-                  : 'Refresh Nearby Bikes (5km)'}
+                <span className="w-2 h-2 rounded-full bg-[#FF5722]" />
+                <span>
+                  {isRefreshing
+                    ? 'Refreshing nearby bikes...'
+                    : trackingData.assignedRider
+                    ? 'Refresh Live Location'
+                    : 'Refresh Nearby Bikes (5km)'}
+                </span>
               </button>
             </div>
           </div>

@@ -122,11 +122,11 @@ function createPickupPinElement(etaLabel?: string | null): HTMLElement {
 
   wrap.innerHTML = `
     <div style="display:flex;align-items:center;gap:6px;transform:translateY(-8px);">
-      <div style="width:22px;height:22px;border-radius:9999px;background:#ffffff;border:3px solid #138653;box-shadow:0 4px 10px rgba(0,0,0,0.18);display:flex;align-items:center;justify-content:center;">
-        <div style="width:8px;height:8px;border-radius:9999px;background:#138653;"></div>
+      <div style="width:22px;height:22px;border-radius:9999px;background:#ffffff;border:3px solid #FF5722;box-shadow:0 4px 10px rgba(0,0,0,0.18);display:flex;align-items:center;justify-content:center;">
+        <div style="width:8px;height:8px;border-radius:9999px;background:#FF5722;"></div>
       </div>
-      <div style="background:#138653;color:#ffffff;padding:4px 9px;border-radius:10px;box-shadow:0 6px 14px rgba(19,134,83,0.28);font-family:system-ui,-apple-system,sans-serif;line-height:1.1;">
-        <div style="font-size:10px;font-weight:700;opacity:0.9;">Pickup</div>
+      <div style="background:#FF5722;color:#ffffff;padding:4px 9px;border-radius:10px;box-shadow:0 6px 14px rgba(255,87,34,0.32);font-family:system-ui,-apple-system,sans-serif;line-height:1.1;">
+        <div style="font-size:10px;font-weight:700;opacity:0.92;">Pickup</div>
         ${etaLabel ? `<div style="font-size:12px;font-weight:800;">${etaLabel}</div>` : ''}
       </div>
     </div>
@@ -159,16 +159,16 @@ function createBikeIconElement(isAssignedRider: boolean): HTMLElement {
   el.style.width = isAssignedRider ? '38px' : '30px';
   el.style.height = isAssignedRider ? '38px' : '30px';
   el.style.borderRadius = '9999px';
-  el.style.background = isAssignedRider ? '#FF5722' : '#ffffff';
-  el.style.border = isAssignedRider ? '2.5px solid #ffffff' : '2px solid #138653';
+  el.style.background = isAssignedRider ? '#FF5722' : '#18181B';
+  el.style.border = isAssignedRider ? '2.5px solid #ffffff' : '2px solid #FF5722';
   el.style.boxShadow = isAssignedRider
     ? '0 6px 16px rgba(255,87,34,0.4)'
-    : '0 3px 8px rgba(0,0,0,0.22)';
+    : '0 3px 10px rgba(24,24,27,0.28)';
   el.style.display = 'flex';
   el.style.alignItems = 'center';
   el.style.justifyContent = 'center';
 
-  const strokeColor = isAssignedRider ? '#ffffff' : '#138653';
+  const strokeColor = isAssignedRider ? '#ffffff' : '#FF5722';
   el.innerHTML = `
     <svg width="${isAssignedRider ? 20 : 16}" height="${isAssignedRider ? 20 : 16}" viewBox="0 0 24 24" fill="none" stroke="${strokeColor}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
       <circle cx="18.5" cy="17.5" r="3.5"/>
@@ -352,7 +352,7 @@ export function LiveTrackingMap({
           type: 'fill',
           source: 'pickup-radius-5km',
           paint: {
-            'fill-color': '#138653',
+            'fill-color': '#FF5722',
             'fill-opacity': 0.05,
           },
         });
@@ -361,7 +361,7 @@ export function LiveTrackingMap({
           type: 'line',
           source: 'pickup-radius-5km',
           paint: {
-            'line-color': '#138653',
+            'line-color': '#FF5722',
             'line-width': 1.5,
             'line-opacity': 0.35,
             'line-dasharray': [4, 3],
@@ -383,7 +383,7 @@ export function LiveTrackingMap({
             'line-cap': 'round',
           },
           paint: {
-            'line-color': '#0F6B43',
+            'line-color': '#18181B',
             'line-width': 4.5,
             'line-opacity': 0.92,
           },
@@ -576,7 +576,7 @@ export function LiveTrackingMap({
           <span>
             Map Ready • Pickup ({pickup.location.lat.toFixed(4)}, {pickup.location.lng.toFixed(4)})
           </span>
-          <span className="mt-1 text-[11px] text-emerald-700 font-semibold">
+          <span className="mt-1 text-[11px] text-[#FF5722] font-semibold">
             {nearbyBikes.length} bike{nearbyBikes.length === 1 ? '' : 's'} within 5km • Status: {status}
           </span>
         </div>
@@ -585,9 +585,9 @@ export function LiveTrackingMap({
       {/* Nearby 5km Bikes Pill (bottom-left) */}
       <div
         data-testid="nearby-bikes-badge"
-        className="absolute bottom-4 left-4 z-20 px-3 py-1.5 rounded-full bg-white/95 backdrop-blur-md border border-zinc-200 shadow-sm text-[11px] font-semibold text-zinc-800 flex items-center gap-1.5"
+        className="absolute bottom-4 left-4 z-20 px-3 py-1.5 rounded-full bg-[#18181B]/95 backdrop-blur-md border border-zinc-800 shadow-sm text-[11px] font-semibold text-white flex items-center gap-1.5"
       >
-        <span className="w-2 h-2 rounded-full bg-[#138653]" />
+        <span className="w-2 h-2 rounded-full bg-[#FF5722]" />
         <span>
           {nearbyBikes.length > 0
             ? `${nearbyBikes.length} bike${nearbyBikes.length === 1 ? '' : 's'} within 5km`
@@ -595,7 +595,7 @@ export function LiveTrackingMap({
         </span>
       </div>
 
-      {/* Bottom-Right Circular GPS Recenter Button (matching Bolt Image 2) */}
+      {/* Bottom-Right Circular GPS Recenter Button */}
       <button
         type="button"
         onClick={() => {
@@ -617,8 +617,8 @@ export function LiveTrackingMap({
         aria-label="Recenter map"
         className={`absolute bottom-4 right-4 z-20 w-11 h-11 rounded-full shadow-md border flex items-center justify-center transition active:scale-95 cursor-pointer ${
           followRider
-            ? 'bg-[#138653] text-white border-[#138653]'
-            : 'bg-white text-zinc-800 border-zinc-200 hover:bg-zinc-50'
+            ? 'bg-[#18181B] text-[#FF5722] border-[#18181B]'
+            : 'bg-white text-zinc-900 border-zinc-200 hover:bg-zinc-50'
         }`}
       >
         <Crosshair className="w-5 h-5" />
