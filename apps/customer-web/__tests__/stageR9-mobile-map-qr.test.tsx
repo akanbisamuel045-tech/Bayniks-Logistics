@@ -73,11 +73,10 @@ describe('Stage R9: Customer Mobile Map Polish, Dispatch Copy & Live QR Scanning
     fireEvent.click(screen.getByRole('menuitemradio', { name: /dark/i }));
     expect(container.querySelector('[data-map-style]')?.getAttribute('data-map-style')).toBe('dark');
 
-    // Expand Where to? sheet and confirm parcel copy
+    // Expand Where to? sheet and confirm parcel copy + recent searches section
     fireEvent.click(screen.getByText('Where to?'));
     expect(screen.getByText('Send a parcel reliably.')).toBeDefined();
-    expect(screen.getByText('Computer Village Express Parcel Hub')).toBeDefined();
-    expect(screen.getByText('Victoria Island Corporate Dispatch Desk')).toBeDefined();
+    expect(screen.getByTestId('recent-searches-section')).toBeDefined();
     expect(screen.queryByText('Choose your adventure.')).toBeNull();
     expect(screen.queryByText(/Murtala Muhammed International Airport/i)).toBeNull();
 

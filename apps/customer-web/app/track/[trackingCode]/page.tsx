@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { io, Socket } from 'socket.io-client';
 import {
   PublicTrackingResponse,
@@ -15,6 +16,7 @@ import {
 import { OrderStatusBadge } from '@logistics/ui';
 import {
   X,
+  ArrowLeft,
   Plus,
   Share2,
   MessageSquare,
@@ -29,6 +31,7 @@ import {
 } from 'lucide-react';
 import type { LiveTelemetryPoint } from '../../../components/LiveTrackingMap';
 import { resolveApiOrigin, getStoredAuth } from '../../../lib/runtime';
+import { navigateBackOrHome } from '../../../lib/navigation';
 import {
   CancelDeliveryModal,
   isOrderCancellableByCustomer,
@@ -69,6 +72,7 @@ export default function TrackingPage({
 }: {
   params: { trackingCode: string };
 }) {
+  const router = useRouter();
   const { trackingCode } = params;
   const [trackingData, setTrackingData] = useState<PublicTrackingResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -342,13 +346,15 @@ export default function TrackingPage({
             {/* Floating Top Route Pill Bar (Image-2 style: [X] Pickup -> Dropoff [+]) */}
             <div className="absolute top-4 left-3 right-3 z-30 flex items-center justify-between gap-2 pointer-events-none">
               <div className="w-full max-w-xl mx-auto bg-white/95 backdrop-blur-md border border-zinc-200/90 rounded-full shadow-lg px-3 py-2 flex items-center justify-between gap-2 pointer-events-auto">
-                <Link
-                  href="/"
-                  aria-label="Back to Bayniks Home"
-                  className="w-8 h-8 rounded-full hover:bg-zinc-100 flex items-center justify-center text-zinc-800 shrink-0 transition"
+                <button
+                  type="button"
+                  onClick={() => navigateBackOrHome(router)}
+                  aria-label="Go back to previous page"
+                  data-testid="track-back-btn"
+                  className="w-9 h-9 rounded-full hover:bg-zinc-100 flex items-center justify-center text-zinc-800 shrink-0 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722]"
                 >
-                  <X className="w-4 h-4" />
-                </Link>
+                  <ArrowLeft className="w-4 h-4" />
+                </button>
 
                 <div className="flex-1 min-w-0 text-center text-xs sm:text-sm font-semibold text-zinc-900 truncate px-1">
                   <span className="text-[#FF5722] font-bold">{pickupLabel}</span>

@@ -108,22 +108,23 @@ describe('Customer Web Mobile Redesign Suite (7 Reference Screens)', () => {
       expect(screen.queryByText(/^Rides$/i)).toBeNull();
       expect(screen.queryByText('Bolt Send')).toBeNull();
 
-      expect(screen.getByText('Computer Village Express Parcel Hub')).toBeDefined();
-      expect(screen.getByText('Shoprite Ikeja City Mall')).toBeDefined();
+      expect(screen.getByTestId('recent-searches-section')).toBeDefined();
       expect(screen.getByText('Always arrive on time')).toBeDefined();
 
       // Dismiss identity card
       fireEvent.click(screen.getByRole('button', { name: /dismiss identity verification card/i }));
       expect(screen.queryByText('Verify your identity')).toBeNull();
 
-      // Trigger Bayniks Send & Destination selection
+      // Trigger Bayniks Send & search + select destination (persisted to Recent searches)
       fireEvent.click(screen.getByText('Bayniks Send'));
       expect(onOpenSend).toHaveBeenCalledTimes(1);
 
-      fireEvent.click(screen.getByText('Shoprite Ikeja City Mall'));
+      const whereToInput = screen.getByLabelText('Where to destination search');
+      fireEvent.change(whereToInput, { target: { value: 'Shoprite' } });
+      fireEvent.click(screen.getByText(/Shoprite Ikeja City Mall/i));
       expect(onSelectDestination).toHaveBeenCalledWith({
-        address: 'Shoprite Ikeja City Mall, Obafemi Awolowo Way, Ikeja',
-        landmark: 'Obafemi Awolowo Way, Ikeja',
+        address: 'Shoprite Ikeja City Mall (ICM)',
+        landmark: 'Obafemi Awolowo Way, Alausa, Ikeja, Lagos',
         location: { lat: 6.6198, lng: 3.3587 },
       });
     });

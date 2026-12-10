@@ -4,6 +4,7 @@ import React, { useState, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { useTheme } from './ThemeProvider';
 import { isUnitTestEnv, isFetchMocked, getStoredAuth } from '../lib/runtime';
+import { navigateBackOrHome } from '../lib/navigation';
 import {
   Zap,
   ArrowLeft,
@@ -186,7 +187,7 @@ export function ScheduleDeliveryView({
     if (onBackClick) {
       onBackClick();
     } else {
-      router.push('/');
+      navigateBackOrHome(router);
     }
   };
 

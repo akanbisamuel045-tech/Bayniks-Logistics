@@ -4,6 +4,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useTheme } from './ThemeProvider';
 import { isUnitTestEnv, isFetchMocked, getStoredAuth } from '../lib/runtime';
+import { navigateBackOrHome } from '../lib/navigation';
 import {
   ArrowLeft,
   Bike,
@@ -227,7 +228,7 @@ export function NotificationsCenterView({
     if (onBackClick) {
       onBackClick();
     } else {
-      router.push('/');
+      navigateBackOrHome(router);
     }
   };
 

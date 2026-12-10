@@ -7,10 +7,7 @@ import {
   CalendarClock,
   ShieldCheck,
   X,
-  Package,
-  Building2,
-  ShoppingBag,
-  CalendarPlus,
+  Clock,
   ChevronRight,
   ChevronDown,
   MapPin,
@@ -22,20 +19,20 @@ import {
   matchCuratedPlaces,
   searchCustomerLocations,
   ResolvedPinAddress,
+  RecentSearchItem,
+  loadSavedPickupPin,
+  saveCustomerPickupPin,
+  loadRecentSearches,
+  saveRecentSearch,
+  removeRecentSearch,
+  clearRecentSearches,
 } from '../lib/locationSearch';
 import { isUnitTestEnv, isFetchMocked, getStoredAuth } from '../lib/runtime';
 import { CancelDeliveryModal, isOrderCancellableByCustomer } from './CancelDeliveryModal';
 
-export interface SuggestedDestination {
-  id: string;
-  name: string;
-  address: string;
-  icon: 'hub' | 'office' | 'mall';
-  location: LatLng;
-}
-
 export interface MobileCustomerHomeProps {
   initialExpanded?: boolean;
+  onExpandedChange?: (expanded: boolean) => void;
   onSelectDestination?: (destination: {
     address: string;
     landmark?: string;
@@ -49,32 +46,9 @@ export interface MobileCustomerHomeProps {
   initialPickup?: ResolvedPinAddress | null;
 }
 
-const LAGOS_SUGGESTED_DESTINATIONS: SuggestedDestination[] = [
-  {
-    id: 'ikeja-cv-hub',
-    name: 'Computer Village Express Parcel Hub',
-    address: 'Otigba Street, Ikeja',
-    icon: 'hub',
-    location: { lat: 6.5933, lng: 3.3421 },
-  },
-  {
-    id: 'vi-adeola-hub',
-    name: 'Victoria Island Corporate Dispatch Desk',
-    address: 'Plot 4, Adeola Odeku, VI',
-    icon: 'office',
-    location: { lat: 6.4281, lng: 3.4219 },
-  },
-  {
-    id: 'ikeja-mall',
-    name: 'Shoprite Ikeja City Mall',
-    address: 'Obafemi Awolowo Way, Ikeja',
-    icon: 'mall',
-    location: { lat: 6.6198, lng: 3.3587 },
-  },
-];
-
 export function MobileCustomerHome({
   initialExpanded = false,
+  onExpandedChange,
   onSelectDestination,
   onOpenSend,
   onOpenSchedule,
@@ -88,6 +62,15 @@ export function MobileCustomerHome({
   const [selectedMapStyle, setSelectedMapStyle] = useState<CustomerMapStyleId>('street');
   const [isDesktopViewport, setIsDesktopViewport] = useState(false);
 
+  const updateExpanded = (next: boolean) => {
+    setIsExpanded(next);
+    onExpandedChange?.(next);
+  };
+
+  useEffect(() => {
+    setIsExpanded(initialExpanded);
+  }, [initialExpanded]);
+
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
     const mq = window.matchMedia('(min-width: 1024px)');
@@ -100,6 +83,11 @@ export function MobileCustomerHome({
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<PlacePrediction[]>([]);
   const [isSearching, setIsSearching] = useState(false);
+  const [recentSearches, setRecentSearches] = useState<RecentSearchItem[]>([]);
+  const [isSearchingPickup, setIsSearchingPickup] = useState(false);
+  const [pickupSearchQuery, setPickupSearchQuery] = useState('');
+  const [pickupSearchResults, setPickupSearchResults] = useState<PlacePrediction[]>([]);
+  const [isSearchingPickupPlaces, setIsSearchingPickupPlaces] = useState(false);
   const [resolvedPickup, setResolvedPickup] = useState<ResolvedPinAddress | null>(initialPickup);
   const [activeOrder, setActiveOrder] = useState<{
     trackingCode: string;
@@ -112,7 +100,22 @@ export function MobileCustomerHome({
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const router = useRouter();
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const pickupSearchInputRef = useRef<HTMLInputElement | null>(null);
   const shouldFocusSearchRef = useRef(false);
+  const shouldFocusPickupSearchRef = useRef(false);
+
+  useEffect(() => {
+    setRecentSearches(loadRecentSearches());
+    if (!initialPickup) {
+      const savedPin = loadSavedPickupPin();
+      if (savedPin) {
+        setResolvedPickup(savedPin);
+        onPickupPinChange?.(savedPin);
+        onLocationUpdated?.(savedPin.location);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (isUnitTestEnv() && !isFetchMocked()) return;
@@ -151,7 +154,77 @@ export function MobileCustomerHome({
       shouldFocusSearchRef.current = false;
       searchInputRef.current?.focus();
     }
-  }, [isExpanded]);
+    if (isExpanded && isSearchingPickup && shouldFocusPickupSearchRef.current) {
+      shouldFocusPickupSearchRef.current = false;
+      pickupSearchInputRef.current?.focus();
+    }
+  }, [isExpanded, isSearchingPickup]);
+
+  const trimmedPickupQuery = pickupSearchQuery.trim();
+  useEffect(() => {
+    if (!isSearchingPickup || trimmedPickupQuery.length < 2) {
+      setPickupSearchResults([]);
+      setIsSearchingPickupPlaces(false);
+      return;
+    }
+
+    setPickupSearchResults(matchCuratedPlaces(trimmedPickupQuery));
+    setIsSearchingPickupPlaces(true);
+
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const results = await searchCustomerLocations(trimmedPickupQuery, controller.signal);
+        if (!controller.signal.aborted) {
+          setPickupSearchResults(results);
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setIsSearchingPickupPlaces(false);
+        }
+      }
+    }, 220);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [trimmedPickupQuery, isSearchingPickup]);
+
+  const handleChoosePickupPrediction = (place: PlacePrediction) => {
+    if (place.lat === undefined || place.lng === undefined) return;
+    const pin: ResolvedPinAddress = {
+      address: place.mainText,
+      landmark: place.secondaryText || place.description || place.mainText,
+      location: { lat: place.lat, lng: place.lng },
+    };
+    saveCustomerPickupPin(pin);
+    setResolvedPickup(pin);
+    onPickupPinChange?.(pin);
+    onLocationUpdated?.(pin.location);
+    setIsSearchingPickup(false);
+    setPickupSearchQuery('');
+    setPickupSearchResults([]);
+    setToastMessage(`Pickup set: ${place.mainText}`);
+    setTimeout(() => setToastMessage(null), 2500);
+  };
+
+  const handleChooseDestination = (dest: {
+    address: string;
+    landmark?: string;
+    location?: LatLng;
+  }) => {
+    if (dest.address.trim()) {
+      setRecentSearches(
+        saveRecentSearch({
+          mainText: dest.address.trim(),
+          secondaryText: (dest.landmark || '').trim(),
+          location: dest.location,
+        })
+      );
+    }
+    onSelectDestination?.(dest);
+  };
 
   useEffect(() => {
     if (trimmedQuery.length < 2) {
@@ -196,13 +269,18 @@ export function MobileCustomerHome({
                 initialMapStyle={selectedMapStyle}
                 onMapStyleChange={setSelectedMapStyle}
                 isAdjustingPin={isAdjustingPin}
+                onRequestPickupSearch={() => {
+                  shouldFocusPickupSearchRef.current = true;
+                  setIsSearchingPickup(true);
+                  updateExpanded(true);
+                }}
                 onConfirmAdjustedPin={() => {
                   setIsAdjustingPin(false);
-                  setIsExpanded(true);
+                  updateExpanded(true);
                 }}
                 onCancelAdjustPin={() => {
                   setIsAdjustingPin(false);
-                  setIsExpanded(true);
+                  updateExpanded(true);
                 }}
                 onLocationChange={onLocationUpdated}
                 onResolvedPinChange={(pin) => {
@@ -220,9 +298,9 @@ export function MobileCustomerHome({
           >
             <button
               type="button"
-              onClick={() => setIsExpanded(true)}
+              onClick={() => updateExpanded(true)}
               aria-label="Expand dispatch and destination menu"
-              className="w-full flex justify-center py-1 mb-2.5 group"
+              className="w-full flex justify-center py-1 mb-2.5 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722] rounded-full"
             >
               <span className="w-10 h-1 rounded-full bg-zinc-300 group-hover:bg-[#FF5722] transition-colors" />
             </button>
@@ -293,9 +371,9 @@ export function MobileCustomerHome({
                 type="button"
                 onClick={() => {
                   shouldFocusSearchRef.current = true;
-                  setIsExpanded(true);
+                  updateExpanded(true);
                 }}
-                className="flex items-center gap-3 flex-1 py-1.5 text-left"
+                className="flex items-center gap-3 flex-1 py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722] rounded-xl"
               >
                 <Search className="w-5 h-5 text-[#18181B] stroke-[2.2] shrink-0" />
                 <span className="text-[16px] font-bold text-[#18181B]">Where to?</span>
@@ -304,7 +382,7 @@ export function MobileCustomerHome({
               <button
                 type="button"
                 onClick={() => onOpenSchedule?.()}
-                className="bg-white hover:bg-zinc-50 rounded-full px-3 py-1.5 shadow-xs border border-zinc-100 flex items-center gap-1.5 text-xs font-bold text-[#18181B] shrink-0 active:scale-95 transition"
+                className="bg-white hover:bg-zinc-50 rounded-full px-3 py-1.5 min-h-[36px] shadow-xs border border-zinc-100 flex items-center gap-1.5 text-xs font-bold text-[#18181B] shrink-0 active:scale-95 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722]"
               >
                 <CalendarClock className="w-4 h-4 text-[#18181B]" />
                 <span>Later</span>
@@ -314,7 +392,7 @@ export function MobileCustomerHome({
         </>
       )}
 
-      {/* Expanded Sheet State (Screenshot 5: Choose your adventure.) */}
+      {/* Expanded Sheet State (Screenshot 5: Send a parcel reliably.) */}
       {isExpanded && (
         <div
           data-testid="mobile-home-expanded-sheet"
@@ -324,16 +402,16 @@ export function MobileCustomerHome({
           <div className="flex items-center justify-between mb-2">
             <button
               type="button"
-              onClick={() => setIsExpanded(false)}
+              onClick={() => updateExpanded(false)}
               aria-label="Back to live map"
-              className="inline-flex items-center gap-1 text-xs font-bold text-zinc-500 hover:text-[#18181B] py-1"
+              className="inline-flex items-center gap-1 text-xs font-bold text-zinc-600 hover:text-[#18181B] py-1.5 px-1 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722]"
             >
               <ChevronDown className="w-4 h-4" />
               <span>Map</span>
             </button>
             <button
               type="button"
-              onClick={() => setIsExpanded(false)}
+              onClick={() => updateExpanded(false)}
               aria-label="Collapse menu"
               className="w-10 h-1 rounded-full bg-zinc-300"
             />
@@ -477,33 +555,112 @@ export function MobileCustomerHome({
             </button>
           </div>
 
-          {/* Current Exact Pinpoint Pickup Summary + Edit on Map */}
+          {/* Current Exact Pinpoint Pickup Summary + Search Pickup + Adjust on Map */}
           <div
             data-testid="mobile-pickup-pin-bar"
-            className="mt-4 px-3.5 py-2 rounded-2xl bg-zinc-50 border border-zinc-200 flex items-center justify-between gap-2"
+            className="mt-4 px-3.5 py-2.5 rounded-2xl bg-zinc-50 border border-zinc-200 space-y-2"
           >
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="w-2.5 h-2.5 rounded-full bg-[#FF5722] shrink-0" />
-              <div className="min-w-0">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 block leading-none">
-                  Pickup Pinpoint (Default)
-                </span>
-                <span className="text-xs font-bold text-[#18181B] truncate block mt-0.5">
-                  {resolvedPickup?.address || 'Your current GPS location'}
-                </span>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="w-2.5 h-2.5 rounded-full bg-[#FF5722] shrink-0" />
+                <div className="min-w-0">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 block leading-none">
+                    Pickup Location
+                  </span>
+                  <span
+                    data-testid="mobile-resolved-pickup-label"
+                    className="text-xs font-bold text-[#18181B] truncate block mt-0.5"
+                  >
+                    {resolvedPickup?.address || 'Tap Search pickup or Adjust pin'}
+                  </span>
+                </div>
+              </div>
+              <div className="flex items-center gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  data-testid="search-pickup-button"
+                  onClick={() => {
+                    const next = !isSearchingPickup;
+                    setIsSearchingPickup(next);
+                    if (next) {
+                      shouldFocusPickupSearchRef.current = true;
+                    }
+                  }}
+                  className="text-[11px] font-bold text-[#18181B] hover:text-[#FF5722] underline underline-offset-2 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722] rounded"
+                >
+                  {isSearchingPickup ? 'Close' : 'Search pickup'}
+                </button>
+                <button
+                  type="button"
+                  data-testid="adjust-pin-button"
+                  onClick={() => {
+                    setIsAdjustingPin(true);
+                    updateExpanded(false);
+                  }}
+                  className="text-[11px] font-bold text-[#FF5722] hover:underline py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722] rounded"
+                >
+                  Adjust pin
+                </button>
               </div>
             </div>
-            <button
-              type="button"
-              data-testid="adjust-pin-button"
-              onClick={() => {
-                setIsAdjustingPin(true);
-                setIsExpanded(false);
-              }}
-              className="text-[11px] font-bold text-[#FF5722] hover:underline shrink-0"
-            >
-              Adjust pin
-            </button>
+
+            {isSearchingPickup && (
+              <div className="pt-1.5 border-t border-zinc-200/80 space-y-1.5">
+                <div className="bg-white rounded-xl border border-zinc-300 px-3 py-2 flex items-center gap-2">
+                  {isSearchingPickupPlaces ? (
+                    <Loader2 className="w-4 h-4 text-[#FF5722] animate-spin shrink-0" />
+                  ) : (
+                    <MapPin className="w-4 h-4 text-[#FF5722] shrink-0" />
+                  )}
+                  <input
+                    ref={pickupSearchInputRef}
+                    type="text"
+                    value={pickupSearchQuery}
+                    onChange={(e) => setPickupSearchQuery(e.target.value)}
+                    placeholder="Search exact pickup (e.g. TA Lagbaja Cantonment)"
+                    aria-label="Search exact pickup location"
+                    data-testid="pickup-location-search-input"
+                    className="w-full bg-transparent text-xs font-semibold text-[#18181B] placeholder:text-zinc-400 focus:outline-none"
+                  />
+                  {pickupSearchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setPickupSearchQuery('')}
+                      aria-label="Clear pickup search"
+                      className="p-0.5 text-zinc-400 hover:text-[#18181B]"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                {pickupSearchResults.length > 0 && (
+                  <div
+                    data-testid="pickup-search-results"
+                    className="bg-white rounded-xl border border-zinc-200 divide-y divide-zinc-100 max-h-48 overflow-y-auto shadow-sm"
+                  >
+                    {pickupSearchResults.map((place) => (
+                      <button
+                        key={place.placeId}
+                        type="button"
+                        onClick={() => handleChoosePickupPrediction(place)}
+                        className="w-full text-left px-3 py-2 hover:bg-zinc-50 flex items-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722]"
+                      >
+                        <MapPin className="w-3.5 h-3.5 text-[#FF5722] shrink-0" />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-bold text-[#18181B] truncate">
+                            {place.mainText}
+                          </p>
+                          <p className="text-[10px] text-zinc-500 truncate">
+                            {place.secondaryText}
+                          </p>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Search Bar + Later Pill */}
@@ -523,7 +680,7 @@ export function MobileCustomerHome({
                   if (e.key === 'Enter' && trimmedQuery) {
                     const topMatch = searchResults[0];
                     if (topMatch) {
-                      onSelectDestination?.({
+                      handleChooseDestination({
                         address: topMatch.mainText,
                         landmark: topMatch.secondaryText,
                         location:
@@ -532,7 +689,7 @@ export function MobileCustomerHome({
                             : undefined,
                       });
                     } else {
-                      onSelectDestination?.({ address: trimmedQuery });
+                      handleChooseDestination({ address: trimmedQuery });
                     }
                   }
                 }}
@@ -545,7 +702,7 @@ export function MobileCustomerHome({
                   type="button"
                   onClick={() => setSearchQuery('')}
                   aria-label="Clear destination search"
-                  className="p-1 text-zinc-500 hover:text-[#18181B] shrink-0"
+                  className="p-1 text-zinc-500 hover:text-[#18181B] shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722] rounded"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -555,14 +712,14 @@ export function MobileCustomerHome({
             <button
               type="button"
               onClick={() => onOpenSchedule?.()}
-              className="bg-white hover:bg-zinc-50 rounded-full px-3 py-1.5 shadow-xs border border-zinc-100 flex items-center gap-1.5 text-xs font-bold text-[#18181B] shrink-0 active:scale-95 transition"
+              className="bg-white hover:bg-zinc-50 rounded-full px-3 py-1.5 min-h-[36px] shadow-xs border border-zinc-100 flex items-center gap-1.5 text-xs font-bold text-[#18181B] shrink-0 active:scale-95 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722]"
             >
               <CalendarClock className="w-4 h-4 text-[#18181B]" />
               <span>Later</span>
             </button>
           </div>
 
-          {/* Search Results / Lagos Suggested Destinations + Calendar Connection Row */}
+          {/* Search Results / Recent Searches + Calendar Connection Row */}
           <div className="mt-3 divide-y divide-zinc-100" data-testid="mobile-search-results">
             {isActivelySearching ? (
               <>
@@ -578,7 +735,7 @@ export function MobileCustomerHome({
                     key={place.placeId}
                     type="button"
                     onClick={() =>
-                      onSelectDestination?.({
+                      handleChooseDestination({
                         address: place.mainText,
                         landmark: place.secondaryText,
                         location:
@@ -587,7 +744,7 @@ export function MobileCustomerHome({
                             : undefined,
                       })
                     }
-                    className="w-full py-3.5 flex items-center gap-3.5 text-left hover:bg-zinc-50/70 transition rounded-xl px-1"
+                    className="w-full py-3.5 flex items-center gap-3.5 text-left hover:bg-zinc-50/70 transition rounded-xl px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722]"
                   >
                     <div className="w-10 h-10 rounded-xl bg-[#F4F4F5] flex items-center justify-center text-[#FF5722] shrink-0">
                       <MapPin className="w-5 h-5 stroke-[2]" />
@@ -607,8 +764,8 @@ export function MobileCustomerHome({
                 {!isSearching && searchResults.length === 0 && (
                   <button
                     type="button"
-                    onClick={() => onSelectDestination?.({ address: trimmedQuery })}
-                    className="w-full py-3.5 flex items-center gap-3.5 text-left hover:bg-zinc-50/70 transition rounded-xl px-1"
+                    onClick={() => handleChooseDestination({ address: trimmedQuery })}
+                    className="w-full py-3.5 flex items-center gap-3.5 text-left hover:bg-zinc-50/70 transition rounded-xl px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722]"
                   >
                     <div className="w-10 h-10 rounded-xl bg-[#F4F4F5] flex items-center justify-center text-[#18181B] shrink-0">
                       <MapPin className="w-5 h-5 stroke-[1.9]" />
@@ -626,51 +783,96 @@ export function MobileCustomerHome({
                 )}
               </>
             ) : (
-              LAGOS_SUGGESTED_DESTINATIONS.filter(
-                (d) =>
-                  !trimmedQuery ||
-                  d.name.toLowerCase().includes(trimmedQuery.toLowerCase()) ||
-                  d.address.toLowerCase().includes(trimmedQuery.toLowerCase())
-              ).map((dest) => (
-                <button
-                  key={dest.id}
-                  type="button"
-                  onClick={() =>
-                    onSelectDestination?.({
-                      address: `${dest.name}, ${dest.address}`,
-                      landmark: dest.address,
-                      location: dest.location,
-                    })
-                  }
-                  className="w-full py-3.5 flex items-center gap-3.5 text-left hover:bg-zinc-50/70 transition rounded-xl px-1"
-                >
-                  <div className="w-10 h-10 rounded-xl bg-[#F4F4F5] flex items-center justify-center text-[#18181B] shrink-0">
-                    {dest.icon === 'hub' ? (
-                      <Package className="w-5 h-5 stroke-[1.9]" />
-                    ) : dest.icon === 'office' ? (
-                      <Building2 className="w-5 h-5 stroke-[1.9]" />
-                    ) : (
-                      <ShoppingBag className="w-5 h-5 stroke-[1.9]" />
-                    )}
+              <div data-testid="recent-searches-section" className="py-2">
+                <div className="flex items-center justify-between px-1 pb-1.5">
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-zinc-500">
+                    Recent searches
+                  </span>
+                  {recentSearches.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearRecentSearches();
+                        setRecentSearches([]);
+                      }}
+                      aria-label="Clear recent searches"
+                      className="text-[11px] font-bold text-[#FF5722] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722] rounded px-1"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+
+                {recentSearches.length > 0 ? (
+                  <div className="divide-y divide-zinc-100">
+                    {recentSearches.map((item) => (
+                      <div
+                        key={item.id}
+                        className="flex items-center gap-2 py-2.5 px-1 rounded-xl hover:bg-zinc-50/70 transition"
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleChooseDestination({
+                              address: item.mainText,
+                              landmark: item.secondaryText || item.mainText,
+                              location: item.location,
+                            })
+                          }
+                          className="flex items-center gap-3 flex-1 min-w-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722] rounded-xl"
+                        >
+                          <div className="w-10 h-10 rounded-xl bg-[#F4F4F5] flex items-center justify-center text-[#18181B] shrink-0">
+                            <Clock className="w-4 h-4 stroke-[2]" />
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <p className="text-[14px] font-semibold text-[#18181B] leading-snug truncate">
+                              {item.mainText}
+                            </p>
+                            {item.secondaryText && (
+                              <p className="text-xs text-zinc-500 mt-0.5 truncate">
+                                {item.secondaryText}
+                              </p>
+                            )}
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setRecentSearches(removeRecentSearch(item.id))}
+                          aria-label={`Remove ${item.mainText} from recent searches`}
+                          className="w-9 h-9 rounded-full flex items-center justify-center text-zinc-400 hover:text-[#18181B] hover:bg-zinc-100 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722]"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ))}
                   </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-[14px] font-semibold text-[#18181B] leading-snug">
-                      {dest.name}
-                    </p>
-                    <p className="text-xs text-zinc-500 mt-0.5 truncate">{dest.address}</p>
+                ) : (
+                  <div
+                    data-testid="recent-searches-empty"
+                    className="py-4 px-2 flex items-center gap-3 text-left"
+                  >
+                    <div className="w-10 h-10 rounded-xl bg-[#F4F4F5] flex items-center justify-center text-zinc-400 shrink-0">
+                      <Clock className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-[#18181B]">No recent searches yet</p>
+                      <p className="text-[11px] text-zinc-500 mt-0.5">
+                        Previous destinations you search will appear here for quick rebooking.
+                      </p>
+                    </div>
                   </div>
-                </button>
-              ))
+                )}
+              </div>
             )}
 
             {/* Highlighted Calendar CTA Row (Screenshot 5 bottom) */}
             <button
               type="button"
               onClick={() => onOpenSchedule?.()}
-              className="w-full py-3.5 flex items-center gap-3.5 text-left hover:bg-zinc-50/70 transition rounded-xl px-1"
+              className="w-full py-3.5 flex items-center gap-3.5 text-left hover:bg-zinc-50/70 transition rounded-xl px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722]"
             >
               <div className="w-10 h-10 rounded-xl bg-[#FF5722] flex items-center justify-center text-white shrink-0">
-                <CalendarPlus className="w-5 h-5 stroke-[2]" />
+                <Clock className="w-5 h-5 stroke-[2]" />
               </div>
               <div className="flex-1 min-w-0">
                 <p className="text-[14px] font-semibold text-[#FF5722] leading-snug">

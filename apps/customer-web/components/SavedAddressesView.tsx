@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useTheme } from './ThemeProvider';
 import { ThemeToggle } from './ThemeToggle';
 import { isUnitTestEnv, isFetchMocked, getStoredAuth } from '../lib/runtime';
+import { navigateBackOrHome } from '../lib/navigation';
 import {
   Home,
   Briefcase,
@@ -169,7 +170,7 @@ export function SavedAddressesView({
     if (onBackClick) {
       onBackClick();
     } else {
-      router.push('/');
+      navigateBackOrHome(router);
     }
   };
 

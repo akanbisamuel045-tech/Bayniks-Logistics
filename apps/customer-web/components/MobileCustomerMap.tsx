@@ -11,6 +11,8 @@ import {
   ResolvedPinAddress,
   DEFAULT_LAGOS_COORDS,
   isWithinNigeriaBounds,
+  loadSavedPickupPin,
+  saveCustomerPickupPin,
 } from '../lib/locationSearch';
 
 export type CustomerMapStyleId = 'street' | 'satellite' | 'dark' | 'osm';
@@ -19,6 +21,7 @@ export interface MobileCustomerMapProps {
   center?: LatLng;
   onLocationChange?: (coords: LatLng) => void;
   onResolvedPinChange?: (pin: ResolvedPinAddress) => void;
+  onRequestPickupSearch?: () => void;
   initialMapStyle?: CustomerMapStyleId;
   onMapStyleChange?: (styleId: CustomerMapStyleId) => void;
   isAdjustingPin?: boolean;
@@ -259,6 +262,7 @@ export function MobileCustomerMap({
   center = DEFAULT_IKEJA_CENTER,
   onLocationChange,
   onResolvedPinChange,
+  onRequestPickupSearch,
   initialMapStyle = 'street',
   onMapStyleChange,
   isAdjustingPin = false,
@@ -270,11 +274,13 @@ export function MobileCustomerMap({
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markerRef = useRef<maplibregl.Marker | null>(null);
   const isAdjustingPinRef = useRef<boolean>(isAdjustingPin);
+  const hasSavedPinRef = useRef<boolean>(false);
   const [userCoords, setUserCoords] = useState<LatLng>(
     isWithinNigeriaBounds(center) ? center : DEFAULT_LAGOS_COORDS
   );
   const [resolvedPinLabel, setResolvedPinLabel] = useState<string | null>(null);
   const [outsideNigeriaNotice, setOutsideNigeriaNotice] = useState<string | null>(null);
+  const [coarseLocationNotice, setCoarseLocationNotice] = useState<string | null>(null);
   const [isLocating, setIsLocating] = useState(false);
   const [webglSupported, setWebglSupported] = useState<boolean>(false);
   const [mapStyle, setMapStyle] = useState<CustomerMapStyleId>(initialMapStyle);
@@ -292,7 +298,31 @@ export function MobileCustomerMap({
     onResolvedPinChangeRef.current = onResolvedPinChange;
   }, [onLocationChange, onResolvedPinChange]);
 
-  const applyExactPinpoint = async (coords: LatLng) => {
+  // Sync map marker/view if parent center prop updates from Search Pickup
+  useEffect(() => {
+    if (!center || !isWithinNigeriaBounds(center)) return;
+    setUserCoords((prev) => {
+      if (
+        Math.abs(prev.lat - center.lat) < 1e-5 &&
+        Math.abs(prev.lng - center.lng) < 1e-5
+      ) {
+        return prev;
+      }
+      return center;
+    });
+    const saved = loadSavedPickupPin();
+    if (
+      saved &&
+      Math.abs(saved.location.lat - center.lat) < 0.0005 &&
+      Math.abs(saved.location.lng - center.lng) < 0.0005
+    ) {
+      hasSavedPinRef.current = true;
+      setResolvedPinLabel(saved.address);
+      setCoarseLocationNotice(null);
+    }
+  }, [center?.lat, center?.lng]);
+
+  const applyExactPinpoint = async (coords: LatLng, shouldPersist = true) => {
     if (!isWithinNigeriaBounds(coords)) {
       const safeFallback = isWithinNigeriaBounds(center) ? center : DEFAULT_LAGOS_COORDS;
       setUserCoords(safeFallback);
@@ -305,42 +335,76 @@ export function MobileCustomerMap({
     }
 
     setOutsideNigeriaNotice(null);
+    if (shouldPersist) {
+      setCoarseLocationNotice(null);
+      hasSavedPinRef.current = true;
+    }
     setUserCoords(coords);
     onLocationChangeRef.current?.(coords);
     const resolved = await reverseGeocodeCoordinates(coords);
     setResolvedPinLabel(resolved.address);
+    if (shouldPersist) {
+      saveCustomerPickupPin(resolved);
+    }
     onResolvedPinChangeRef.current?.(resolved);
   };
 
-  // Detect WebGL and saved map preference only after client hydration so server and initial client DOM match cleanly
+  // Detect WebGL, saved map preference, and saved user pickup pin after mount (keeps SSR markup deterministic)
   useEffect(() => {
     setWebglSupported(hasWebGLSupport());
     try {
-      const saved = window.localStorage?.getItem(MAP_STYLE_STORAGE_KEY) as CustomerMapStyleId | null;
-      if (saved && ['street', 'satellite', 'dark', 'osm'].includes(saved)) {
-        setMapStyle(saved);
-        activeStyleRef.current = saved;
+      const savedStyle = window.localStorage?.getItem(MAP_STYLE_STORAGE_KEY) as CustomerMapStyleId | null;
+      if (savedStyle && ['street', 'satellite', 'dark', 'osm'].includes(savedStyle)) {
+        setMapStyle(savedStyle);
+        activeStyleRef.current = savedStyle;
       }
     } catch {
       // Ignore storage access restriction
     }
+
+    const savedPin = loadSavedPickupPin();
+    if (savedPin) {
+      hasSavedPinRef.current = true;
+      setUserCoords(savedPin.location);
+      setResolvedPinLabel(savedPin.address);
+      setCoarseLocationNotice(null);
+      onLocationChangeRef.current?.(savedPin.location);
+      onResolvedPinChangeRef.current?.(savedPin);
+    }
   }, []);
 
-  // Attempt high-accuracy geolocation on mount (gracefully keeps Computer Village default if blocked)
+  // Attempt high-accuracy geolocation on mount, protecting saved pins from coarse desktop IP guesses
   useEffect(() => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) return;
     navigator.geolocation.getCurrentPosition(
       (pos) => {
+        const accuracy = typeof pos.coords.accuracy === 'number' ? pos.coords.accuracy : 9999;
         const next: LatLng = {
           lat: pos.coords.latitude,
           lng: pos.coords.longitude,
         };
-        void applyExactPinpoint(next);
+
+        // Never overwrite a user-confirmed pickup pin with a coarse IP/cell-tower location (>250m)
+        if (hasSavedPinRef.current && accuracy > 250) {
+          return;
+        }
+
+        if (accuracy > 1500) {
+          const approxKm = Math.max(1, Math.round(accuracy / 1000));
+          setCoarseLocationNotice(
+            `Approximate browser location (~${approxKm} km off). Search your exact pickup or adjust pin.`
+          );
+          if (hasSavedPinRef.current) return;
+        } else {
+          setCoarseLocationNotice(null);
+        }
+
+        void applyExactPinpoint(next, accuracy <= 250);
       },
       () => {
-        // Keep Lagos default silently when permission denied in browser/headless tests
+        // Keep Lagos/saved default silently when permission denied in browser/headless tests
       },
-      { enableHighAccuracy: true, timeout: 5000, maximumAge: 60000 }
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
     );
   }, []);
 
@@ -441,35 +505,106 @@ export function MobileCustomerMap({
   const handleRecenter = () => {
     setIsLocating(true);
     if (typeof navigator !== 'undefined' && navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          const raw: LatLng = {
-            lat: pos.coords.latitude,
-            lng: pos.coords.longitude,
-          };
-          const safeTarget = isWithinNigeriaBounds(raw)
-            ? raw
-            : isWithinNigeriaBounds(userCoords)
-            ? userCoords
-            : DEFAULT_LAGOS_COORDS;
-          void applyExactPinpoint(raw);
-          mapRef.current?.flyTo({
-            center: [safeTarget.lng, safeTarget.lat],
-            zoom: 15.6,
-            duration: 500,
-          });
-          setIsLocating(false);
-        },
-        () => {
-          mapRef.current?.flyTo({
-            center: [userCoords.lng, userCoords.lat],
-            zoom: 15.4,
-            duration: 500,
-          });
-          setIsLocating(false);
-        },
-        { enableHighAccuracy: true, timeout: 4000 }
-      );
+      const finishFix = (pos: GeolocationPosition) => {
+        const accuracy = typeof pos.coords.accuracy === 'number' ? pos.coords.accuracy : 9999;
+        const raw: LatLng = {
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+        };
+        if (accuracy > 1500) {
+          const approxKm = Math.max(1, Math.round(accuracy / 1000));
+          setCoarseLocationNotice(
+            `Approximate browser location (~${approxKm} km off). Search your exact pickup or adjust pin.`
+          );
+          if (hasSavedPinRef.current) {
+            mapRef.current?.flyTo({
+              center: [userCoords.lng, userCoords.lat],
+              zoom: 15.6,
+              duration: 500,
+            });
+            setIsLocating(false);
+            return;
+          }
+        } else {
+          setCoarseLocationNotice(null);
+        }
+
+        const safeTarget = isWithinNigeriaBounds(raw)
+          ? raw
+          : isWithinNigeriaBounds(userCoords)
+          ? userCoords
+          : DEFAULT_LAGOS_COORDS;
+        void applyExactPinpoint(raw, true);
+        mapRef.current?.flyTo({
+          center: [safeTarget.lng, safeTarget.lat],
+          zoom: 15.6,
+          duration: 500,
+        });
+        setIsLocating(false);
+      };
+
+      if (typeof navigator.geolocation.watchPosition === 'function') {
+        let bestPos: GeolocationPosition | null = null;
+        let settled = false;
+        const watchId = navigator.geolocation.watchPosition(
+          (pos) => {
+            if (
+              !bestPos ||
+              (typeof pos.coords.accuracy === 'number' &&
+                pos.coords.accuracy < (bestPos.coords.accuracy || 999999))
+            ) {
+              bestPos = pos;
+            }
+            if ((pos.coords.accuracy || 9999) <= 100 && !settled) {
+              settled = true;
+              navigator.geolocation.clearWatch?.(watchId);
+              clearTimeout(watchTimeout);
+              finishFix(bestPos);
+            }
+          },
+          () => {
+            if (!settled) {
+              settled = true;
+              navigator.geolocation.clearWatch?.(watchId);
+              clearTimeout(watchTimeout);
+              if (bestPos) {
+                finishFix(bestPos);
+              } else {
+                mapRef.current?.flyTo({
+                  center: [userCoords.lng, userCoords.lat],
+                  zoom: 15.4,
+                  duration: 500,
+                });
+                setIsLocating(false);
+              }
+            }
+          },
+          { enableHighAccuracy: true, timeout: 6000, maximumAge: 0 }
+        );
+        const watchTimeout = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          navigator.geolocation.clearWatch?.(watchId);
+          if (bestPos) {
+            finishFix(bestPos);
+          } else {
+            setIsLocating(false);
+          }
+        }, 4000);
+      } else {
+        navigator.geolocation.getCurrentPosition(
+          finishFix,
+          () => {
+            mapRef.current?.flyTo({
+              center: [userCoords.lng, userCoords.lat],
+              zoom: 15.4,
+              duration: 500,
+            });
+            setIsLocating(false);
+          },
+          { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
+        );
+      }
     } else {
       mapRef.current?.flyTo({
         center: [userCoords.lng, userCoords.lat],
@@ -625,10 +760,31 @@ export function MobileCustomerMap({
       {/* Notice when desktop/VPN IP geolocation resolves outside Nigeria (e.g. Cape Town) */}
       {outsideNigeriaNotice && (
         <div
+          role="status"
           data-testid="outside-nigeria-gps-notice"
           className="absolute top-3.5 left-3.5 right-3.5 max-w-xs z-20 rounded-xl bg-[#18181B]/90 text-white px-3 py-1.5 text-[11px] font-medium shadow-md"
         >
           {outsideNigeriaNotice}
+        </div>
+      )}
+
+      {/* Coarse IP/tower location accuracy warning + 1-tap Set pickup action */}
+      {!outsideNigeriaNotice && coarseLocationNotice && !isAdjustingPin && (
+        <div
+          role="status"
+          data-testid="coarse-location-warning"
+          className="absolute top-3.5 left-3.5 right-3.5 max-w-sm z-20 rounded-2xl bg-[#18181B]/95 text-white px-3 py-2 text-[11px] font-medium shadow-lg flex items-center justify-between gap-2"
+        >
+          <span className="leading-snug">{coarseLocationNotice}</span>
+          {onRequestPickupSearch && (
+            <button
+              type="button"
+              onClick={onRequestPickupSearch}
+              className="px-2.5 py-1 rounded-full bg-[#FF5722] hover:bg-[#E64A19] text-white text-[11px] font-bold shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white cursor-pointer"
+            >
+              Set pickup
+            </button>
+          )}
         </div>
       )}
 
@@ -674,8 +830,11 @@ export function MobileCustomerMap({
               <button
                 type="button"
                 data-testid="confirm-pickup-pin-btn"
-                onClick={() => onConfirmAdjustedPin?.(userCoords)}
-                className="px-3 py-2 rounded-xl bg-[#FF5722] text-white text-[11px] font-extrabold shadow-sm"
+                onClick={() => {
+                  void applyExactPinpoint(userCoords, true);
+                  onConfirmAdjustedPin?.(userCoords);
+                }}
+                className="px-3 py-2 min-h-[40px] rounded-xl bg-[#FF5722] text-white text-[11px] font-extrabold shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#18181B]"
               >
                 Confirm Pickup Pin
               </button>
@@ -769,7 +928,7 @@ export function MobileCustomerMap({
             aria-label="Switch map style"
             aria-expanded={isSwitcherOpen}
             data-testid="map-switcher-button"
-            className={`w-11 h-11 rounded-full shadow-[0_4px_14px_rgba(0,0,0,0.14)] border flex items-center justify-center active:scale-95 transition ${
+            className={`w-11 h-11 min-w-[44px] min-h-[44px] rounded-full shadow-[0_4px_14px_rgba(0,0,0,0.14)] border flex items-center justify-center active:scale-95 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722] ${
               isSwitcherOpen
                 ? 'bg-[#18181B] text-white border-[#18181B]'
                 : 'bg-white text-[#18181B] border-zinc-100 hover:border-[#FF5722]'
@@ -784,7 +943,7 @@ export function MobileCustomerMap({
           type="button"
           onClick={handleRecenter}
           aria-label="Center map on my location"
-          className="w-11 h-11 rounded-full bg-white text-[#18181B] shadow-[0_4px_14px_rgba(0,0,0,0.12)] border border-zinc-100 flex items-center justify-center active:scale-95 transition"
+          className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-white text-[#18181B] shadow-[0_4px_14px_rgba(0,0,0,0.12)] border border-zinc-100 flex items-center justify-center active:scale-95 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722]"
         >
           <Crosshair className={`w-5 h-5 stroke-[2.2] ${isLocating ? 'animate-spin text-[#FF5722]' : 'text-[#18181B]'}`} />
         </button>

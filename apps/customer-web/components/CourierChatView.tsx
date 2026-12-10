@@ -6,6 +6,7 @@ import { io, Socket } from 'socket.io-client';
 import { SOCKET_EVENTS, getOrderRoom } from '@logistics/shared-types';
 import { useTheme } from './ThemeProvider';
 import { isUnitTestEnv, isFetchMocked, getStoredAuth, resolveApiOrigin } from '../lib/runtime';
+import { navigateBackOrHome } from '../lib/navigation';
 import {
   Zap,
   ArrowLeft,
@@ -267,7 +268,7 @@ export function CourierChatView({
     if (onBackClick) {
       onBackClick();
     } else {
-      router.push('/deliveries');
+      navigateBackOrHome(router, '/deliveries');
     }
   };
 

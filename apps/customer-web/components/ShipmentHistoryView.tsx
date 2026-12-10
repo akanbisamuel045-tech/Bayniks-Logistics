@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { formatNaira } from '@logistics/shared-types';
 import { useTheme } from './ThemeProvider';
 import { isUnitTestEnv, isFetchMocked, getStoredAuth } from '../lib/runtime';
+import { navigateBackOrHome } from '../lib/navigation';
 import {
   ArrowLeft,
   Search,
@@ -295,7 +296,7 @@ export function ShipmentHistoryView({
     if (onBackClick) {
       onBackClick();
     } else {
-      router.push('/');
+      navigateBackOrHome(router);
     }
   };
 

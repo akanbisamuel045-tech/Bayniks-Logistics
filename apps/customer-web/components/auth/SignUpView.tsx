@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { evaluatePasswordStrength, normalizeNigerianPhone } from './auth-utils';
 import { isFetchMocked, isUnitTestEnv } from '../../lib/runtime';
+import { navigateBackOrHome } from '../../lib/navigation';
 import { User, Briefcase, AlertCircle, Smartphone, Mail } from 'lucide-react';
 
 export interface SignUpViewProps {
@@ -33,7 +34,7 @@ export function SignUpView({ onProceedToOtp, onSignInClick, onBackClick }: SignU
     if (onBackClick) {
       onBackClick();
     } else {
-      router.push('/onboarding');
+      navigateBackOrHome(router, '/onboarding');
     }
   };
 

@@ -4,6 +4,7 @@ import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useTheme } from './ThemeProvider';
 import { isUnitTestEnv, isFetchMocked, getStoredAuth } from '../lib/runtime';
+import { navigateBackOrHome } from '../lib/navigation';
 import {
   MessageSquare,
   Search,
@@ -337,7 +338,7 @@ export function SupportDeskView({
       <header className="px-5 py-3.5 border-b border-neutral-200/90 bg-white sticky top-0 z-20 shadow-2xs flex items-center justify-between shrink-0">
         <button
           type="button"
-          onClick={onBackClick || (() => router.push('/'))}
+          onClick={onBackClick || (() => navigateBackOrHome(router))}
           aria-label="Back to dashboard"
           className="w-10 h-10 rounded-full flex items-center justify-center transition active:scale-95 bg-neutral-100 text-neutral-800 hover:bg-neutral-200 cursor-pointer"
         >

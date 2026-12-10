@@ -6,6 +6,7 @@ import { useTheme } from '../ThemeProvider';
 import { ThemeToggle } from '../ThemeToggle';
 import { normalizeNigerianPhone } from './auth-utils';
 import { getStoredAuth, isFetchMocked, isUnitTestEnv, saveStoredAuth } from '../../lib/runtime';
+import { navigateBackOrHome } from '../../lib/navigation';
 import { Zap, Eye, EyeOff, User, ArrowLeft } from 'lucide-react';
 
 export interface SignInViewProps {
@@ -37,7 +38,7 @@ export function SignInView({ onSuccess, onRegisterClick, onBackClick }: SignInVi
     if (onBackClick) {
       onBackClick();
     } else {
-      router.push('/onboarding');
+      navigateBackOrHome(router, '/onboarding');
     }
   };
 

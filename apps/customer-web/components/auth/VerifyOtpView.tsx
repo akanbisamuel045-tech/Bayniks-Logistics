@@ -4,6 +4,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { formatNigerianPhoneDisplay, normalizeNigerianPhone } from './auth-utils';
 import { isFetchMocked, isUnitTestEnv, saveStoredAuth } from '../../lib/runtime';
+import { navigateBackOrHome } from '../../lib/navigation';
 import { Zap, ArrowLeft, Smartphone, Mail } from 'lucide-react';
 
 export interface VerifyOtpViewProps {
@@ -198,7 +199,7 @@ export function VerifyOtpView({ initialPhone, initialEmail, onSuccess, onBackCli
     if (onBackClick) {
       onBackClick();
     } else {
-      router.push('/auth/signup');
+      navigateBackOrHome(router, '/auth/signup');
     }
   };
 

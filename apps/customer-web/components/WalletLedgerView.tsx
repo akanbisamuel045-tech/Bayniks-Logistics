@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { formatNaira } from '@logistics/shared-types';
 import { isUnitTestEnv, isFetchMocked, getStoredAuth } from '../lib/runtime';
 import { WalletPayoutCard } from './payout/WalletPayoutCard';
+import { navigateBackOrHome } from '../lib/navigation';
 import {
   Zap,
   FileText,
@@ -326,7 +327,7 @@ export function WalletLedgerView({
     if (onBackClick) {
       onBackClick();
     } else {
-      router.push('/');
+      navigateBackOrHome(router);
     }
   };
 

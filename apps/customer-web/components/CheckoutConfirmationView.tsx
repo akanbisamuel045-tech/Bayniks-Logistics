@@ -7,6 +7,7 @@ import { useTheme } from './ThemeProvider';
 import { ThemeToggle } from './ThemeToggle';
 import { NewShipmentData } from './NewShipmentForm';
 import { isUnitTestEnv, getStoredAuth } from '../lib/runtime';
+import { navigateBackOrHome } from '../lib/navigation';
 import {
   ArrowLeft,
   AlertTriangle,
@@ -154,7 +155,7 @@ export function CheckoutConfirmationView({
     if (onBackClick) {
       onBackClick();
     } else {
-      router.push('/');
+      navigateBackOrHome(router);
     }
   };
 

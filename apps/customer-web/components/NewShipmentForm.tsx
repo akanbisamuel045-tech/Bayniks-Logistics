@@ -8,6 +8,7 @@ import { ThemeToggle } from './ThemeToggle';
 import { normalizeNigerianPhone } from './auth/auth-utils';
 import { isUnitTestEnv, getStoredAuth } from '../lib/runtime';
 import { matchCuratedPlaces, searchCustomerLocations } from '../lib/locationSearch';
+import { navigateBackOrHome } from '../lib/navigation';
 import {
   ArrowLeft,
   Bike,
@@ -307,7 +308,7 @@ export function NewShipmentForm({
     if (onBackClick) {
       onBackClick();
     } else {
-      router.push('/');
+      navigateBackOrHome(router);
     }
   };
 

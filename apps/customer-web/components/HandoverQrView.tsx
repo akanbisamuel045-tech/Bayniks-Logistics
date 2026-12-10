@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { isUnitTestEnv, isFetchMocked, getStoredAuth } from '../lib/runtime';
+import { navigateBackOrHome } from '../lib/navigation';
 import {
   Camera,
   QrCode,
@@ -187,7 +188,7 @@ export function HandoverQrView({
     if (onClose) {
       onClose();
     } else {
-      router.push('/');
+      navigateBackOrHome(router);
     }
   };
 

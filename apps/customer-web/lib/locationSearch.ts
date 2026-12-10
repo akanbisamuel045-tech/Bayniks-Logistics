@@ -9,6 +9,43 @@ export interface CuratedNigeriaPlace extends PlacePrediction {
 
 export const CURATED_NIGERIA_PLACES: CuratedNigeriaPlace[] = [
   {
+    placeId: 'ng_ta_lagbaja_cantonment',
+    mainText: 'TA Lagbaja Military Cantonment (Ikeja Cantonment)',
+    secondaryText: 'Mobolaji Bank Anthony Way, Maryland / Ikeja, Lagos',
+    description:
+      'TA Lagbaja Military Cantonment (Ikeja Military Cantonment), Mobolaji Bank Anthony Way, Maryland, Ikeja, Lagos',
+    lat: 6.5785,
+    lng: 3.3568,
+    category: 'landmark',
+  },
+  {
+    placeId: 'ng_ikeja_gra',
+    mainText: 'Ikeja GRA (Isaac John Street)',
+    secondaryText: 'Government Reserved Area, Ikeja, Lagos',
+    description: 'Ikeja GRA, Isaac John Street, Ikeja, Lagos',
+    lat: 6.5831,
+    lng: 3.3526,
+    category: 'district',
+  },
+  {
+    placeId: 'ng_alausa_secretariat',
+    mainText: 'Alausa Secretariat, Ikeja',
+    secondaryText: 'Obafemi Awolowo Way, Alausa, Ikeja, Lagos',
+    description: 'Lagos State Secretariat, Alausa, Ikeja, Lagos',
+    lat: 6.6143,
+    lng: 3.3581,
+    category: 'landmark',
+  },
+  {
+    placeId: 'ng_opebi_ikeja',
+    mainText: 'Opebi Road, Ikeja',
+    secondaryText: 'Opebi / Allen Roundabout, Ikeja, Lagos',
+    description: 'Opebi Road, Ikeja, Lagos',
+    lat: 6.5967,
+    lng: 3.3578,
+    category: 'district',
+  },
+  {
     placeId: 'ng_mma_t2',
     mainText: 'Terminal 2 Lagos Murtala Muhammed Airport',
     secondaryText: 'Airport Road, Ikeja, Lagos',
@@ -399,6 +436,132 @@ export interface ResolvedPinAddress {
   address: string;
   landmark: string;
   location: LatLng;
+}
+
+export const SAVED_PICKUP_STORAGE_KEY = 'bayniks_customer_pickup_pin';
+export const RECENT_SEARCHES_STORAGE_KEY = 'bayniks_customer_recent_searches';
+export const MAX_RECENT_SEARCHES = 6;
+
+export interface RecentSearchItem {
+  id: string;
+  mainText: string;
+  secondaryText: string;
+  location?: LatLng;
+  timestamp: number;
+}
+
+export function loadSavedPickupPin(): ResolvedPinAddress | null {
+  if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(SAVED_PICKUP_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ResolvedPinAddress>;
+    if (
+      parsed &&
+      typeof parsed.address === 'string' &&
+      parsed.address.trim() &&
+      parsed.location &&
+      isWithinNigeriaBounds(parsed.location)
+    ) {
+      return {
+        address: parsed.address,
+        landmark: typeof parsed.landmark === 'string' ? parsed.landmark : parsed.address,
+        location: {
+          lat: Number(parsed.location.lat),
+          lng: Number(parsed.location.lng),
+        },
+      };
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return null;
+}
+
+export function saveCustomerPickupPin(pin: ResolvedPinAddress): void {
+  if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') return;
+  if (!isWithinNigeriaBounds(pin.location)) return;
+  try {
+    window.localStorage.setItem(SAVED_PICKUP_STORAGE_KEY, JSON.stringify(pin));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+export function loadRecentSearches(): RecentSearchItem[] {
+  if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(RECENT_SEARCHES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is RecentSearchItem =>
+          Boolean(item) &&
+          typeof item.id === 'string' &&
+          typeof item.mainText === 'string' &&
+          item.mainText.trim().length > 0
+      )
+      .slice(0, MAX_RECENT_SEARCHES);
+  } catch {
+    return [];
+  }
+}
+
+export function saveRecentSearch(
+  entry: Omit<RecentSearchItem, 'id' | 'timestamp'>
+): RecentSearchItem[] {
+  const mainText = entry.mainText.trim();
+  if (!mainText) return loadRecentSearches();
+  const secondaryText = (entry.secondaryText || '').trim();
+  const dedupeKey = normalizeSearchText(`${mainText} ${secondaryText}`);
+
+  const existing = loadRecentSearches().filter(
+    (item) => normalizeSearchText(`${item.mainText} ${item.secondaryText}`) !== dedupeKey
+  );
+
+  const nextItem: RecentSearchItem = {
+    id: `recent_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    mainText,
+    secondaryText,
+    location: entry.location,
+    timestamp: Date.now(),
+  };
+
+  const updated = [nextItem, ...existing].slice(0, MAX_RECENT_SEARCHES);
+  if (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
+    try {
+      window.localStorage.setItem(RECENT_SEARCHES_STORAGE_KEY, JSON.stringify(updated));
+    } catch {
+      // Ignore quota errors
+    }
+  }
+  return updated;
+}
+
+export function removeRecentSearch(id: string): RecentSearchItem[] {
+  const updated = loadRecentSearches().filter((item) => item.id !== id);
+  if (typeof window !== 'undefined' && typeof window.localStorage === 'undefined') {
+    return updated;
+  }
+  if (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
+    try {
+      window.localStorage.setItem(RECENT_SEARCHES_STORAGE_KEY, JSON.stringify(updated));
+    } catch {
+      // Ignore storage errors
+    }
+  }
+  return updated;
+}
+
+export function clearRecentSearches(): void {
+  if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') return;
+  try {
+    window.localStorage.removeItem(RECENT_SEARCHES_STORAGE_KEY);
+  } catch {
+    // Ignore
+  }
 }
 
 export const DEFAULT_LAGOS_COORDS: LatLng = { lat: 6.5933, lng: 3.3421 };

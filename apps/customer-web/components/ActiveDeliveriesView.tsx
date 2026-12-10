@@ -6,6 +6,7 @@ import { io, Socket } from 'socket.io-client';
 import { LatLng, SOCKET_EVENTS } from '@logistics/shared-types';
 import { isUnitTestEnv, isFetchMocked, getStoredAuth, resolveApiOrigin } from '../lib/runtime';
 import { CancelDeliveryModal, isOrderCancellableByCustomer } from './CancelDeliveryModal';
+import { navigateBackOrHome } from '../lib/navigation';
 import {
   Zap,
   ArrowLeft,
@@ -259,7 +260,7 @@ export function ActiveDeliveriesView({
     if (onBackClick) {
       onBackClick();
     } else {
-      router.push('/');
+      navigateBackOrHome(router);
     }
   };
 

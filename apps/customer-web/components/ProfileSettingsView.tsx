@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { formatNaira } from '@logistics/shared-types';
 import { useTheme } from './ThemeProvider';
 import { isUnitTestEnv, isFetchMocked, getStoredAuth, logoutCustomerSession } from '../lib/runtime';
+import { navigateBackOrHome } from '../lib/navigation';
 import {
   ArrowLeft,
   Settings,
@@ -327,8 +328,8 @@ export function ProfileSettingsView({
           <header className="flex items-center justify-between pb-3 border-b border-neutral-200/90 shrink-0">
             <button
               type="button"
-              onClick={onBackClick || (() => router.push('/'))}
-              aria-label="Back to dashboard"
+              onClick={onBackClick || (() => navigateBackOrHome(router))}
+              aria-label="Back to previous page"
               className="w-10 h-10 rounded-full flex items-center justify-center transition active:scale-90 bg-white text-neutral-800 hover:bg-neutral-100 border border-neutral-200 shadow-2xs cursor-pointer"
             >
               <ArrowLeft className="w-5 h-5 text-neutral-900" />

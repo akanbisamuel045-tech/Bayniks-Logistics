@@ -4,6 +4,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeft } from 'lucide-react';
 import { isUnitTestEnv, saveStoredAuth } from '../../lib/runtime';
+import { navigateBackOrHome } from '../../lib/navigation';
 
 export interface MobileVerifyOtpViewProps {
   initialPhone?: string;
@@ -207,8 +208,8 @@ export function MobileVerifyOtpView({
       <header className="pt-1 pb-4">
         <button
           type="button"
-          onClick={() => (onBackClick ? onBackClick() : router.push('/auth/signin'))}
-          aria-label="Back to sign in"
+          onClick={() => (onBackClick ? onBackClick() : navigateBackOrHome(router, '/auth/signin'))}
+          aria-label="Back to previous page"
           className="p-1.5 -ml-1.5 text-[#18181B] hover:bg-zinc-100 rounded-full transition"
         >
           <ArrowLeft className="w-6 h-6 stroke-[2]" />

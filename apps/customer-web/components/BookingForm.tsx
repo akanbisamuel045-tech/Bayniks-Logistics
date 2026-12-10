@@ -9,6 +9,9 @@ import {
   reverseGeocodeCoordinates,
   isWithinNigeriaBounds,
   DEFAULT_LAGOS_COORDS,
+  loadSavedPickupPin,
+  saveCustomerPickupPin,
+  saveRecentSearch,
 } from '../lib/locationSearch';
 import {
   VehicleType,
@@ -215,9 +218,18 @@ export function BookingForm({
     initialPickup?.location.lng,
   ]);
 
-  // Acquire live GPS exact pinpoint automatically if BookingForm opens without pre-resolved address
+  // Acquire live GPS exact pinpoint automatically if BookingForm opens without pre-resolved address or saved pin
   useEffect(() => {
     if (isTest || initialPickup?.address || hasEditedPickupRef.current) return;
+    const saved = loadSavedPickupPin();
+    if (saved) {
+      hasEditedPickupRef.current = true;
+      setPickupLocation(saved.location);
+      setPickupAddress(saved.address);
+      setPickupLandmark(saved.landmark);
+      setIsUsingExactPin(true);
+      return;
+    }
     if (typeof navigator === 'undefined' || !navigator.geolocation) return;
 
     let cancelled = false;
@@ -225,6 +237,11 @@ export function BookingForm({
     navigator.geolocation.getCurrentPosition(
       async (pos) => {
         if (cancelled || hasEditedPickupRef.current) {
+          setIsLocatingPickup(false);
+          return;
+        }
+        const accuracy = typeof pos.coords.accuracy === 'number' ? pos.coords.accuracy : 9999;
+        if (accuracy > 1500) {
           setIsLocatingPickup(false);
           return;
         }
@@ -246,7 +263,7 @@ export function BookingForm({
       () => {
         if (!cancelled) setIsLocatingPickup(false);
       },
-      { enableHighAccuracy: true, timeout: 5000, maximumAge: 60000 }
+      { enableHighAccuracy: true, timeout: 5000, maximumAge: 0 }
     );
 
     return () => {
@@ -262,6 +279,7 @@ export function BookingForm({
       const resolved = await reverseGeocodeCoordinates(coords);
       setPickupAddress(resolved.address);
       setPickupLandmark(resolved.landmark);
+      saveCustomerPickupPin(resolved);
       setIsLocatingPickup(false);
     };
 
@@ -360,8 +378,18 @@ export function BookingForm({
       setPickupAddress(prediction.mainText);
       setPickupLandmark(prediction.secondaryText || '');
       setPickupLocation(location);
+      saveCustomerPickupPin({
+        address: prediction.mainText,
+        landmark: prediction.secondaryText || prediction.mainText,
+        location,
+      });
     } else if (activeSearchField?.startsWith('stop-')) {
       const stopId = activeSearchField.replace('stop-', '');
+      saveRecentSearch({
+        mainText: prediction.mainText,
+        secondaryText: prediction.secondaryText || '',
+        location,
+      });
       setStops((prev) =>
         prev.map((s) =>
           s.id === stopId
