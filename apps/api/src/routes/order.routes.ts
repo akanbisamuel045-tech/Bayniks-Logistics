@@ -9,6 +9,7 @@ import {
   PaymentStatus,
 } from '@logistics/shared-types';
 import { Order, User, RiderProfile } from '../models';
+import { getRedisClient } from '../config/redis';
 import { requireAuth, requireVerified, requireRoles } from '../middleware/auth.middleware';
 import { getPricingService } from '../services/pricing.service';
 import { telemetryService } from '../services/telemetry.service';
@@ -285,20 +286,107 @@ orderRouter.get(
         }
       }
 
+      // Query anonymized available bikes within a 5km radius around pickup location (Redis GEO fast path + Mongo fallback)
+      const pickupLoc = fromGeoJsonPoint(order.pickup.location as any);
+      const excludeRiderId = order.riderId ? order.riderId.toString() : '';
+      const nearbyBikes: Array<{
+        id: string;
+        lat: number;
+        lng: number;
+        distanceKm?: number;
+        vehicleType?: 'bike' | 'van' | 'truck';
+      }> = [];
+
+      try {
+        const redis = getRedisClient();
+        if (typeof (redis as any).geosearch === 'function') {
+          const geoResults = (await (redis as any).geosearch(
+            'riders:available:locations',
+            'FROMLONLAT',
+            pickupLoc.lng,
+            pickupLoc.lat,
+            'BYRADIUS',
+            5,
+            'km',
+            'ASC',
+            'COUNT',
+            15,
+            'WITHCOORD',
+            'WITHDIST'
+          )) as Array<[string, string, [string, string]]>;
+
+          if (Array.isArray(geoResults)) {
+            for (const entry of geoResults) {
+              const memberId = String(entry[0] || '');
+              if (!memberId || memberId === excludeRiderId) continue;
+              const distKm = Number(entry[1]);
+              const coords = entry[2];
+              const lngNum = Number(coords?.[0]);
+              const latNum = Number(coords?.[1]);
+              if (Number.isFinite(latNum) && Number.isFinite(lngNum)) {
+                nearbyBikes.push({
+                  id: memberId,
+                  lat: latNum,
+                  lng: lngNum,
+                  ...(Number.isFinite(distKm) ? { distanceKm: Number(distKm.toFixed(2)) } : {}),
+                  vehicleType: 'bike',
+                });
+              }
+            }
+          }
+        }
+      } catch {
+        // Fallback to Mongo geospatial query below
+      }
+
+      if (nearbyBikes.length === 0) {
+        try {
+          const dbRiders = await RiderProfile.find({
+            status: 'available',
+            kycStatus: 'approved',
+            lastLocation: {
+              $nearSphere: {
+                $geometry: toGeoJsonPoint(pickupLoc),
+                $maxDistance: 5000,
+              },
+            },
+          })
+            .limit(15)
+            .select('userId vehicleType lastLocation')
+            .lean();
+
+          for (const rp of dbRiders) {
+            const uid = rp.userId?.toString() || '';
+            if (!uid || uid === excludeRiderId || !rp.lastLocation) continue;
+            const loc = fromGeoJsonPoint(rp.lastLocation as any);
+            nearbyBikes.push({
+              id: uid,
+              lat: loc.lat,
+              lng: loc.lng,
+              vehicleType: (rp.vehicleType as any) || 'bike',
+            });
+          }
+        } catch {
+          // Non-fatal if 2dsphere index unavailable
+        }
+      }
+
       // Sanitize: Redact pickupPin and deliveryPins
       const sanitizedTracking = {
         trackingCode: order.trackingCode,
         status: order.status,
         vehicleType: order.vehicleType,
+        paymentMethod: order.paymentMethod,
         estimatedDistanceKm: order.estimatedDistanceKm,
         totalFareKobo: order.totalFareKobo,
         riderId: order.riderId ? order.riderId.toString() : undefined,
         assignedRider,
         liveTelemetry,
+        nearbyBikes,
         pickup: {
           address: order.pickup.address,
           landmark: order.pickup.landmark,
-          location: fromGeoJsonPoint(order.pickup.location as any),
+          location: pickupLoc,
           contactName: order.pickup.contactName,
         },
         stops: order.stops.map((s: any) => ({

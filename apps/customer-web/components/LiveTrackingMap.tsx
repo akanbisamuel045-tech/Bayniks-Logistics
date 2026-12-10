@@ -1,9 +1,13 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Crosshair, Play, Pause } from 'lucide-react';
+import * as maplibregl from 'maplibre-gl';
+import 'maplibre-gl/dist/maplibre-gl.css';
+import type { StyleSpecification } from 'maplibre-gl';
+import { Crosshair } from 'lucide-react';
 import {
   LatLng,
+  NearbyBikeItem,
   decodeGooglePolyline,
   lerpLatLng,
   lerpBearingShortestArc,
@@ -35,10 +39,145 @@ export interface LiveTrackingMapProps {
   }>;
   encodedPolyline?: string;
   riderTelemetry?: LiveTelemetryPoint | null;
+  nearbyBikes?: NearbyBikeItem[];
+  pickupEtaMinutes?: number | null;
+  deliveryEtaLabel?: string | null;
   status: OrderStatus;
   className?: string;
   onSimulateClick?: () => void;
   isSimulating?: boolean;
+}
+
+const OPENFREEMAP_POSITRON_STYLE_URL = 'https://tiles.openfreemap.org/styles/positron';
+
+const OSM_FALLBACK_STYLE: StyleSpecification = {
+  version: 8,
+  sources: {
+    'osm-tiles': {
+      type: 'raster',
+      tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
+      tileSize: 256,
+      attribution: '© OpenStreetMap contributors',
+    },
+  },
+  layers: [
+    {
+      id: 'osm-tiles-layer',
+      type: 'raster',
+      source: 'osm-tiles',
+      minzoom: 0,
+      maxzoom: 19,
+      paint: {
+        'raster-saturation': -0.25,
+        'raster-brightness-min': 0.06,
+      },
+    },
+  ],
+};
+
+function hasWebGLSupport(): boolean {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return false;
+  if (typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent || '')) {
+    return false;
+  }
+  try {
+    const canvas = document.createElement('canvas');
+    return Boolean(canvas.getContext('webgl2') || canvas.getContext('webgl'));
+  } catch {
+    return false;
+  }
+}
+
+/** Builds a geodesic GeoJSON polygon approximating a circle of `radiusKm` around `center`. */
+function buildRadiusPolygon(center: LatLng, radiusKm: number, steps = 64): number[][] {
+  const coords: number[][] = [];
+  const earthRadiusKm = 6371;
+  const latRad = (center.lat * Math.PI) / 180;
+  const lngRad = (center.lng * Math.PI) / 180;
+  const angularDist = radiusKm / earthRadiusKm;
+
+  for (let i = 0; i <= steps; i++) {
+    const bearing = (2 * Math.PI * i) / steps;
+    const sinLat =
+      Math.sin(latRad) * Math.cos(angularDist) +
+      Math.cos(latRad) * Math.sin(angularDist) * Math.cos(bearing);
+    const destLat = Math.asin(sinLat);
+    const destLng =
+      lngRad +
+      Math.atan2(
+        Math.sin(bearing) * Math.sin(angularDist) * Math.cos(latRad),
+        Math.cos(angularDist) - Math.sin(latRad) * sinLat
+      );
+    coords.push([(destLng * 180) / Math.PI, (destLat * 180) / Math.PI]);
+  }
+  return coords;
+}
+
+function createPickupPinElement(etaLabel?: string | null): HTMLElement {
+  const wrap = document.createElement('div');
+  wrap.style.display = 'flex';
+  wrap.style.flexDirection = 'column';
+  wrap.style.alignItems = 'center';
+  wrap.style.pointerEvents = 'none';
+
+  wrap.innerHTML = `
+    <div style="display:flex;align-items:center;gap:6px;transform:translateY(-8px);">
+      <div style="width:22px;height:22px;border-radius:9999px;background:#ffffff;border:3px solid #138653;box-shadow:0 4px 10px rgba(0,0,0,0.18);display:flex;align-items:center;justify-content:center;">
+        <div style="width:8px;height:8px;border-radius:9999px;background:#138653;"></div>
+      </div>
+      <div style="background:#138653;color:#ffffff;padding:4px 9px;border-radius:10px;box-shadow:0 6px 14px rgba(19,134,83,0.28);font-family:system-ui,-apple-system,sans-serif;line-height:1.1;">
+        <div style="font-size:10px;font-weight:700;opacity:0.9;">Pickup</div>
+        ${etaLabel ? `<div style="font-size:12px;font-weight:800;">${etaLabel}</div>` : ''}
+      </div>
+    </div>
+  `;
+  return wrap;
+}
+
+function createDeliveryPinElement(etaLabel?: string | null): HTMLElement {
+  const wrap = document.createElement('div');
+  wrap.style.display = 'flex';
+  wrap.style.alignItems = 'center';
+  wrap.style.gap = '6px';
+  wrap.style.pointerEvents = 'none';
+
+  wrap.innerHTML = `
+    <div style="background:#18181B;color:#ffffff;padding:4px 9px;border-radius:10px;box-shadow:0 6px 14px rgba(0,0,0,0.26);font-family:system-ui,-apple-system,sans-serif;line-height:1.1;">
+      <div style="font-size:10px;font-weight:700;opacity:0.8;">Delivery</div>
+      ${etaLabel ? `<div style="font-size:12px;font-weight:800;">${etaLabel}</div>` : ''}
+    </div>
+    <div style="width:22px;height:22px;border-radius:9999px;background:#ffffff;border:3px solid #18181B;box-shadow:0 4px 10px rgba(0,0,0,0.2);display:flex;align-items:center;justify-content:center;">
+      <div style="width:8px;height:8px;border-radius:9999px;background:#18181B;"></div>
+    </div>
+  `;
+  return wrap;
+}
+
+function createBikeIconElement(isAssignedRider: boolean): HTMLElement {
+  const el = document.createElement('div');
+  el.setAttribute('data-testid', isAssignedRider ? 'assigned-rider-marker' : 'nearby-bike-marker');
+  el.style.width = isAssignedRider ? '38px' : '30px';
+  el.style.height = isAssignedRider ? '38px' : '30px';
+  el.style.borderRadius = '9999px';
+  el.style.background = isAssignedRider ? '#FF5722' : '#ffffff';
+  el.style.border = isAssignedRider ? '2.5px solid #ffffff' : '2px solid #138653';
+  el.style.boxShadow = isAssignedRider
+    ? '0 6px 16px rgba(255,87,34,0.4)'
+    : '0 3px 8px rgba(0,0,0,0.22)';
+  el.style.display = 'flex';
+  el.style.alignItems = 'center';
+  el.style.justifyContent = 'center';
+
+  const strokeColor = isAssignedRider ? '#ffffff' : '#138653';
+  el.innerHTML = `
+    <svg width="${isAssignedRider ? 20 : 16}" height="${isAssignedRider ? 20 : 16}" viewBox="0 0 24 24" fill="none" stroke="${strokeColor}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="18.5" cy="17.5" r="3.5"/>
+      <circle cx="5.5" cy="17.5" r="3.5"/>
+      <circle cx="15" cy="5" r="1"/>
+      <path d="M12 17.5V14l-3-3 4-3 2 3h2"/>
+    </svg>
+  `;
+  return el;
 }
 
 export function LiveTrackingMap({
@@ -46,16 +185,26 @@ export function LiveTrackingMap({
   stops,
   encodedPolyline,
   riderTelemetry,
+  nearbyBikes = [],
+  pickupEtaMinutes,
+  deliveryEtaLabel,
   status,
   className = '',
-  onSimulateClick,
-  isSimulating = false,
 }: LiveTrackingMapProps) {
-  const [activeTooltip, setActiveTooltip] = useState<string | null>(null);
-  const [followRider, setFollowRider] = useState(false);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<maplibregl.Map | null>(null);
+  const pickupMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const dropoffMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const riderMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const nearbyMarkersRef = useRef<maplibregl.Marker[]>([]);
+  const styleFallbackedRef = useRef(false);
 
-  // 1. Decode polyline
-  const routePoints = useMemo(() => {
+  const [followRider, setFollowRider] = useState(false);
+  const [roadRouteCoords, setRoadRouteCoords] = useState<LatLng[]>([]);
+  const [webGlAvailable] = useState<boolean>(() => hasWebGLSupport());
+
+  // 1. Decode backend polyline if rich, else fall back to pickup -> stops
+  const baseRoutePoints = useMemo(() => {
     if (encodedPolyline && encodedPolyline.trim().length > 0) {
       try {
         const pts = decodeGooglePolyline(encodedPolyline);
@@ -67,472 +216,413 @@ export function LiveTrackingMap({
     return [pickup.location, ...stops.map((s) => s.dropoffLocation)];
   }, [encodedPolyline, pickup.location, stops]);
 
-  // 2. Animation state refs for 60fps requestAnimationFrame interpolation
+  // 2. Fetch real road geometry from OSRM when only straight endpoints exist
+  useEffect(() => {
+    if (baseRoutePoints.length >= 4) {
+      setRoadRouteCoords(baseRoutePoints);
+      return;
+    }
+
+    const waypoints = [pickup.location, ...stops.map((s) => s.dropoffLocation)];
+    if (waypoints.length < 2) {
+      setRoadRouteCoords(waypoints);
+      return;
+    }
+
+    const controller = new AbortController();
+    const coordStr = waypoints.map((pt) => `${pt.lng},${pt.lat}`).join(';');
+    fetch(
+      `https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=full&geometries=geojson`,
+      { signal: controller.signal }
+    )
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        const coords = data?.routes?.[0]?.geometry?.coordinates;
+        if (Array.isArray(coords) && coords.length >= 2) {
+          setRoadRouteCoords(
+            coords.map((c: [number, number]) => ({ lat: Number(c[1]), lng: Number(c[0]) }))
+          );
+        } else {
+          setRoadRouteCoords(baseRoutePoints);
+        }
+      })
+      .catch(() => {
+        setRoadRouteCoords(baseRoutePoints);
+      });
+
+    return () => controller.abort();
+  }, [baseRoutePoints, pickup.location, stops]);
+
+  const activeRoutePoints = roadRouteCoords.length >= 2 ? roadRouteCoords : baseRoutePoints;
+
+  // 3. Smooth 60fps interpolation refs for assigned rider marker
   const currentRenderPosRef = useRef<LatLng>(
     riderTelemetry ? { lat: riderTelemetry.lat, lng: riderTelemetry.lng } : pickup.location
   );
   const currentRenderBearingRef = useRef<number>(riderTelemetry?.bearing ?? 0);
-  const currentSpeedRef = useRef<number>(riderTelemetry?.speed ?? 0);
-
-  const prevTelemetryRef = useRef<{
-    pos: LatLng;
-    bearing: number;
-    timestamp: number;
-  }>({
+  const prevTelemetryRef = useRef<{ pos: LatLng; bearing: number }>({
     pos: currentRenderPosRef.current,
     bearing: currentRenderBearingRef.current,
-    timestamp: Date.now(),
   });
-
-  const nextTelemetryRef = useRef<{
-    pos: LatLng;
-    bearing: number;
-    speed: number;
-    timestamp: number;
-  }>({
+  const nextTelemetryRef = useRef<{ pos: LatLng; bearing: number }>({
     pos: currentRenderPosRef.current,
     bearing: currentRenderBearingRef.current,
-    speed: currentSpeedRef.current,
-    timestamp: Date.now(),
   });
+  const animStartRef = useRef<number>(typeof performance !== 'undefined' ? performance.now() : 0);
 
-  // Target transition duration (default 5000ms matching ping interval)
-  const animDurationRef = useRef<number>(5000);
-  const animStartTimeRef = useRef<number>(performance.now());
-
-  // Force React render state on RAF tick
-  const [, setFrameTick] = useState(0);
-
-  // When new telemetry arrives from props, update target and reset lerp window
   useEffect(() => {
     if (!riderTelemetry) return;
-
-    // Shift previous target to start
     prevTelemetryRef.current = {
       pos: currentRenderPosRef.current,
       bearing: currentRenderBearingRef.current,
-      timestamp: Date.now(),
     };
-
     nextTelemetryRef.current = {
       pos: { lat: riderTelemetry.lat, lng: riderTelemetry.lng },
       bearing: riderTelemetry.bearing,
-      speed: riderTelemetry.speed,
-      timestamp: Date.now(),
+    };
+    animStartRef.current = performance.now();
+  }, [riderTelemetry?.lat, riderTelemetry?.lng, riderTelemetry?.bearing]);
+
+  // 4. Initialize real MapLibre GL JS street map
+  useEffect(() => {
+    if (!webGlAvailable || !containerRef.current || mapRef.current) return;
+
+    const map = new maplibregl.Map({
+      container: containerRef.current,
+      style: OPENFREEMAP_POSITRON_STYLE_URL,
+      center: [pickup.location.lng, pickup.location.lat],
+      zoom: 13.2,
+      attributionControl: false,
+    });
+    mapRef.current = map;
+
+    map.on('error', () => {
+      if (!styleFallbackedRef.current) {
+        styleFallbackedRef.current = true;
+        try {
+          map.setStyle(OSM_FALLBACK_STYLE);
+        } catch {
+          // Ignore
+        }
+      }
+    });
+
+    const syncLayers = () => {
+      if (!map.isStyleLoaded()) return;
+
+      const radiusRing = buildRadiusPolygon(pickup.location, 5);
+      const radiusGeoJson: GeoJSON.FeatureCollection = {
+        type: 'FeatureCollection',
+        features: [
+          {
+            type: 'Feature',
+            properties: {},
+            geometry: {
+              type: 'Polygon',
+              coordinates: [radiusRing],
+            },
+          },
+        ],
+      };
+
+      const routeGeoJson: GeoJSON.FeatureCollection = {
+        type: 'FeatureCollection',
+        features:
+          activeRoutePoints.length >= 2
+            ? [
+                {
+                  type: 'Feature',
+                  properties: {},
+                  geometry: {
+                    type: 'LineString',
+                    coordinates: activeRoutePoints.map((pt) => [pt.lng, pt.lat]),
+                  },
+                },
+              ]
+            : [],
+      };
+
+      const radiusSrc = map.getSource('pickup-radius-5km') as maplibregl.GeoJSONSource | undefined;
+      if (radiusSrc) {
+        radiusSrc.setData(radiusGeoJson);
+      } else {
+        map.addSource('pickup-radius-5km', { type: 'geojson', data: radiusGeoJson });
+        map.addLayer({
+          id: 'pickup-radius-5km-fill',
+          type: 'fill',
+          source: 'pickup-radius-5km',
+          paint: {
+            'fill-color': '#138653',
+            'fill-opacity': 0.05,
+          },
+        });
+        map.addLayer({
+          id: 'pickup-radius-5km-line',
+          type: 'line',
+          source: 'pickup-radius-5km',
+          paint: {
+            'line-color': '#138653',
+            'line-width': 1.5,
+            'line-opacity': 0.35,
+            'line-dasharray': [4, 3],
+          },
+        });
+      }
+
+      const routeSrc = map.getSource('delivery-route') as maplibregl.GeoJSONSource | undefined;
+      if (routeSrc) {
+        routeSrc.setData(routeGeoJson);
+      } else {
+        map.addSource('delivery-route', { type: 'geojson', data: routeGeoJson });
+        map.addLayer({
+          id: 'delivery-route-line',
+          type: 'line',
+          source: 'delivery-route',
+          layout: {
+            'line-join': 'round',
+            'line-cap': 'round',
+          },
+          paint: {
+            'line-color': '#0F6B43',
+            'line-width': 4.5,
+            'line-opacity': 0.92,
+          },
+        });
+      }
     };
 
-    animStartTimeRef.current = performance.now();
-    animDurationRef.current = 5000; // 5s interval
-  }, [riderTelemetry?.lat, riderTelemetry?.lng, riderTelemetry?.bearing, riderTelemetry?.speed]);
+    map.on('styledata', syncLayers);
+    map.on('load', () => {
+      syncLayers();
+      fitMapToBounds(map);
+    });
 
-  // 3. 60fps requestAnimationFrame render loop
+    return () => {
+      pickupMarkerRef.current?.remove();
+      dropoffMarkerRef.current?.remove();
+      riderMarkerRef.current?.remove();
+      nearbyMarkersRef.current.forEach((m) => m.remove());
+      nearbyMarkersRef.current = [];
+      map.remove();
+      mapRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [webGlAvailable]);
+
+  // Helper to fit route + pickup + stops cleanly in view
+  const fitMapToBounds = (mapInstance?: maplibregl.Map | null) => {
+    const map = mapInstance || mapRef.current;
+    if (!map) return;
+
+    const bounds = new maplibregl.LngLatBounds();
+    bounds.extend([pickup.location.lng, pickup.location.lat]);
+    stops.forEach((s) => bounds.extend([s.dropoffLocation.lng, s.dropoffLocation.lat]));
+    activeRoutePoints.forEach((pt) => bounds.extend([pt.lng, pt.lat]));
+    nearbyBikes.slice(0, 6).forEach((b) => bounds.extend([b.lng, b.lat]));
+    if (riderTelemetry) {
+      bounds.extend([riderTelemetry.lng, riderTelemetry.lat]);
+    }
+
+    try {
+      map.fitBounds(bounds, {
+        padding: { top: 88, right: 56, bottom: 56, left: 56 },
+        maxZoom: 14.5,
+        duration: 600,
+      });
+    } catch {
+      // Ignore single-point fit failure
+    }
+  };
+
+  // Update GeoJSON route/radius layers whenever route updates
   useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !map.isStyleLoaded()) return;
+
+    const routeSrc = map.getSource('delivery-route') as maplibregl.GeoJSONSource | undefined;
+    if (routeSrc) {
+      routeSrc.setData({
+        type: 'FeatureCollection',
+        features:
+          activeRoutePoints.length >= 2
+            ? [
+                {
+                  type: 'Feature',
+                  properties: {},
+                  geometry: {
+                    type: 'LineString',
+                    coordinates: activeRoutePoints.map((pt) => [pt.lng, pt.lat]),
+                  },
+                },
+              ]
+            : [],
+      });
+    }
+  }, [activeRoutePoints]);
+
+  // 5. Sync Pickup & Dropoff Markers with Image-2 Pill Badges
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    pickupMarkerRef.current?.remove();
+    const pickupEta =
+      typeof pickupEtaMinutes === 'number' && pickupEtaMinutes > 0
+        ? `${pickupEtaMinutes} min`
+        : null;
+    pickupMarkerRef.current = new maplibregl.Marker({
+      element: createPickupPinElement(pickupEta),
+      anchor: 'left',
+    })
+      .setLngLat([pickup.location.lng, pickup.location.lat])
+      .addTo(map);
+
+    dropoffMarkerRef.current?.remove();
+    const activeStop =
+      stops.find((s) => s.status !== 'delivered') || stops[stops.length - 1];
+    if (activeStop) {
+      dropoffMarkerRef.current = new maplibregl.Marker({
+        element: createDeliveryPinElement(deliveryEtaLabel),
+        anchor: 'right',
+      })
+        .setLngLat([activeStop.dropoffLocation.lng, activeStop.dropoffLocation.lat])
+        .addTo(map);
+    }
+
+    fitMapToBounds(map);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pickup.location.lat, pickup.location.lng, stops, pickupEtaMinutes, deliveryEtaLabel]);
+
+  // 6. Sync 5km Nearby Bikes Markers
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    nearbyMarkersRef.current.forEach((m) => m.remove());
+    nearbyMarkersRef.current = nearbyBikes.map((bike) =>
+      new maplibregl.Marker({
+        element: createBikeIconElement(false),
+        anchor: 'center',
+      })
+        .setLngLat([bike.lng, bike.lat])
+        .addTo(map)
+    );
+  }, [nearbyBikes]);
+
+  // 7. Smooth 60fps RAF loop for live assigned rider marker
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !riderTelemetry) {
+      riderMarkerRef.current?.remove();
+      riderMarkerRef.current = null;
+      return;
+    }
+
+    if (!riderMarkerRef.current) {
+      riderMarkerRef.current = new maplibregl.Marker({
+        element: createBikeIconElement(true),
+        anchor: 'center',
+      })
+        .setLngLat([riderTelemetry.lng, riderTelemetry.lat])
+        .addTo(map);
+    }
+
     let animId: number;
-
     const frame = (now: number) => {
-      const elapsed = now - animStartTimeRef.current;
-      const progress = Math.min(1, elapsed / animDurationRef.current);
-
-      // Smooth lerp
+      const progress = Math.min(1, (now - animStartRef.current) / 5000);
       currentRenderPosRef.current = lerpLatLng(
         prevTelemetryRef.current.pos,
         nextTelemetryRef.current.pos,
         progress
       );
-
       currentRenderBearingRef.current = lerpBearingShortestArc(
         prevTelemetryRef.current.bearing,
         nextTelemetryRef.current.bearing,
         progress
       );
 
-      currentSpeedRef.current = nextTelemetryRef.current.speed;
+      riderMarkerRef.current?.setLngLat([
+        currentRenderPosRef.current.lng,
+        currentRenderPosRef.current.lat,
+      ]);
 
-      // Trigger re-render of SVG marker
-      setFrameTick((prev) => (prev + 1) % 1000000);
+      if (followRider && mapRef.current) {
+        mapRef.current.setCenter([
+          currentRenderPosRef.current.lng,
+          currentRenderPosRef.current.lat,
+        ]);
+      }
 
-      animId = requestAnimationFrame(frame);
+      if (progress < 1) {
+        animId = requestAnimationFrame(frame);
+      }
     };
-
     animId = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(animId);
-  }, []);
-
-  // 4. Dynamic Bounding Box calculation
-  const bounds = useMemo(() => {
-    const allCoords: LatLng[] = [...routePoints, currentRenderPosRef.current];
-
-    if (followRider && currentRenderPosRef.current) {
-      // Tighter bounds around the rider
-      const r = currentRenderPosRef.current;
-      const span = 0.035;
-      return {
-        minLat: r.lat - span / 2,
-        maxLat: r.lat + span / 2,
-        minLng: r.lng - span / 2,
-        maxLng: r.lng + span / 2,
-      };
-    }
-
-    let minLat = Infinity;
-    let maxLat = -Infinity;
-    let minLng = Infinity;
-    let maxLng = -Infinity;
-
-    for (const c of allCoords) {
-      if (c.lat < minLat) minLat = c.lat;
-      if (c.lat > maxLat) maxLat = c.lat;
-      if (c.lng < minLng) minLng = c.lng;
-      if (c.lng > maxLng) maxLng = c.lng;
-    }
-
-    const latSpan = Math.max(0.03, (maxLat - minLat) * 1.35);
-    const lngSpan = Math.max(0.03, (maxLng - minLng) * 1.35);
-    const midLat = (minLat + maxLat) / 2;
-    const midLng = (minLng + maxLng) / 2;
-
-    return {
-      minLat: midLat - latSpan / 2,
-      maxLat: midLat + latSpan / 2,
-      minLng: midLng - lngSpan / 2,
-      maxLng: midLng + lngSpan / 2,
-    };
-  }, [routePoints, followRider]);
-
-  // Project (lat, lng) to SVG viewBox (1000 x 800)
-  const project = (coords: LatLng) => {
-    const width = 1000;
-    const height = 800;
-    const padding = 70;
-
-    const xFrac = (coords.lng - bounds.minLng) / (bounds.maxLng - bounds.minLng);
-    const yFrac = 1 - (coords.lat - bounds.minLat) / (bounds.maxLat - bounds.minLat);
-
-    const x = padding + xFrac * (width - 2 * padding);
-    const y = padding + yFrac * (height - 2 * padding);
-
-    return { x, y };
-  };
-
-  const svgPolylinePoints = useMemo(() => {
-    if (routePoints.length < 2) return '';
-    return routePoints
-      .map((pt) => {
-        const { x, y } = project(pt);
-        return `${x.toFixed(1)},${y.toFixed(1)}`;
-      })
-      .join(' ');
-  }, [routePoints, bounds]);
-
-  const currentRiderSvg = project(currentRenderPosRef.current);
-  const currentBearing = currentRenderBearingRef.current;
-  const currentSpeed = currentSpeedRef.current;
-
-  // Active status color
-  const isTripActive = ['rider_assigned', 'arrived_pickup', 'in_transit', 'arrived_dropoff'].includes(
-    status
-  );
+  }, [riderTelemetry, followRider]);
 
   return (
-    <div className={`relative w-full h-full bg-slate-100 overflow-hidden select-none ${className}`}>
-      {/* Map Control Buttons */}
-      <div className="absolute top-4 right-4 z-20 flex flex-col space-y-2">
-        <button
-          onClick={() => setFollowRider(!followRider)}
-          className={`px-3 py-1.5 rounded-lg text-xs font-mono font-medium shadow-sm backdrop-blur-md border transition-all flex items-center space-x-1.5 ${
-            followRider
-              ? 'bg-emerald-600 text-white border-emerald-500 font-bold'
-              : 'bg-white/95 text-slate-700 border-slate-200 hover:bg-slate-50'
-          }`}
-          title="Toggle lock camera onto moving rider"
+    <div
+      data-testid="live-tracking-map"
+      className={`relative w-full h-full bg-[#EEF2F5] overflow-hidden select-none ${className}`}
+    >
+      {webGlAvailable ? (
+        <div ref={containerRef} className="w-full h-full" />
+      ) : (
+        <div
+          data-testid="live-tracking-map-fallback"
+          className="w-full h-full flex flex-col items-center justify-center bg-[#EEF2F5] text-slate-600 text-xs font-mono p-4 text-center"
         >
-          <Crosshair className="w-3.5 h-3.5" />
-          <span>{followRider ? 'Locked on Rider' : 'Recenter Rider'}</span>
-        </button>
-
-        {onSimulateClick && (
-          <button
-            onClick={onSimulateClick}
-            className={`px-3 py-1.5 rounded-lg text-xs font-mono font-medium shadow-sm backdrop-blur-md border transition-all flex items-center space-x-1.5 ${
-              isSimulating
-                ? 'bg-amber-500 text-white border-amber-400 font-bold animate-pulse'
-                : 'bg-white/95 text-amber-700 border-amber-200 hover:bg-amber-50'
-            }`}
-            title="Demonstrate 60fps road interpolation"
-          >
-            {isSimulating ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-            <span>{isSimulating ? 'Pause Sim' : 'Simulate Movement'}</span>
-          </button>
-        )}
-      </div>
-
-      {/* Speedometer Overlay Badge */}
-      {isTripActive && (
-        <div className="absolute bottom-4 left-4 z-20 bg-white/95 backdrop-blur-md border border-slate-200 px-3.5 py-2 rounded-xl shadow-md flex items-center space-x-3">
-          <div className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping" />
-          <div>
-            <div className="text-[10px] uppercase font-mono text-slate-500 font-semibold">Live Telemetry</div>
-            <div className="text-sm font-bold text-slate-900 font-mono">
-              {Math.round(currentSpeed)} <span className="text-xs text-slate-500">km/h</span> •{' '}
-              {Math.round(currentBearing)}°
-            </div>
-          </div>
+          <span>
+            Map Ready • Pickup ({pickup.location.lat.toFixed(4)}, {pickup.location.lng.toFixed(4)})
+          </span>
+          <span className="mt-1 text-[11px] text-emerald-700 font-semibold">
+            {nearbyBikes.length} bike{nearbyBikes.length === 1 ? '' : 's'} within 5km • Status: {status}
+          </span>
         </div>
       )}
 
-      {/* Tactical Cartography SVG */}
-      <svg
-        viewBox="0 0 1000 800"
-        className="w-full h-full"
-        preserveAspectRatio="xMidYMid slice"
+      {/* Nearby 5km Bikes Pill (bottom-left) */}
+      <div
+        data-testid="nearby-bikes-badge"
+        className="absolute bottom-4 left-4 z-20 px-3 py-1.5 rounded-full bg-white/95 backdrop-blur-md border border-zinc-200 shadow-sm text-[11px] font-semibold text-zinc-800 flex items-center gap-1.5"
       >
-        <defs>
-          {/* Glowing Atomic Orange filter for route */}
-          <filter id="orangeGlow" x="-20%" y="-20%" width="140%" height="140%">
-            <feGaussianBlur stdDeviation="5" result="blur" />
-            <feMerge>
-              <feMergeNode in="blur" />
-              <feMergeNode in="SourceGraphic" />
-            </feMerge>
-          </filter>
+        <span className="w-2 h-2 rounded-full bg-[#138653]" />
+        <span>
+          {nearbyBikes.length > 0
+            ? `${nearbyBikes.length} bike${nearbyBikes.length === 1 ? '' : 's'} within 5km`
+            : '5km radius around pickup'}
+        </span>
+      </div>
 
-          {/* Cyan glow for moving motorcycle */}
-          <filter id="riderGlow" x="-30%" y="-30%" width="160%" height="160%">
-            <feGaussianBlur stdDeviation="6" result="blur" />
-            <feMerge>
-              <feMergeNode in="blur" />
-              <feMergeNode in="SourceGraphic" />
-            </feMerge>
-          </filter>
-
-          {/* Light Grid */}
-          <pattern id="tacticalGrid" width="40" height="40" patternUnits="userSpaceOnUse">
-            <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#E2E8F0" strokeWidth="0.8" opacity="0.8" />
-          </pattern>
-        </defs>
-
-        {/* Background Grid */}
-        <rect width="1000" height="800" fill="#F8FAFC" />
-        <rect width="1000" height="800" fill="url(#tacticalGrid)" />
-
-        {/* Lagos Stylized Coastal Contours */}
-        <path
-          d="M 0 740 Q 250 700, 500 720 T 1000 700 L 1000 800 L 0 800 Z"
-          fill="#E0F2FE"
-          opacity="0.9"
-        />
-        <path
-          d="M 80 440 Q 300 500, 550 460 T 920 520 L 980 600 Q 600 560, 200 600 Z"
-          fill="#BAE6FD"
-          opacity="0.5"
-        />
-
-        {/* Key Expressways / Arteries */}
-        <line x1="280" y1="180" x2="620" y2="600" stroke="#CBD5E1" strokeWidth="3" opacity="0.8" strokeDasharray="6 4" />
-        <line x1="120" y1="540" x2="890" y2="560" stroke="#CBD5E1" strokeWidth="2.5" opacity="0.8" />
-
-        {/* Full Route Polyline (Shadow) */}
-        {svgPolylinePoints && (
-          <polyline
-            points={svgPolylinePoints}
-            fill="none"
-            stroke="#FF6D1F"
-            strokeWidth="10"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            opacity="0.25"
-          />
-        )}
-
-        {/* Main Glowing Route Polyline (Atomic Orange) */}
-        {svgPolylinePoints && (
-          <polyline
-            points={svgPolylinePoints}
-            fill="none"
-            stroke="#FF6D1F"
-            strokeWidth="4"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            filter="url(#orangeGlow)"
-          />
-        )}
-
-        {/* Animated Dashed Pulse along Polyline */}
-        {svgPolylinePoints && (
-          <polyline
-            points={svgPolylinePoints}
-            fill="none"
-            stroke="#EA580C"
-            strokeWidth="2"
-            strokeDasharray="8 16"
-            strokeLinecap="round"
-            className="animate-pulse"
-          />
-        )}
-
-        {/* Pickup Pin */}
-        {(() => {
-          const pt = project(pickup.location);
-          const isHovered = activeTooltip === 'pickup';
-          return (
-            <g
-              className="cursor-pointer transition-transform duration-200"
-              onMouseEnter={() => setActiveTooltip('pickup')}
-              onMouseLeave={() => setActiveTooltip(null)}
-              onClick={() => setActiveTooltip(isHovered ? null : 'pickup')}
-            >
-              {/* Ping Ring */}
-              <circle cx={pt.x} cy={pt.y} r="22" fill="#10b981" opacity="0.2" className="animate-ping" />
-              {/* Base Shadow */}
-              <ellipse cx={pt.x} cy={pt.y + 14} rx="12" ry="5" fill="#000000" opacity="0.15" />
-              {/* Circle */}
-              <circle cx={pt.x} cy={pt.y} r="15" fill="#10b981" stroke="#ffffff" strokeWidth="2.5" />
-              <text
-                x={pt.x}
-                y={pt.y + 5}
-                textAnchor="middle"
-                fill="#ffffff"
-                fontSize="12"
-                fontWeight="900"
-                fontFamily="system-ui"
-              >
-                P
-              </text>
-
-              {/* Tooltip */}
-              {isHovered && (
-                <g>
-                  <rect
-                    x={pt.x - 90}
-                    y={pt.y - 50}
-                    width="180"
-                    height="36"
-                    rx="8"
-                    fill="#FFFFFF"
-                    stroke="#10b981"
-                    strokeWidth="1.5"
-                  />
-                  <text x={pt.x} y={pt.y - 34} textAnchor="middle" fill="#10b981" fontSize="10" fontWeight="bold">
-                    PICKUP LOCATION
-                  </text>
-                  <text x={pt.x} y={pt.y - 20} textAnchor="middle" fill="#334155" fontSize="9" fontWeight="600">
-                    {pickup.address.slice(0, 24)}...
-                  </text>
-                </g>
-              )}
-            </g>
-          );
-        })()}
-
-        {/* Drop-off Stop Pins */}
-        {stops.map((stop, i) => {
-          const pt = project(stop.dropoffLocation);
-          const isHovered = activeTooltip === `stop-${i}`;
-          const isCompleted = stop.status === 'delivered';
-          const pinColor = isCompleted ? '#10b981' : '#0284c7';
-
-          return (
-            <g
-              key={`stop-${stop.sequenceNumber}`}
-              className="cursor-pointer transition-transform duration-200"
-              onMouseEnter={() => setActiveTooltip(`stop-${i}`)}
-              onMouseLeave={() => setActiveTooltip(null)}
-              onClick={() => setActiveTooltip(isHovered ? null : `stop-${i}`)}
-            >
-              <ellipse cx={pt.x} cy={pt.y + 14} rx="12" ry="5" fill="#000000" opacity="0.15" />
-              <circle cx={pt.x} cy={pt.y} r="14" fill={pinColor} stroke="#ffffff" strokeWidth="2.5" />
-              <text
-                x={pt.x}
-                y={pt.y + 5}
-                textAnchor="middle"
-                fill="#ffffff"
-                fontSize="11"
-                fontWeight="900"
-                fontFamily="system-ui"
-              >
-                {stop.sequenceNumber}
-              </text>
-
-              {isHovered && (
-                <g>
-                  <rect
-                    x={pt.x - 100}
-                    y={pt.y - 50}
-                    width="200"
-                    height="36"
-                    rx="8"
-                    fill="#FFFFFF"
-                    stroke={pinColor}
-                    strokeWidth="1.5"
-                  />
-                  <text x={pt.x} y={pt.y - 34} textAnchor="middle" fill={pinColor} fontSize="10" fontWeight="bold">
-                    STOP {stop.sequenceNumber}: {stop.recipientName || 'Recipient'}
-                  </text>
-                  <text x={pt.x} y={pt.y - 20} textAnchor="middle" fill="#334155" fontSize="9" fontWeight="600">
-                    {stop.dropoffAddress.slice(0, 28)}...
-                  </text>
-                </g>
-              )}
-            </g>
-          );
-        })}
-
-        {/* LIVE MOVING MOTORCYCLE / RIDER MARKER (Stage 14 Smooth RAF Interpolation) */}
-        {isTripActive && (
-          <g transform={`translate(${currentRiderSvg.x}, ${currentRiderSvg.y})`}>
-            {/* Accuracy / Radar Aura */}
-            <circle
-              cx="0"
-              cy="0"
-              r="34"
-              fill="#0284c7"
-              opacity="0.15"
-              className="animate-ping origin-center"
-            />
-            <circle cx="0" cy="0" r="24" fill="#0284c7" opacity="0.2" />
-
-            {/* Rotated Motorcycle Icon according to road bearing */}
-            <g transform={`rotate(${currentBearing})`} filter="url(#riderGlow)">
-              {/* Outer Vehicle Halo */}
-              <circle cx="0" cy="0" r="18" fill="#0284c7" stroke="#ffffff" strokeWidth="2.5" />
-
-              {/* Forward Navigation Arrow / Motorcycle Silhouette */}
-              <path
-                d="M 0 -13 L 9 9 L 0 5 L -9 9 Z"
-                fill="#ffffff"
-              />
-              {/* Center Cockpit Core */}
-              <circle cx="0" cy="1" r="3" fill="#0369a1" />
-            </g>
-
-            {/* Mini Floating Speed Badge */}
-            <g transform="translate(0, -28)">
-              <rect
-                x="-26"
-                y="-10"
-                width="52"
-                height="18"
-                rx="9"
-                fill="#FFFFFF"
-                stroke="#0284c7"
-                strokeWidth="1.2"
-              />
-              <text
-                x="0"
-                y="3"
-                textAnchor="middle"
-                fill="#0284c7"
-                fontSize="9"
-                fontWeight="bold"
-                fontFamily="system-ui"
-              >
-                {Math.round(currentSpeed)} km/h
-              </text>
-            </g>
-          </g>
-        )}
-      </svg>
+      {/* Bottom-Right Circular GPS Recenter Button (matching Bolt Image 2) */}
+      <button
+        type="button"
+        onClick={() => {
+          if (riderTelemetry) {
+            const nextFollow = !followRider;
+            setFollowRider(nextFollow);
+            if (!nextFollow) fitMapToBounds();
+            else if (mapRef.current) {
+              mapRef.current.flyTo({
+                center: [riderTelemetry.lng, riderTelemetry.lat],
+                zoom: 15,
+                duration: 500,
+              });
+            }
+          } else {
+            fitMapToBounds();
+          }
+        }}
+        aria-label="Recenter map"
+        className={`absolute bottom-4 right-4 z-20 w-11 h-11 rounded-full shadow-md border flex items-center justify-center transition active:scale-95 cursor-pointer ${
+          followRider
+            ? 'bg-[#138653] text-white border-[#138653]'
+            : 'bg-white text-zinc-800 border-zinc-200 hover:bg-zinc-50'
+        }`}
+      >
+        <Crosshair className="w-5 h-5" />
+      </button>
     </div>
   );
 }
-

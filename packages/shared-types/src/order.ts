@@ -100,6 +100,15 @@ export const AssignedRiderSummarySchema = z.object({
 });
 export type AssignedRiderSummary = z.infer<typeof AssignedRiderSummarySchema>;
 
+export const NearbyBikeItemSchema = z.object({
+  id: z.string(),
+  lat: z.number(),
+  lng: z.number(),
+  distanceKm: z.number().optional(),
+  vehicleType: VehicleTypeSchema.optional(),
+});
+export type NearbyBikeItem = z.infer<typeof NearbyBikeItemSchema>;
+
 /**
  * Public tracking summary response schema (redacts pickupPin and deliveryPins).
  */
@@ -107,11 +116,13 @@ export const PublicTrackingResponseSchema = z.object({
   trackingCode: z.string(),
   status: OrderStatusSchema,
   vehicleType: VehicleTypeSchema,
+  paymentMethod: PaymentMethodSchema.optional(),
   estimatedDistanceKm: z.number(),
   totalFareKobo: z.number(),
   riderId: z.string().optional(),
   assignedRider: AssignedRiderSummarySchema.optional(),
   liveTelemetry: LiveTelemetrySchema.optional(),
+  nearbyBikes: z.array(NearbyBikeItemSchema).optional(),
   pickup: z.object({
     address: z.string(),
     landmark: z.string(),

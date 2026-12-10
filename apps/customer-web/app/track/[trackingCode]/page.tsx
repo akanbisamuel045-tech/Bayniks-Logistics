@@ -6,7 +6,6 @@ import Link from 'next/link';
 import { io, Socket } from 'socket.io-client';
 import {
   PublicTrackingResponse,
-  OrderStatus,
   formatNaira,
   computeRemainingDistanceAndEta,
   decodeGooglePolyline,
@@ -14,7 +13,21 @@ import {
   SOCKET_EVENTS,
 } from '@logistics/shared-types';
 import { OrderStatusBadge } from '@logistics/ui';
-import { Zap, MessageSquare, AlertTriangle, Check, Bike, Star, Phone, ShieldCheck } from 'lucide-react';
+import {
+  X,
+  Plus,
+  Share2,
+  MessageSquare,
+  AlertTriangle,
+  Bike,
+  Star,
+  Phone,
+  ShieldCheck,
+  ChevronDown,
+  ChevronUp,
+  Wallet,
+  Banknote,
+} from 'lucide-react';
 import type { LiveTelemetryPoint } from '../../../components/LiveTrackingMap';
 import { resolveApiOrigin, getStoredAuth } from '../../../lib/runtime';
 
@@ -23,13 +36,30 @@ const LiveTrackingMap = dynamic(
   {
     ssr: false,
     loading: () => (
-      <div className="w-full h-full min-h-[320px] bg-slate-100 flex flex-col items-center justify-center text-slate-500 text-xs font-mono space-y-2">
-        <div className="w-8 h-8 border-2 border-bayniks-orange border-t-transparent rounded-full animate-spin" />
-        <span>Initializing Bayniks Tactical Cartography...</span>
+      <div className="w-full h-full min-h-[340px] bg-[#EEF2F5] flex flex-col items-center justify-center text-slate-500 text-xs font-medium space-y-2">
+        <div className="w-7 h-7 border-2 border-[#138653] border-t-transparent rounded-full animate-spin" />
+        <span>Loading street map...</span>
       </div>
     ),
   }
 );
+
+function shortenPlaceLabel(address?: string): string {
+  if (!address) return 'Lagos';
+  const parts = address.split(',').map((p) => p.trim()).filter(Boolean);
+  if (parts.length >= 2) return `${parts[0]}, ${parts[1]}`;
+  return parts[0] || address;
+}
+
+function formatEtaClock(etaMinutes: number | null | undefined): string | null {
+  if (typeof etaMinutes !== 'number' || !Number.isFinite(etaMinutes) || etaMinutes <= 0) {
+    return null;
+  }
+  const target = new Date(Date.now() + etaMinutes * 60000);
+  const hh = String(target.getHours()).padStart(2, '0');
+  const mm = String(target.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
 
 export default function TrackingPage({
   params,
@@ -44,15 +74,13 @@ export default function TrackingPage({
   const [shareUrl, setShareUrl] = useState<string>(
     `https://bayniks.com/track/${trackingCode}`
   );
+  const [showFullDetails, setShowFullDetails] = useState(false);
 
   // Live telemetry state
   const [liveTelemetry, setLiveTelemetry] = useState<LiveTelemetryPoint | null>(null);
   const [isSocketConnected, setIsSocketConnected] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const socketRef = useRef<Socket | null>(null);
-
-  // Simulation mode state
-  const [isSimulating, setIsSimulating] = useState(false);
-  const simulationTimerRef = useRef<NodeJS.Timeout | null>(null);
 
   // Stage R7: Post-delivery Rate Rider & Dispute states
   const [isRateModalOpen, setIsRateModalOpen] = useState(false);
@@ -74,42 +102,48 @@ export default function TrackingPage({
     }
   }, [trackingCode]);
 
-  // 1. Initial & refresh REST fetch for Order & Assigned Rider
-  const fetchTracking = useCallback(async (showSpinner = true) => {
-    try {
-      if (showSpinner) setIsLoading(true);
-      setError(null);
-      setErrorType(null);
-      const res = await fetch(`/api/v1/orders/track/${trackingCode.toUpperCase()}`);
-      if (!res.ok) {
-        if (res.status === 404 || res.status === 400) {
-          setErrorType('not_found');
-          setError('Tracking code not found or invalid');
-        } else {
-          setErrorType('server_error');
-          setError(`Tracking server error (${res.status}). Please retry shortly.`);
+  // 1. Initial & refresh REST fetch for Order, Assigned Rider, and 5km Nearby Bikes
+  const fetchTracking = useCallback(
+    async (showSpinner = true) => {
+      try {
+        if (showSpinner) setIsLoading(true);
+        else setIsRefreshing(true);
+        setError(null);
+        setErrorType(null);
+
+        const res = await fetch(`/api/v1/orders/track/${trackingCode.toUpperCase()}`);
+        if (!res.ok) {
+          if (res.status === 404 || res.status === 400) {
+            setErrorType('not_found');
+            setError('Tracking code not found or invalid');
+          } else {
+            setErrorType('server_error');
+            setError(`Tracking server error (${res.status}). Please retry shortly.`);
+          }
+          return;
         }
-        return;
+        const data: PublicTrackingResponse = await res.json();
+        setTrackingData(data);
+        if (data.liveTelemetry) {
+          setLiveTelemetry({
+            lat: data.liveTelemetry.lat,
+            lng: data.liveTelemetry.lng,
+            bearing: data.liveTelemetry.bearing,
+            speed: data.liveTelemetry.speed,
+            accuracy: data.liveTelemetry.accuracy,
+            timestamp: data.liveTelemetry.updatedAt,
+          });
+        }
+      } catch (err: any) {
+        setErrorType('server_error');
+        setError(err?.message || 'Unable to connect to tracking server');
+      } finally {
+        if (showSpinner) setIsLoading(false);
+        setIsRefreshing(false);
       }
-      const data: PublicTrackingResponse = await res.json();
-      setTrackingData(data);
-      if (data.liveTelemetry) {
-        setLiveTelemetry({
-          lat: data.liveTelemetry.lat,
-          lng: data.liveTelemetry.lng,
-          bearing: data.liveTelemetry.bearing,
-          speed: data.liveTelemetry.speed,
-          accuracy: data.liveTelemetry.accuracy,
-          timestamp: data.liveTelemetry.updatedAt,
-        });
-      }
-    } catch (err: any) {
-      setErrorType('server_error');
-      setError(err?.message || 'Unable to connect to tracking server');
-    } finally {
-      if (showSpinner) setIsLoading(false);
-    }
-  }, [trackingCode]);
+    },
+    [trackingCode]
+  );
 
   useEffect(() => {
     if (trackingCode) {
@@ -122,7 +156,6 @@ export default function TrackingPage({
     if (!trackingCode) return;
 
     const socketUrl = resolveApiOrigin();
-
     const socket = io(socketUrl, {
       transports: ['websocket', 'polling'],
       reconnectionAttempts: 10,
@@ -209,9 +242,10 @@ export default function TrackingPage({
   const dynamicEta = useMemo(() => {
     if (!liveTelemetry || routeCoordinates.length === 0) {
       if (trackingData?.estimatedDistanceKm) {
+        const mins = Math.max(3, Math.round(trackingData.estimatedDistanceKm * 2.5));
         return {
           remainingDistanceKm: trackingData.estimatedDistanceKm,
-          etaMinutes: Math.round(trackingData.estimatedDistanceKm * 2.5),
+          etaMinutes: mins,
         };
       }
       return null;
@@ -227,137 +261,49 @@ export default function TrackingPage({
     return computeRemainingDistanceAndEta(currentPos, targetPos, liveTelemetry.speed || 25);
   }, [liveTelemetry, routeCoordinates, trackingData?.estimatedDistanceKm, trackingData?.stops]);
 
-  // Local Client Simulation Mode
-  const toggleSimulation = () => {
-    if (isSimulating) {
-      if (simulationTimerRef.current) clearInterval(simulationTimerRef.current);
-      setIsSimulating(false);
-      return;
-    }
-
-    if (routeCoordinates.length < 2) return;
-
-    setIsSimulating(true);
-    let stepIndex = 0;
-    const totalSteps = routeCoordinates.length;
-
-    simulationTimerRef.current = setInterval(() => {
-      stepIndex = (stepIndex + 1) % totalSteps;
-      const targetCoord = routeCoordinates[stepIndex]!;
-      const nextCoord = routeCoordinates[(stepIndex + 1) % totalSteps]!;
-
-      const dLat = nextCoord.lat - targetCoord.lat;
-      const dLng = nextCoord.lng - targetCoord.lng;
-      let calculatedBearing = (Math.atan2(dLng, dLat) * 180) / Math.PI;
-      if (calculatedBearing < 0) calculatedBearing += 360;
-
-      setLiveTelemetry({
-        lat: targetCoord.lat,
-        lng: targetCoord.lng,
-        bearing: Math.round(calculatedBearing),
-        speed: 38 + Math.sin(stepIndex) * 8,
-        accuracy: 8,
-        timestamp: Date.now(),
-      });
-    }, 1500);
-  };
-
-  useEffect(() => {
-    return () => {
-      if (simulationTimerRef.current) clearInterval(simulationTimerRef.current);
-    };
-  }, []);
-
   const whatsappShareUrl = `https://wa.me/?text=${encodeURIComponent(
     `Track my Bayniks express delivery live: ${shareUrl}`
   )}`;
 
+  const activeDropoff =
+    trackingData?.stops?.find((s) => s.status !== 'delivered') ||
+    trackingData?.stops?.[trackingData.stops.length - 1];
+
+  const pickupLabel = shortenPlaceLabel(trackingData?.pickup.address);
+  const dropoffLabel = shortenPlaceLabel(activeDropoff?.dropoffAddress);
+  const etaClock = formatEtaClock(dynamicEta?.etaMinutes);
+  const nearbyBikes = trackingData?.nearbyBikes || [];
+  const podStops = (trackingData?.stops || []).filter((s) => Boolean(s.proofOfDeliveryPhotoUrl));
+
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col font-sans">
-      {/* Top Navigation Bar */}
-      <header className="h-16 bg-white/95 backdrop-blur-md border-b border-slate-200 sticky top-0 z-30 px-4 md:px-6 flex items-center justify-between">
-        <div className="flex items-center space-x-3">
-          <Link
-            href="/"
-            aria-label="Back to Bayniks Home"
-            className="w-10 h-10 rounded-xl bg-bayniks-orange text-white flex items-center justify-center font-bold text-lg shadow-bolt-glow hover:scale-105 transition-transform"
-          >
-            <Zap className="w-5 h-5 text-white" />
-          </Link>
-          <div>
-            <div className="flex items-center space-x-2">
-              <span className="font-mono font-bold text-sm tracking-wider text-slate-900">BAYNIKS</span>
-              <span className="text-[10px] uppercase font-mono px-2 py-0.5 rounded-full bg-bayniks-orange/15 text-bayniks-orange border border-bayniks-orange/30 font-bold">
-                LIVE GPS RADAR
-              </span>
-            </div>
-            <div className="text-[11px] text-slate-500 font-mono">
-              Waybill: {trackingCode.toUpperCase()}
-            </div>
-          </div>
-        </div>
+    <div className="min-h-screen bg-[#EEF2F5] text-zinc-900 flex flex-col font-sans relative">
+      {/* Keep deterministic SSR/CSR WhatsApp share link available */}
+      <div className="sr-only">
+        <a href={whatsappShareUrl} target="_blank" rel="noopener noreferrer">
+          Share tracking link on WhatsApp
+        </a>
+      </div>
 
-        <div className="flex items-center space-x-2 md:space-x-3">
-          {/* WhatsApp Share Link */}
-          <a
-            href={whatsappShareUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label="Share tracking link on WhatsApp"
-            className="px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-emerald-700 text-xs font-bold flex items-center space-x-1.5 transition-all shadow-sm"
-          >
-            <MessageSquare className="w-3.5 h-3.5 text-emerald-600" />
-            <span className="hidden sm:inline">Share on WhatsApp</span>
-          </a>
-
-          {/* Socket.io Live Status Pill */}
-          <div
-            className={`flex items-center space-x-2 px-3 py-1 rounded-full text-xs font-mono font-bold border ${
-              isSocketConnected
-                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                : 'bg-amber-50 text-amber-700 border-amber-200'
-            }`}
-          >
-            <span
-              className={`w-2 h-2 rounded-full ${
-                isSocketConnected ? 'bg-emerald-500 animate-ping' : 'bg-amber-500'
-              }`}
-            />
-            <span className="hidden sm:inline">
-              {isSocketConnected ? 'TELEMETRY LIVE' : 'RECONNECTING'}
-            </span>
-          </div>
-
-          <Link
-            href="/"
-            className="text-xs text-slate-700 hover:text-slate-900 px-3 py-1.5 rounded-xl bg-white border border-slate-200 shadow-sm transition-colors font-semibold"
-          >
-            New Waybill
-          </Link>
-        </div>
-      </header>
-
-      {/* Main Content Viewport */}
       {isLoading ? (
-        <div className="flex-1 flex flex-col items-center justify-center space-y-3">
-          <div className="w-10 h-10 border-4 border-bayniks-orange border-t-transparent rounded-full animate-spin" />
-          <span className="text-xs font-mono text-slate-500">Loading Bayniks live telemetry...</span>
+        <div className="flex-1 flex flex-col items-center justify-center space-y-3 bg-white">
+          <div className="w-9 h-9 border-3 border-[#138653] border-t-transparent rounded-full animate-spin" />
+          <span className="text-xs font-medium text-zinc-500">Loading live delivery map...</span>
         </div>
       ) : error || !trackingData ? (
-        <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-4">
+        <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-4 bg-white">
           <div className="w-16 h-16 rounded-2xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center">
             <AlertTriangle className="w-8 h-8 text-rose-500" />
           </div>
-          <h2 className="text-xl font-bold text-slate-900">
+          <h2 className="text-xl font-bold text-zinc-900">
             {errorType === 'server_error' ? 'Tracking Service Unavailable' : 'Waybill Not Found'}
           </h2>
-          <p className="text-xs text-slate-500 max-w-sm">
+          <p className="text-xs text-zinc-500 max-w-sm">
             {errorType === 'server_error' ? (
               error || 'We could not reach the live tracking server right now. Please try again.'
             ) : (
               <>
                 We could not locate shipment with tracking code{' '}
-                <span className="font-mono text-slate-900 font-bold">{trackingCode}</span>. Please
+                <span className="font-mono text-zinc-900 font-bold">{trackingCode}</span>. Please
                 verify your waybill number.
               </>
             )}
@@ -367,313 +313,318 @@ export default function TrackingPage({
               <button
                 type="button"
                 onClick={() => void fetchTracking(true)}
-                className="px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs rounded-xl transition-all"
+                className="px-5 py-2.5 bg-zinc-900 hover:bg-black text-white font-semibold text-xs rounded-full transition-all"
               >
                 Retry Connection
               </button>
             )}
             <Link
               href="/"
-              className="px-5 py-2.5 bg-bayniks-orange hover:bg-bayniks-orangeDark text-white font-semibold text-xs rounded-xl shadow-bolt-glow transition-all"
+              className="px-5 py-2.5 bg-[#138653] hover:bg-[#0F6B43] text-white font-semibold text-xs rounded-full transition-all"
             >
-              Return to Console Home
+              Return Home
             </Link>
           </div>
         </div>
       ) : (
-        <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 min-h-0">
-          {/* Map Column (Left / Top) */}
-          <div className="lg:col-span-7 h-[380px] lg:h-auto min-h-[380px] relative border-b lg:border-b-0 lg:border-r border-slate-200 bg-slate-100">
+        <div className="flex-1 flex flex-col lg:grid lg:grid-cols-12 min-h-screen relative">
+          {/* Map Area (Full-bleed upper canvas on mobile, left pane on desktop) */}
+          <div className="lg:col-span-7 relative h-[56vh] min-h-[380px] lg:h-screen">
+            {/* Floating Top Route Pill Bar (Image-2 style: [X] Pickup -> Dropoff [+]) */}
+            <div className="absolute top-4 left-3 right-3 z-30 flex items-center justify-between gap-2 pointer-events-none">
+              <div className="w-full max-w-xl mx-auto bg-white/95 backdrop-blur-md border border-zinc-200/90 rounded-full shadow-lg px-3 py-2 flex items-center justify-between gap-2 pointer-events-auto">
+                <Link
+                  href="/"
+                  aria-label="Back to Bayniks Home"
+                  className="w-8 h-8 rounded-full hover:bg-zinc-100 flex items-center justify-center text-zinc-800 shrink-0 transition"
+                >
+                  <X className="w-4 h-4" />
+                </Link>
+
+                <div className="flex-1 min-w-0 text-center text-xs sm:text-sm font-semibold text-zinc-900 truncate px-1">
+                  <span className="text-[#138653] font-bold">{pickupLabel}</span>
+                  <span className="mx-1.5 text-zinc-400">→</span>
+                  <span className="font-bold text-zinc-900">{dropoffLabel}</span>
+                </div>
+
+                <div className="flex items-center gap-1 shrink-0">
+                  <a
+                    href={whatsappShareUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label="Share tracking link on WhatsApp"
+                    title="Share on WhatsApp"
+                    className="w-8 h-8 rounded-full hover:bg-emerald-50 text-emerald-700 flex items-center justify-center transition"
+                  >
+                    <Share2 className="w-4 h-4" />
+                  </a>
+                  <Link
+                    href="/shipment/new"
+                    aria-label="New Waybill"
+                    title="New Waybill"
+                    className="w-8 h-8 rounded-full hover:bg-zinc-100 text-zinc-800 flex items-center justify-center transition"
+                  >
+                    <Plus className="w-4 h-4" />
+                  </Link>
+                </div>
+              </div>
+            </div>
+
             <LiveTrackingMap
               pickup={trackingData.pickup}
               stops={trackingData.stops}
               encodedPolyline={trackingData.encodedRoutePolyline}
               riderTelemetry={liveTelemetry}
+              nearbyBikes={nearbyBikes}
+              pickupEtaMinutes={dynamicEta?.etaMinutes ? Math.min(12, Math.max(3, Math.round(dynamicEta.etaMinutes / 3))) : 6}
+              deliveryEtaLabel={etaClock}
               status={trackingData.status}
-              onSimulateClick={toggleSimulation}
-              isSimulating={isSimulating}
               className="w-full h-full"
             />
           </div>
 
-          {/* Details & Itinerary Drawer (Right / Bottom) */}
-          <div className="lg:col-span-5 p-4 md:p-6 space-y-5 overflow-y-auto max-h-[calc(100vh-64px)] bg-slate-50">
-            {/* Status & Tracking Code Card */}
-            <div className="clay-card rounded-3xl p-5 shadow-sm bg-white border border-slate-200 space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <span className="text-[10px] font-mono uppercase tracking-wider text-slate-500 block font-semibold">
-                    Waybill Tracking ID
-                  </span>
-                  <div className="text-2xl font-black font-mono text-bayniks-orange tracking-wider mt-0.5">
+          {/* Simple Bolt-Style Bottom Sheet / Desktop Right Drawer */}
+          <div className="lg:col-span-5 -mt-5 lg:mt-0 relative z-20 flex-1 bg-white rounded-t-[28px] lg:rounded-none shadow-[0_-10px_30px_rgba(0,0,0,0.08)] lg:shadow-none lg:border-l border-zinc-200 px-4 pt-3 pb-6 lg:p-6 flex flex-col justify-between overflow-y-auto lg:max-h-screen">
+            <div className="space-y-3.5 max-w-lg w-full mx-auto">
+              {/* Mobile Bottom Sheet Grabber */}
+              <div className="w-10 h-1 rounded-full bg-zinc-300 mx-auto mb-1 lg:hidden" />
+
+              {/* Primary Card (matching Image 2 green-bordered card) */}
+              <div className="rounded-2xl border-2 border-[#138653] bg-white p-3.5 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-12 h-10 rounded-xl bg-emerald-50 border border-emerald-100 flex items-center justify-center shrink-0">
+                    <Bike className="w-6 h-6 text-[#138653]" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-extrabold text-zinc-900 truncate">
+                      {trackingData.assignedRider
+                        ? trackingData.assignedRider.fullName
+                        : 'Send Motorbike'}
+                    </div>
+                    <div className="text-xs text-zinc-500 font-medium truncate">
+                      {etaClock ? `${etaClock} • ` : ''}
+                      {dynamicEta ? `${dynamicEta.etaMinutes} min • ` : ''}
+                      {trackingData.assignedRider
+                        ? `${trackingData.assignedRider.plateNumber}`
+                        : `${nearbyBikes.length} bike${nearbyBikes.length === 1 ? '' : 's'} within 5km`}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="text-right shrink-0">
+                  <div className="text-base font-black text-zinc-900">
+                    {formatNaira(trackingData.totalFareKobo)}
+                  </div>
+                  <div className="text-[10px] font-mono font-bold text-zinc-400 uppercase">
                     {trackingData.trackingCode}
                   </div>
                 </div>
-                <OrderStatusBadge status={trackingData.status} />
               </div>
 
-              {/* Live Distance & ETA Pills */}
-              {dynamicEta && (
-                <div className="grid grid-cols-2 gap-3 pt-3 border-t border-slate-200">
-                  <div className="bg-slate-50 border border-slate-200 p-3 rounded-2xl">
-                    <span className="text-[10px] uppercase font-mono text-slate-500 block font-semibold">
-                      Estimated Arrival
-                    </span>
-                    <span className="text-lg font-bold text-bayniks-orange font-mono">
-                      ~{dynamicEta.etaMinutes}{' '}
-                      <span className="text-xs text-slate-500 font-normal">mins</span>
+              {/* Clean Payment / Status / Details Row (matching Image 2 Cash row) */}
+              <div className="flex items-center justify-between px-1 py-1">
+                <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800">
+                  {trackingData.paymentMethod === 'pay_on_pickup' ? (
+                    <>
+                      <Banknote className="w-4 h-4 text-[#138653]" />
+                      <span>Cash</span>
+                    </>
+                  ) : (
+                    <>
+                      <Wallet className="w-4 h-4 text-[#138653]" />
+                      <span>Wallet Escrow</span>
+                    </>
+                  )}
+                  <span className="text-zinc-300">•</span>
+                  <OrderStatusBadge status={trackingData.status} />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowFullDetails((prev) => !prev)}
+                  className="text-xs font-bold text-zinc-600 hover:text-zinc-900 inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <span>{showFullDetails ? 'Hide details' : 'Route details'}</span>
+                  {showFullDetails ? (
+                    <ChevronUp className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              </div>
+
+              {/* Assigned Rider Quick Actions (Chat, Call, Rate, Dispute) */}
+              {trackingData.assignedRider && (
+                <div className="rounded-2xl bg-zinc-50 border border-zinc-200/80 p-3 flex items-center justify-between gap-2 flex-wrap">
+                  <div className="text-xs text-zinc-600 flex items-center gap-1.5 font-semibold">
+                    <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
+                    <span>{trackingData.assignedRider.rating.toFixed(1)}</span>
+                    <span className="text-zinc-300">•</span>
+                    <span className={isSocketConnected ? 'text-emerald-700' : 'text-amber-600'}>
+                      {isSocketConnected ? 'Live GPS' : 'Syncing'}
                     </span>
                   </div>
-                  <div className="bg-slate-50 border border-slate-200 p-3 rounded-2xl">
-                    <span className="text-[10px] uppercase font-mono text-slate-500 block font-semibold">
-                      Remaining Distance
+
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <Link
+                      href={`/chat?waybill=${encodeURIComponent(trackingData.trackingCode)}&courier=${encodeURIComponent(trackingData.assignedRider.fullName)}`}
+                      data-testid="track-chat-courier-link"
+                      className="px-3 py-1.5 bg-zinc-900 hover:bg-black text-white rounded-full text-xs font-bold inline-flex items-center gap-1.5"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" />
+                      <span>Chat</span>
+                    </Link>
+                    <a
+                      href={`tel:${trackingData.assignedRider.phone}`}
+                      className="px-3 py-1.5 bg-[#FF5722] hover:bg-[#EA580C] text-white rounded-full text-xs font-bold inline-flex items-center gap-1.5"
+                    >
+                      <Phone className="w-3.5 h-3.5" />
+                      <span>Call</span>
+                    </a>
+                    {trackingData.status === 'delivered' &&
+                      (trackingData.riderRating?.rating ? (
+                        <span
+                          data-testid="submitted-rider-rating-badge"
+                          className="px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-bold inline-flex items-center gap-1"
+                        >
+                          <Star className="w-3 h-3 fill-amber-400 text-amber-500" />
+                          <span>Rated {trackingData.riderRating.rating}/5 Stars</span>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRatingNotice(null);
+                            setIsRateModalOpen(true);
+                          }}
+                          data-testid="rate-rider-trigger-btn"
+                          className="px-3 py-1.5 rounded-full bg-[#FF6D1F] hover:bg-[#EA580C] text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Star className="w-3.5 h-3.5 fill-white" />
+                          <span>Rate Rider</span>
+                        </button>
+                      ))}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDisputeNotice(null);
+                        setIsDisputeModalOpen(true);
+                      }}
+                      data-testid="track-dispute-trigger-btn"
+                      className="px-3 py-1.5 rounded-full bg-white border border-zinc-200 hover:bg-zinc-100 text-zinc-700 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <AlertTriangle className="w-3.5 h-3.5 text-[#FF5722]" />
+                      <span>Issue</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {disputeNotice && (
+                <div
+                  data-testid="track-dispute-confirmation"
+                  className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold"
+                >
+                  {disputeNotice}
+                </div>
+              )}
+
+              {/* Verified Proof of Delivery Photos (always rendered when available) */}
+              {podStops.map((stop) => (
+                <div
+                  key={stop.sequenceNumber}
+                  data-testid={`pod-photo-card-${stop.sequenceNumber}`}
+                  className="p-3 rounded-2xl bg-zinc-50 border border-zinc-200 space-y-2"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">
+                      Verified Proof of Delivery Photo
                     </span>
-                    <span className="text-lg font-bold text-slate-900 font-mono">
-                      {dynamicEta.remainingDistanceKm}{' '}
-                      <span className="text-xs text-slate-500 font-normal">km</span>
+                    <a
+                      href={stop.proofOfDeliveryPhotoUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[11px] font-bold text-[#138653] hover:underline"
+                    >
+                      View Full
+                    </a>
+                  </div>
+                  <img
+                    src={stop.proofOfDeliveryPhotoUrl}
+                    alt={`Proof of delivery for Stop ${stop.sequenceNumber}`}
+                    className="w-full h-36 object-cover rounded-xl border border-zinc-200"
+                  />
+                </div>
+              ))}
+
+              {/* Expandable Route Waypoints & Anti-Fraud Shield */}
+              {showFullDetails && (
+                <div className="rounded-2xl border border-zinc-200 bg-white p-4 space-y-3 animate-fadeIn">
+                  <div className="space-y-3 border-l-2 border-zinc-200 ml-2 pl-4">
+                    <div className="relative">
+                      <div className="absolute -left-[21px] top-1 w-2.5 h-2.5 rounded-full bg-[#138653] ring-4 ring-white" />
+                      <div className="text-[10px] font-mono font-bold text-[#138653]">PICKUP</div>
+                      <div className="text-xs font-semibold text-zinc-900">
+                        {trackingData.pickup.address}
+                      </div>
+                      <div className="text-[11px] text-zinc-500">
+                        Landmark: {trackingData.pickup.landmark}
+                      </div>
+                    </div>
+
+                    {trackingData.stops.map((stop) => (
+                      <div key={stop.sequenceNumber} className="relative pt-1">
+                        <div className="absolute -left-[21px] top-2 w-2.5 h-2.5 rounded-full bg-zinc-900 ring-4 ring-white" />
+                        <div className="text-[10px] font-mono font-bold text-zinc-500">
+                          STOP {stop.sequenceNumber}: {stop.recipientName}
+                        </div>
+                        <div className="text-xs font-semibold text-zinc-900">
+                          {stop.dropoffAddress}
+                        </div>
+                        <div className="text-[11px] text-zinc-500">
+                          Landmark: {stop.dropoffLandmark}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="pt-2 border-t border-zinc-100 flex items-start gap-2 text-[11px] text-zinc-500">
+                    <ShieldCheck className="w-4 h-4 text-[#138653] shrink-0 mt-0.5" />
+                    <span>
+                      4-digit handover PINs stay private to sender and recipient for secure delivery release.
                     </span>
                   </div>
                 </div>
               )}
             </div>
 
-            {/* Assigned Rider Card */}
-            {trackingData.assignedRider ? (
-              <div className="clay-card rounded-3xl p-5 shadow-sm bg-white border border-slate-200 space-y-4">
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-mono uppercase tracking-wider text-slate-500 font-semibold">
-                    Assigned Dispatch Rider
-                  </span>
-                  <span className="inline-flex items-center text-[11px] font-mono text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full font-bold">
-                    <Check className="w-3 h-3 mr-1" /> Verified Fleet Partner
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center space-x-3.5">
-                    <div className="w-12 h-12 rounded-2xl bg-bayniks-orange flex items-center justify-center text-xl font-black text-white shadow-bolt-glow">
-                      {trackingData.assignedRider.fullName.slice(0, 1)}
-                    </div>
-                    <div>
-                      <h3 className="font-bold text-slate-900 text-base leading-tight">
-                        {trackingData.assignedRider.fullName}
-                      </h3>
-                      <div className="text-xs text-slate-500 flex items-center space-x-2 mt-0.5 font-medium">
-                        <span className="capitalize flex items-center gap-1">
-                          {trackingData.assignedRider.vehicleType === 'bike' ? (
-                            <>
-                              <Bike className="w-3.5 h-3.5 text-bayniks-orange" />
-                              <span>Motorcycle</span>
-                            </>
-                          ) : (
-                            trackingData.assignedRider.vehicleType
-                          )}
-                        </span>
-                        {trackingData.assignedRider.plateNumber && (
-                          <>
-                            <span>•</span>
-                            <span className="font-mono text-slate-800 font-bold uppercase">
-                              {trackingData.assignedRider.plateNumber}
-                            </span>
-                          </>
-                        )}
-                        <span>•</span>
-                        <span className="text-amber-500 font-bold flex items-center gap-1">
-                          <Star className="w-3 h-3 fill-amber-400 text-amber-400 inline" />
-                          <span>{trackingData.assignedRider.rating.toFixed(1)}</span>
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center space-x-2">
-                    <Link
-                      href={`/chat?waybill=${encodeURIComponent(trackingData.trackingCode)}&courier=${encodeURIComponent(trackingData.assignedRider.fullName)}`}
-                      data-testid="track-chat-courier-link"
-                      className="p-3 bg-slate-900 hover:bg-slate-800 text-white rounded-xl transition-all active:scale-95 flex items-center justify-center"
-                      title="Chat with courier"
-                    >
-                      <MessageSquare className="w-4 h-4" />
-                    </Link>
-                    <a
-                      href={`tel:${trackingData.assignedRider.phone}`}
-                      className="p-3 bg-bayniks-orange hover:bg-bayniks-orangeDark text-white rounded-xl transition-all shadow-bolt-glow active:scale-95 flex items-center justify-center"
-                      title="Direct call to rider"
-                    >
-                      <Phone className="w-4 h-4" />
-                    </a>
-                  </div>
-                </div>
-
-                {/* Post-delivery Rate Rider & Order Dispute Triggers */}
-                <div className="pt-3 border-t border-slate-100 flex items-center gap-2 flex-wrap">
-                  {trackingData.status === 'delivered' && (
-                    trackingData.riderRating?.rating ? (
-                      <div
-                        data-testid="submitted-rider-rating-badge"
-                        className="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold flex items-center gap-1.5"
-                      >
-                        <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-500" />
-                        <span>Rated {trackingData.riderRating.rating}/5 Stars</span>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setRatingNotice(null);
-                          setIsRateModalOpen(true);
-                        }}
-                        data-testid="rate-rider-trigger-btn"
-                        className="px-3.5 py-2 rounded-xl bg-[#FF6D1F] hover:bg-[#EA580C] text-white text-xs font-extrabold flex items-center gap-1.5"
-                      >
-                        <Star className="w-3.5 h-3.5 fill-white" />
-                        <span>Rate Rider</span>
-                      </button>
-                    )
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDisputeNotice(null);
-                      setIsDisputeModalOpen(true);
-                    }}
-                    data-testid="track-dispute-trigger-btn"
-                    className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold flex items-center gap-1.5"
-                  >
-                    <AlertTriangle className="w-3.5 h-3.5 text-bayniks-orange" />
-                    <span>Report Issue / Dispute</span>
-                  </button>
-                </div>
-
-                {disputeNotice && (
-                  <div
-                    data-testid="track-dispute-confirmation"
-                    className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold"
-                  >
-                    {disputeNotice}
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="clay-card rounded-3xl p-4 text-center space-y-1 bg-white border border-slate-200 shadow-sm">
-                <span className="text-xs font-semibold text-slate-800">Searching Dispatch Fleet</span>
-                <p className="text-[11px] text-slate-500">
-                  Broadcasting order to nearby qualified motorcycle couriers in Lagos...
-                </p>
-              </div>
-            )}
-
-            {/* Multi-Stop Itinerary Timeline */}
-            <div className="clay-card rounded-3xl p-5 shadow-sm bg-white border border-slate-200 space-y-4">
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] font-mono uppercase tracking-wider text-slate-500 font-semibold">
-                  Route Waypoints ({1 + trackingData.stops.length})
-                </span>
-                <span className="text-xs font-mono font-bold text-bayniks-orange">
-                  {formatNaira(trackingData.totalFareKobo)}
-                </span>
-              </div>
-
-              <div className="space-y-4 border-l-2 border-slate-200 ml-2.5 pl-4">
-                {/* Pickup */}
-                <div className="relative">
-                  <div className="absolute -left-[22px] top-1 w-3 h-3 rounded-full bg-emerald-500 ring-4 ring-white" />
-                  <div className="text-[11px] font-mono font-bold text-emerald-600">PICKUP</div>
-                  <div className="text-sm font-semibold text-slate-900 mt-0.5">
-                    {trackingData.pickup.address}
-                  </div>
-                  <div className="text-xs text-slate-500 mt-0.5">
-                    Landmark: {trackingData.pickup.landmark}
-                  </div>
-                </div>
-
-                {/* Dropoffs */}
-                {trackingData.stops.map((stop) => {
-                  const isDelivered = stop.status === 'delivered';
-                  return (
-                    <div key={stop.sequenceNumber} className="relative pt-2">
-                      <div
-                        className={`absolute -left-[22px] top-3 w-3 h-3 rounded-full ring-4 ring-white ${
-                          isDelivered ? 'bg-emerald-500' : 'bg-sky-500'
-                        }`}
-                      />
-                      <div className="flex items-center justify-between">
-                        <span className="text-[11px] font-mono font-bold text-sky-600">
-                          STOP {stop.sequenceNumber}: {stop.recipientName}
-                        </span>
-                        <span
-                          className={`text-[9px] uppercase font-mono px-2 py-0.5 rounded font-bold ${
-                            isDelivered
-                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                              : 'bg-slate-100 text-slate-700 border border-slate-200'
-                          }`}
-                        >
-                          {stop.status}
-                        </span>
-                      </div>
-                      <div className="text-sm font-semibold text-slate-900 mt-0.5">
-                        {stop.dropoffAddress}
-                      </div>
-                      <div className="text-xs text-slate-500 mt-0.5">
-                        Landmark: {stop.dropoffLandmark}
-                      </div>
-                      <div className="text-xs text-slate-500 mt-0.5">
-                        Package: {stop.packageDescription}
-                      </div>
-                      {stop.proofOfDeliveryPhotoUrl && (
-                        <div
-                          data-testid={`pod-photo-card-${stop.sequenceNumber}`}
-                          className="mt-2.5 p-2.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5"
-                        >
-                          <div className="flex items-center justify-between">
-                            <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-emerald-700">
-                              Verified Proof of Delivery Photo
-                            </span>
-                            <a
-                              href={stop.proofOfDeliveryPhotoUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="text-[10px] font-bold text-bayniks-orange hover:underline"
-                            >
-                              View Full
-                            </a>
-                          </div>
-                          <img
-                            src={stop.proofOfDeliveryPhotoUrl}
-                            alt={`Proof of delivery for Stop ${stop.sequenceNumber}`}
-                            className="w-full h-36 object-cover rounded-xl border border-slate-200"
-                          />
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Anti-Fraud Security Notice */}
-            <div className="clay-card rounded-2xl p-4 text-xs text-slate-600 flex items-start space-x-3 bg-white border border-slate-200 shadow-sm">
-              <ShieldCheck className="w-5 h-5 text-bayniks-orange flex-shrink-0" />
-              <div className="space-y-1">
-                <span className="font-bold text-slate-900 block">Anti-Fraud PIN Shield</span>
-                <p className="text-[11px] leading-relaxed text-slate-500">
-                  Verification PINs are strictly hidden from this public link. The 4-digit pickup
-                  PIN is delivered only to the sender, and the delivery PIN to the recipient via Termii DND SMS and WhatsApp.
-                </p>
-              </div>
+            {/* Bottom Primary Pill CTA (matching Image 2 green pill button) */}
+            <div className="pt-4 max-w-lg w-full mx-auto">
+              <button
+                type="button"
+                onClick={() => void fetchTracking(false)}
+                disabled={isRefreshing}
+                className="w-full h-13 py-3.5 rounded-full bg-[#138653] hover:bg-[#0F6B43] active:scale-[0.98] disabled:opacity-60 text-white font-bold text-sm tracking-wide shadow-md shadow-emerald-900/15 transition cursor-pointer"
+              >
+                {isRefreshing
+                  ? 'Refreshing nearby bikes...'
+                  : trackingData.assignedRider
+                  ? 'Refresh Live Location'
+                  : 'Refresh Nearby Bikes (5km)'}
+              </button>
             </div>
           </div>
         </div>
       )}
+
       {/* Post-Delivery Rate Rider Modal */}
       {isRateModalOpen && trackingData && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div
             data-testid="rate-rider-modal"
-            className="w-full max-w-md bg-white rounded-3xl p-5 space-y-4 border border-slate-200 shadow-2xl"
+            className="w-full max-w-md bg-white rounded-3xl p-5 space-y-4 border border-zinc-200 shadow-2xl"
           >
-            <h3 className="text-base font-extrabold text-slate-900">
+            <h3 className="text-base font-extrabold text-zinc-900">
               Rate Your Courier ({trackingData.assignedRider?.fullName})
             </h3>
             <div className="flex items-center gap-2 justify-center py-2">
@@ -687,7 +638,7 @@ export default function TrackingPage({
                   className={`w-10 h-10 rounded-xl border flex items-center justify-center transition ${
                     selectedStars >= star
                       ? 'bg-[#FF6D1F] text-white border-[#FF6D1F]'
-                      : 'bg-slate-50 text-slate-400 border-slate-200'
+                      : 'bg-zinc-50 text-zinc-400 border-zinc-200'
                   }`}
                 >
                   <Star className={`w-5 h-5 ${selectedStars >= star ? 'fill-white' : ''}`} />
@@ -700,7 +651,7 @@ export default function TrackingPage({
               onChange={(e) => setRatingComment(e.target.value)}
               placeholder="Optional delivery feedback..."
               data-testid="rate-rider-comment-input"
-              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs bg-slate-50"
+              className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 text-xs bg-zinc-50"
             />
             {ratingNotice && (
               <div className="text-xs font-semibold text-rose-600">{ratingNotice}</div>
@@ -709,7 +660,7 @@ export default function TrackingPage({
               <button
                 type="button"
                 onClick={() => setIsRateModalOpen(false)}
-                className="flex-1 py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-700"
+                className="flex-1 py-2.5 rounded-full border border-zinc-200 text-xs font-bold text-zinc-700"
               >
                 Cancel
               </button>
@@ -764,7 +715,7 @@ export default function TrackingPage({
                     setIsRatingSubmitting(false);
                   }
                 }}
-                className="flex-1 py-2.5 rounded-xl bg-[#FF6D1F] text-white text-xs font-extrabold hover:bg-[#EA580C]"
+                className="flex-1 py-2.5 rounded-full bg-[#FF6D1F] text-white text-xs font-extrabold hover:bg-[#EA580C]"
               >
                 {isRatingSubmitting ? 'Submitting...' : 'Submit Rating'}
               </button>
@@ -778,9 +729,9 @@ export default function TrackingPage({
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div
             data-testid="track-dispute-modal"
-            className="w-full max-w-md bg-white rounded-3xl p-5 space-y-4 border border-slate-200 shadow-2xl"
+            className="w-full max-w-md bg-white rounded-3xl p-5 space-y-4 border border-zinc-200 shadow-2xl"
           >
-            <h3 className="text-base font-extrabold text-slate-900">
+            <h3 className="text-base font-extrabold text-zinc-900">
               Open Order Dispute (#{trackingData.trackingCode})
             </h3>
             <input
@@ -788,7 +739,7 @@ export default function TrackingPage({
               value={disputeTopic}
               onChange={(e) => setDisputeTopic(e.target.value)}
               data-testid="track-dispute-topic-input"
-              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold bg-slate-50"
+              className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 text-xs font-semibold bg-zinc-50"
             />
             <textarea
               rows={3}
@@ -796,7 +747,7 @@ export default function TrackingPage({
               onChange={(e) => setDisputeDetails(e.target.value)}
               placeholder="Explain the delivery issue..."
               data-testid="track-dispute-details-input"
-              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs bg-slate-50"
+              className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 text-xs bg-zinc-50"
             />
             {disputeNotice && (
               <div className="text-xs font-semibold text-rose-600">{disputeNotice}</div>
@@ -805,7 +756,7 @@ export default function TrackingPage({
               <button
                 type="button"
                 onClick={() => setIsDisputeModalOpen(false)}
-                className="flex-1 py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-700"
+                className="flex-1 py-2.5 rounded-full border border-zinc-200 text-xs font-bold text-zinc-700"
               >
                 Cancel
               </button>
@@ -849,7 +800,7 @@ export default function TrackingPage({
                     setIsDisputeSubmitting(false);
                   }
                 }}
-                className="flex-1 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-extrabold"
+                className="flex-1 py-2.5 rounded-full bg-zinc-900 text-white text-xs font-extrabold"
               >
                 {isDisputeSubmitting ? 'Filing...' : 'Submit Dispute'}
               </button>

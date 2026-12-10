@@ -87,5 +87,51 @@ describe('Stage R5: Customer Verified Proof-of-Delivery Photo Display', () => {
     expect(img.src).toBe('https://cdn.bayniks.ng/pod/stop-1.jpg');
     expect(screen.getByText(/POD Photo Verified/i)).toBeDefined();
   });
+
+  it('renders simple Bolt-style Send Motorbike card and nearby 5km bikes count on /track/[trackingCode]', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        trackingCode: 'LGS-124986',
+        status: 'pending',
+        vehicleType: 'bike',
+        paymentMethod: 'pay_on_pickup',
+        estimatedDistanceKm: 5.1,
+        totalFareKobo: 235000,
+        nearbyBikes: [
+          { id: 'r1', lat: 6.595, lng: 3.344, distanceKm: 0.4, vehicleType: 'bike' },
+          { id: 'r2', lat: 6.591, lng: 3.349, distanceKm: 1.1, vehicleType: 'bike' },
+        ],
+        pickup: {
+          address: 'Adepele Street, Ikeja, Lagos',
+          landmark: 'Computer Village',
+          location: { lat: 6.5933, lng: 3.3421 },
+          contactName: 'Sender',
+        },
+        stops: [
+          {
+            sequenceNumber: 1,
+            recipientName: 'Yinka',
+            dropoffAddress: 'Onigbongbo, Ikeja, Lagos',
+            dropoffLandmark: 'Maryland Mall',
+            dropoffLocation: { lat: 6.578, lng: 3.368 },
+            packageDescription: 'Parcel',
+            status: 'pending',
+          },
+        ],
+        createdAt: new Date().toISOString(),
+      }),
+    }) as unknown as typeof fetch;
+
+    render(<TrackingPage params={{ trackingCode: 'LGS-124986' }} />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Send Motorbike/i)).toBeDefined();
+    });
+    expect(screen.getAllByText(/2 bikes within 5km/i).length).toBeGreaterThan(0);
+    expect(screen.getByText(/Adepele Street, Ikeja/i)).toBeDefined();
+    expect(screen.getByText(/Onigbongbo, Ikeja/i)).toBeDefined();
+    expect(screen.getByText(/Cash/i)).toBeDefined();
+  });
 });
 
