@@ -296,11 +296,12 @@ export function MobileCustomerHome({
             data-testid="mobile-home-collapsed-sheet"
             className="bg-white rounded-t-[24px] -mt-5 relative z-20 px-4 pt-2.5 pb-4 shadow-[0_-8px_28px_rgba(0,0,0,0.08)]"
           >
+            <h1 className="sr-only">Bayniks Express Pickup Map</h1>
             <button
               type="button"
               onClick={() => updateExpanded(true)}
               aria-label="Expand dispatch and destination menu"
-              className="w-full flex justify-center py-1 mb-2.5 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722] rounded-full"
+              className="w-full min-h-[24px] flex justify-center items-center py-1 mb-2 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722] rounded-full"
             >
               <span className="w-10 h-1 rounded-full bg-zinc-300 group-hover:bg-[#FF5722] transition-colors" />
             </button>
@@ -373,7 +374,7 @@ export function MobileCustomerHome({
                   shouldFocusSearchRef.current = true;
                   updateExpanded(true);
                 }}
-                className="flex items-center gap-3 flex-1 py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722] rounded-xl"
+                className="flex items-center gap-3 flex-1 min-h-[44px] py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722] rounded-xl"
               >
                 <Search className="w-5 h-5 text-[#18181B] stroke-[2.2] shrink-0" />
                 <span className="text-[16px] font-bold text-[#18181B]">Where to?</span>
@@ -382,7 +383,7 @@ export function MobileCustomerHome({
               <button
                 type="button"
                 onClick={() => onOpenSchedule?.()}
-                className="bg-white hover:bg-zinc-50 rounded-full px-3 py-1.5 min-h-[36px] shadow-xs border border-zinc-100 flex items-center gap-1.5 text-xs font-bold text-[#18181B] shrink-0 active:scale-95 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722]"
+                className="bg-white hover:bg-zinc-50 rounded-full px-3 py-1.5 min-h-[44px] shadow-xs border border-zinc-100 flex items-center gap-1.5 text-xs font-bold text-[#18181B] shrink-0 active:scale-95 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722]"
               >
                 <CalendarClock className="w-4 h-4 text-[#18181B]" />
                 <span>Later</span>
@@ -404,7 +405,7 @@ export function MobileCustomerHome({
               type="button"
               onClick={() => updateExpanded(false)}
               aria-label="Back to live map"
-              className="inline-flex items-center gap-1 text-xs font-bold text-zinc-600 hover:text-[#18181B] py-1.5 px-1 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722]"
+              className="inline-flex items-center gap-1 min-h-[44px] text-xs font-bold text-zinc-700 hover:text-[#18181B] py-1.5 px-2 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722]"
             >
               <ChevronDown className="w-4 h-4" />
               <span>Map</span>
@@ -413,8 +414,10 @@ export function MobileCustomerHome({
               type="button"
               onClick={() => updateExpanded(false)}
               aria-label="Collapse menu"
-              className="w-10 h-1 rounded-full bg-zinc-300"
-            />
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722] rounded-full"
+            >
+              <span className="w-10 h-1 rounded-full bg-zinc-300" />
+            </button>
             <div className="w-10" />
           </div>
 
@@ -443,7 +446,7 @@ export function MobileCustomerHome({
                   type="button"
                   onClick={() => setShowVerifyCard(false)}
                   aria-label="Dismiss identity verification card"
-                  className="p-1 text-zinc-500 hover:text-[#18181B] shrink-0"
+                  className="min-w-[44px] min-h-[44px] flex items-center justify-center text-zinc-600 hover:text-[#18181B] shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722]"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -501,7 +504,7 @@ export function MobileCustomerHome({
                 <circle cx="44.5" cy="17.5" r="2" fill="#FF5722" />
               </svg>
               <span className="text-[13px] font-bold text-[#18181B] leading-tight">Dispatch</span>
-              <span className="text-[11px] text-zinc-500 mt-0.5 leading-tight">
+              <span className="text-[11px] text-zinc-600 mt-0.5 leading-tight">
                 Instant pickup
               </span>
             </button>
@@ -526,7 +529,7 @@ export function MobileCustomerHome({
                 <path d="M15 10.5 V14.5 L17.8 16" stroke="#FFFFFF" strokeWidth="1.8" strokeLinecap="round" fill="none" />
               </svg>
               <span className="text-[13px] font-bold text-[#18181B] leading-tight">Schedule</span>
-              <span className="text-[11px] text-zinc-500 mt-0.5 leading-tight">Book ahead</span>
+              <span className="text-[11px] text-zinc-600 mt-0.5 leading-tight">Book ahead</span>
             </button>
 
             {/* Tile 3: Bayniks Send */}
@@ -549,7 +552,7 @@ export function MobileCustomerHome({
               <span className="text-[13px] font-bold text-[#18181B] leading-tight">
                 Bayniks Send
               </span>
-              <span className="text-[11px] text-zinc-500 mt-0.5 leading-tight">
+              <span className="text-[11px] text-zinc-600 mt-0.5 leading-tight">
                 Send or receive
               </span>
             </button>
@@ -564,7 +567,7 @@ export function MobileCustomerHome({
               <div className="flex items-center gap-2 min-w-0">
                 <span className="w-2.5 h-2.5 rounded-full bg-[#FF5722] shrink-0" />
                 <div className="min-w-0">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 block leading-none">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-600 block leading-none">
                     Pickup Location
                   </span>
                   <span
@@ -575,7 +578,7 @@ export function MobileCustomerHome({
                   </span>
                 </div>
               </div>
-              <div className="flex items-center gap-2.5 shrink-0">
+              <div className="flex items-center gap-1 shrink-0">
                 <button
                   type="button"
                   data-testid="search-pickup-button"
@@ -586,7 +589,7 @@ export function MobileCustomerHome({
                       shouldFocusPickupSearchRef.current = true;
                     }
                   }}
-                  className="text-[11px] font-bold text-[#18181B] hover:text-[#FF5722] underline underline-offset-2 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722] rounded"
+                  className="min-h-[44px] px-1.5 inline-flex items-center text-[11px] font-bold text-[#18181B] hover:text-[#C2410C] underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722] rounded"
                 >
                   {isSearchingPickup ? 'Close' : 'Search pickup'}
                 </button>
@@ -597,7 +600,7 @@ export function MobileCustomerHome({
                     setIsAdjustingPin(true);
                     updateExpanded(false);
                   }}
-                  className="text-[11px] font-bold text-[#FF5722] hover:underline py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722] rounded"
+                  className="min-h-[44px] px-1.5 inline-flex items-center text-[11px] font-bold text-[#C2410C] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722] rounded"
                 >
                   Adjust pin
                 </button>
@@ -613,6 +616,8 @@ export function MobileCustomerHome({
                     <MapPin className="w-4 h-4 text-[#FF5722] shrink-0" />
                   )}
                   <input
+                    id="mobile-pickup-search-input"
+                    name="pickupSearch"
                     ref={pickupSearchInputRef}
                     type="text"
                     value={pickupSearchQuery}
@@ -620,14 +625,14 @@ export function MobileCustomerHome({
                     placeholder="Search exact pickup (e.g. TA Lagbaja Cantonment)"
                     aria-label="Search exact pickup location"
                     data-testid="pickup-location-search-input"
-                    className="w-full bg-transparent text-xs font-semibold text-[#18181B] placeholder:text-zinc-400 focus:outline-none"
+                    className="w-full bg-transparent text-xs font-semibold text-[#18181B] placeholder:text-zinc-500 focus:outline-none"
                   />
                   {pickupSearchQuery && (
                     <button
                       type="button"
                       onClick={() => setPickupSearchQuery('')}
                       aria-label="Clear pickup search"
-                      className="p-0.5 text-zinc-400 hover:text-[#18181B]"
+                      className="min-w-[44px] min-h-[44px] flex items-center justify-center text-zinc-600 hover:text-[#18181B] rounded-full"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -672,6 +677,8 @@ export function MobileCustomerHome({
                 <Search className="w-5 h-5 text-[#18181B] stroke-[2.2] shrink-0" />
               )}
               <input
+                id="mobile-where-to-search-input"
+                name="destinationSearch"
                 ref={searchInputRef}
                 type="text"
                 value={searchQuery}
@@ -702,7 +709,7 @@ export function MobileCustomerHome({
                   type="button"
                   onClick={() => setSearchQuery('')}
                   aria-label="Clear destination search"
-                  className="p-1 text-zinc-500 hover:text-[#18181B] shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722] rounded"
+                  className="min-w-[44px] min-h-[44px] flex items-center justify-center text-zinc-600 hover:text-[#18181B] shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722] rounded-full"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -712,7 +719,7 @@ export function MobileCustomerHome({
             <button
               type="button"
               onClick={() => onOpenSchedule?.()}
-              className="bg-white hover:bg-zinc-50 rounded-full px-3 py-1.5 min-h-[36px] shadow-xs border border-zinc-100 flex items-center gap-1.5 text-xs font-bold text-[#18181B] shrink-0 active:scale-95 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722]"
+              className="bg-white hover:bg-zinc-50 rounded-full px-3 py-1.5 min-h-[44px] shadow-xs border border-zinc-100 flex items-center gap-1.5 text-xs font-bold text-[#18181B] shrink-0 active:scale-95 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722]"
             >
               <CalendarClock className="w-4 h-4 text-[#18181B]" />
               <span>Later</span>
@@ -785,7 +792,7 @@ export function MobileCustomerHome({
             ) : (
               <div data-testid="recent-searches-section" className="py-2">
                 <div className="flex items-center justify-between px-1 pb-1.5">
-                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-zinc-500">
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-zinc-600">
                     Recent searches
                   </span>
                   {recentSearches.length > 0 && (
@@ -796,7 +803,7 @@ export function MobileCustomerHome({
                         setRecentSearches([]);
                       }}
                       aria-label="Clear recent searches"
-                      className="text-[11px] font-bold text-[#FF5722] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722] rounded px-1"
+                      className="min-h-[44px] px-2 inline-flex items-center text-[11px] font-bold text-[#C2410C] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722] rounded"
                     >
                       Clear
                     </button>
@@ -839,7 +846,7 @@ export function MobileCustomerHome({
                           type="button"
                           onClick={() => setRecentSearches(removeRecentSearch(item.id))}
                           aria-label={`Remove ${item.mainText} from recent searches`}
-                          className="w-9 h-9 rounded-full flex items-center justify-center text-zinc-400 hover:text-[#18181B] hover:bg-zinc-100 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722]"
+                          className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-zinc-600 hover:text-[#18181B] hover:bg-zinc-100 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722]"
                         >
                           <X className="w-4 h-4" />
                         </button>
@@ -875,10 +882,10 @@ export function MobileCustomerHome({
                 <Clock className="w-5 h-5 stroke-[2]" />
               </div>
               <div className="flex-1 min-w-0">
-                <p className="text-[14px] font-semibold text-[#FF5722] leading-snug">
+                <p className="text-[14px] font-semibold text-[#C2410C] leading-snug">
                   Always arrive on time
                 </p>
-                <p className="text-xs text-zinc-500 mt-0.5">
+                <p className="text-xs text-zinc-600 mt-0.5">
                   Schedule pickup & drop-off windows ahead
                 </p>
               </div>

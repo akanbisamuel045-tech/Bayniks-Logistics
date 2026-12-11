@@ -97,8 +97,8 @@ describe('PWA & TWA Groundwork Verification', () => {
       expect(viewport.themeColor).toBe('#FF6D1F');
       expect(viewport.width).toBe('device-width');
       expect(viewport.initialScale).toBe(1);
-      expect(viewport.maximumScale).toBe(1);
-      expect(viewport.userScalable).toBe(false);
+      expect(viewport.maximumScale).toBeUndefined();
+      expect(viewport.userScalable).toBeUndefined();
       expect(viewport.viewportFit).toBe('cover');
     });
   });

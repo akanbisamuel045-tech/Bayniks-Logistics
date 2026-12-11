@@ -341,60 +341,62 @@ export default function BookingPage() {
       ) : activeTab === 'dashboard' ? (
         <div className="flex-1 flex flex-col h-full w-full min-w-0 overflow-hidden relative bg-white lg:bg-slate-50">
           {/* Mobile Bolt-Style Map + Adventure Sheet (< 1024px) */}
-          <MobileCustomerHome
-            initialExpanded={mobileHomeExpanded}
-            onExpandedChange={setMobileHomeExpanded}
-            initialPickup={
-              pinnedCustomerPickup?.address && pinnedCustomerPickup?.landmark
-                ? {
-                    address: pinnedCustomerPickup.address,
-                    landmark: pinnedCustomerPickup.landmark,
-                    location: pinnedCustomerPickup.location,
-                  }
-                : null
-            }
-            onSelectDestination={(dest) => {
-              if (dest.address) {
-                const resolvedLocation = dest.location ?? { lat: 6.5774, lng: 3.3212 };
-                setSelectedDestination({
-                  address: dest.address,
-                  landmark: dest.landmark,
-                  location: resolvedLocation,
-                });
-                setStops([
-                  {
+          <main className="flex-1 flex flex-col h-full w-full min-h-0 lg:hidden">
+            <MobileCustomerHome
+              initialExpanded={mobileHomeExpanded}
+              onExpandedChange={setMobileHomeExpanded}
+              initialPickup={
+                pinnedCustomerPickup?.address && pinnedCustomerPickup?.landmark
+                  ? {
+                      address: pinnedCustomerPickup.address,
+                      landmark: pinnedCustomerPickup.landmark,
+                      location: pinnedCustomerPickup.location,
+                    }
+                  : null
+              }
+              onSelectDestination={(dest) => {
+                if (dest.address) {
+                  const resolvedLocation = dest.location ?? { lat: 6.5774, lng: 3.3212 };
+                  setSelectedDestination({
                     address: dest.address,
                     landmark: dest.landmark,
                     location: resolvedLocation,
-                  },
-                ]);
-              } else {
+                  });
+                  setStops([
+                    {
+                      address: dest.address,
+                      landmark: dest.landmark,
+                      location: resolvedLocation,
+                    },
+                  ]);
+                } else {
+                  setSelectedDestination(null);
+                }
+                navigateToTab('new_delivery');
+              }}
+              onOpenSend={() => {
                 setSelectedDestination(null);
-              }
-              navigateToTab('new_delivery');
-            }}
-            onOpenSend={() => {
-              setSelectedDestination(null);
-              navigateToTab('new_delivery');
-            }}
-            onOpenSchedule={() => navigateToTab('schedule')}
-            onOpenVerifyIdentity={() => router.push('/auth/signin')}
-            onLocationUpdated={(coords) => {
-              setPinnedCustomerPickup((prev) => ({
-                address: prev?.address,
-                landmark: prev?.landmark,
-                location: coords,
-              }));
-              setPickup((prev) => ({
-                ...prev,
-                location: coords,
-              }));
-            }}
-            onPickupPinChange={(pin) => {
-              setPinnedCustomerPickup(pin);
-              setPickup(pin);
-            }}
-          />
+                navigateToTab('new_delivery');
+              }}
+              onOpenSchedule={() => navigateToTab('schedule')}
+              onOpenVerifyIdentity={() => router.push('/auth/signin')}
+              onLocationUpdated={(coords) => {
+                setPinnedCustomerPickup((prev) => ({
+                  address: prev?.address,
+                  landmark: prev?.landmark,
+                  location: coords,
+                }));
+                setPickup((prev) => ({
+                  ...prev,
+                  location: coords,
+                }));
+              }}
+              onPickupPinChange={(pin) => {
+                setPinnedCustomerPickup(pin);
+                setPickup(pin);
+              }}
+            />
+          </main>
 
           {/* Desktop Navigation & Workstation (>= 1024px) */}
           <div className="hidden lg:flex flex-1 flex-col h-full w-full min-w-0 overflow-hidden relative">
@@ -450,14 +452,14 @@ export default function BookingPage() {
                 onClick={handleGoBack}
                 aria-label="Go back to previous page"
                 data-testid="booking-back-btn"
-                className="px-3.5 py-2 min-h-[40px] rounded-xl bg-white border border-slate-200 text-xs font-mono font-bold text-slate-700 hover:text-slate-900 hover:border-[#FF6D1F] shadow-sm flex items-center space-x-1.5 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722]"
+                className="px-3.5 py-2 min-h-[44px] rounded-xl bg-white border border-slate-200 text-xs font-mono font-bold text-slate-700 hover:text-slate-900 hover:border-[#FF6D1F] shadow-sm flex items-center space-x-1.5 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722]"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
                 <span>Back</span>
               </button>
-              <div className="text-xs font-mono text-[#FF6D1F] font-bold">
+              <h1 className="text-xs font-mono text-[#C2410C] font-extrabold">
                 Express Dispatch Booking
-              </div>
+              </h1>
             </div>
 
             {/* Dual-Column Layout on Desktop: Booking Form + Live GPS Radar (Mini map hidden on mobile under button) */}

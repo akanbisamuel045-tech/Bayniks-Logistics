@@ -122,6 +122,8 @@ export function DesktopHeader({
           </span>
           <input
             id="desktopOmniSearchInput"
+            name="desktopOmniSearch"
+            aria-label="Search waybill ID or recipient"
             type="text"
             value={searchQuery}
             onChange={(e) => onSearchChange?.(e.target.value)}
@@ -168,6 +170,7 @@ export function DesktopHeader({
           type="button"
           onClick={() => router.push('/vendor')}
           title="Vendor Bulk Multi-Stop Dispatch"
+          aria-label="Vendor Bulk Multi-Stop Dispatch"
           className="hidden xl:flex w-9 h-9 md:w-10 md:h-10 rounded-2xl bg-neutral-100 hover:bg-neutral-200 text-neutral-900 border border-neutral-200/80 items-center justify-center transition active:scale-90"
         >
           <FileSpreadsheet className="w-4 h-4 text-neutral-700" />
@@ -178,6 +181,7 @@ export function DesktopHeader({
           type="button"
           onClick={() => router.push('/admin')}
           title="Super-Admin & Fleet Command Center"
+          aria-label="Super-Admin & Fleet Command Center"
           className="hidden xl:flex w-9 h-9 md:w-10 md:h-10 rounded-2xl bg-neutral-100 hover:bg-neutral-200 text-neutral-900 border border-neutral-200/80 items-center justify-center transition active:scale-90"
         >
           <ShieldCheck className="w-4 h-4 text-neutral-700" />

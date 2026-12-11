@@ -655,9 +655,9 @@ export function BookingForm({
         {/* 1 & 2. Motorcycle Dispatch Category & Package Size (Desktop >= lg only; hidden on mobile view) */}
         <div className="hidden lg:block space-y-5" data-testid="desktop-only-dispatch-meta">
           <div>
-            <label className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-500 mb-2 block">
+            <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-600 mb-2 block">
               Fleet Dispatch Category
-            </label>
+            </div>
             <div className="bg-orange-50/50 border border-orange-200 rounded-2xl p-4 flex items-center justify-between shadow-sm relative overflow-hidden">
               <div className="flex items-center space-x-3.5">
                 <div className="w-10 h-10 rounded-xl bg-bayniks-orange/15 text-bayniks-orange flex items-center justify-center flex-shrink-0">
@@ -683,9 +683,9 @@ export function BookingForm({
           </div>
 
           <div>
-            <label className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-500 mb-2 block">
+            <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-600 mb-2 block">
               Parcel Weight & Envelope Size
-            </label>
+            </div>
             <div className="grid grid-cols-3 gap-2">
               {[
                 { id: 'document' as PackageSizeCategory, label: 'Document Pouch', desc: 'Up to 2kg', icon: FileText },
@@ -706,7 +706,7 @@ export function BookingForm({
                   >
                     <IconComp className="w-5 h-5 text-bayniks-orange mb-1.5" />
                     <div className="text-xs font-bold leading-tight text-slate-900">{cat.label}</div>
-                    <div className="text-[10px] text-slate-500 font-mono mt-0.5">{cat.desc}</div>
+                    <div className="text-[10px] text-slate-600 font-mono mt-0.5">{cat.desc}</div>
                   </button>
                 );
               })}
@@ -717,10 +717,10 @@ export function BookingForm({
         {/* Compact Mobile Parcel Size Selector (< lg) */}
         <div className="lg:hidden space-y-2" data-testid="mobile-package-size-selector">
           <div className="flex items-center justify-between">
-            <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
               Parcel Size
-            </label>
-            <span className="text-[11px] font-semibold text-slate-500">Express Bike</span>
+            </div>
+            <span className="text-[11px] font-semibold text-slate-600">Express Bike</span>
           </div>
           <div className="grid grid-cols-3 gap-2">
             {[
@@ -745,7 +745,7 @@ export function BookingForm({
                     <IconComp className="w-3.5 h-3.5 text-bayniks-orange shrink-0" />
                     <span className="text-xs font-bold leading-tight">{cat.label}</span>
                   </div>
-                  <div className="text-[10px] text-slate-500 mt-0.5">{cat.weight}</div>
+                  <div className="text-[10px] text-slate-600 mt-0.5">{cat.weight}</div>
                 </button>
               );
             })}
@@ -757,11 +757,11 @@ export function BookingForm({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center flex-wrap gap-1.5 text-xs font-bold text-emerald-700 min-w-0">
               <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block shrink-0" />
-              <span className="tracking-wider uppercase font-mono whitespace-nowrap">1. PICKUP POINT</span>
+              <h2 className="tracking-wider uppercase font-mono whitespace-nowrap">1. PICKUP POINT</h2>
               {isUsingExactPin && (
                 <span
                   data-testid="exact-pinpoint-badge"
-                  className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-orange-50 text-[#FF5722] border border-orange-200 normal-case whitespace-nowrap shrink-0"
+                  className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-orange-50 text-[#C2410C] border border-orange-200 normal-case whitespace-nowrap shrink-0"
                 >
                   Exact Pinpoint
                 </span>
@@ -771,7 +771,7 @@ export function BookingForm({
             <button
               type="button"
               onClick={handleUseMyGpsPinpoint}
-              className="inline-flex items-center gap-1 text-[11px] font-bold text-[#FF5722] hover:underline whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1 min-h-[44px] px-1 text-[11px] font-bold text-[#C2410C] hover:underline whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722] rounded"
             >
               <Crosshair className={`w-3.5 h-3.5 ${isLocatingPickup ? 'animate-spin' : ''}`} />
               <span>{isLocatingPickup ? 'Pinpointing...' : 'Use my GPS pin'}</span>
@@ -779,10 +779,12 @@ export function BookingForm({
           </div>
 
           <div className="relative">
-            <label className="text-[11px] text-slate-600 font-medium block mb-1">
+            <label htmlFor="booking-pickup-address" className="text-[11px] text-slate-700 font-medium block mb-1">
               Pickup Address
             </label>
             <input
+              id="booking-pickup-address"
+              name="pickupAddress"
               type="text"
               value={pickupAddress}
               onChange={(e) => {
@@ -825,12 +827,14 @@ export function BookingForm({
           </div>
 
           <div>
-            <label className="text-[11px] text-slate-700 font-medium block mb-1 flex items-center gap-1">
-              <MapPin className="w-3.5 h-3.5 text-bayniks-orange" />
+            <label htmlFor="booking-pickup-landmark" className="text-[11px] text-slate-700 font-medium block mb-1 flex items-center gap-1">
+              <MapPin className="w-3.5 h-3.5 text-[#C2410C]" />
               <span>Landmark / Nearest Junction</span>
-              <span className="text-bayniks-orange font-mono text-[10px] font-bold">*MANDATORY FOR RIDER</span>
+              <span className="text-[#C2410C] font-mono text-[10px] font-bold">*MANDATORY FOR RIDER</span>
             </label>
             <input
+              id="booking-pickup-landmark"
+              name="pickupLandmark"
               type="text"
               required
               value={pickupLandmark}
@@ -846,8 +850,11 @@ export function BookingForm({
 
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="text-[11px] text-slate-600 font-medium block mb-1">Sender Name</label>
+              <label htmlFor="booking-sender-name" className="text-[11px] text-slate-700 font-medium block mb-1">Sender Name</label>
               <input
+                id="booking-sender-name"
+                name="senderName"
+                autoComplete="name"
                 type="text"
                 required
                 value={senderName}
@@ -856,8 +863,11 @@ export function BookingForm({
               />
             </div>
             <div>
-              <label className="text-[11px] text-slate-600 font-medium block mb-1">Sender Phone</label>
+              <label htmlFor="booking-sender-phone" className="text-[11px] text-slate-700 font-medium block mb-1">Sender Phone</label>
               <input
+                id="booking-sender-phone"
+                name="senderPhone"
+                autoComplete="tel"
                 type="text"
                 required
                 value={senderPhone}
@@ -871,14 +881,14 @@ export function BookingForm({
         {/* 4. Multi-Stop Dropoffs */}
         <div className="space-y-3">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-600 font-mono">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-700 font-mono">
               Delivery Stops ({stops.length}/5)
-            </span>
+            </h2>
             {stops.length < 5 && (
               <button
                 type="button"
                 onClick={handleAddStop}
-                className="text-xs text-bayniks-orange hover:text-bayniks-orangeDark font-bold flex items-center gap-1"
+                className="min-h-[44px] px-1 text-xs text-[#C2410C] hover:text-[#9A3412] font-bold flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722] rounded"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Add Another Drop-off Stop</span>
@@ -893,16 +903,16 @@ export function BookingForm({
             >
               <div className="flex items-center justify-between">
                 <div className="flex items-center space-x-2 text-xs font-bold text-sky-700">
-                  <span className="w-5 h-5 rounded-full bg-sky-500 text-white font-mono font-bold flex items-center justify-center text-[10px]">
+                  <span className="w-5 h-5 rounded-full bg-sky-600 text-white font-mono font-bold flex items-center justify-center text-[10px]">
                     {index + 1}
                   </span>
-                  <span className="font-mono uppercase tracking-wider">DROP-OFF STOP {index + 1}</span>
+                  <h3 className="font-mono uppercase tracking-wider">DROP-OFF STOP {index + 1}</h3>
                 </div>
                 {stops.length > 1 && (
                   <button
                     type="button"
                     onClick={() => handleRemoveStop(stop.id)}
-                    className="text-slate-400 hover:text-rose-600 text-xs transition-colors flex items-center gap-1"
+                    className="min-h-[44px] px-2 text-slate-600 hover:text-rose-700 text-xs transition-colors flex items-center gap-1"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>Remove</span>
@@ -911,8 +921,10 @@ export function BookingForm({
               </div>
 
               <div className="relative">
-                <label className="text-[11px] text-slate-600 font-medium block mb-1">Drop-off Address</label>
+                <label htmlFor={`booking-stop-${stop.id}-address`} className="text-[11px] text-slate-700 font-medium block mb-1">Drop-off Address</label>
                 <input
+                  id={`booking-stop-${stop.id}-address`}
+                  name={`stop-${index + 1}-dropoffAddress`}
                   type="text"
                   value={stop.dropoffAddress}
                   onChange={(e) => {
@@ -962,12 +974,14 @@ export function BookingForm({
               </div>
 
               <div>
-                <label className="text-[11px] text-slate-700 font-medium block mb-1 flex items-center gap-1">
-                  <MapPin className="w-3.5 h-3.5 text-sky-600" />
+                <label htmlFor={`booking-stop-${stop.id}-landmark`} className="text-[11px] text-slate-700 font-medium block mb-1 flex items-center gap-1">
+                  <MapPin className="w-3.5 h-3.5 text-sky-700" />
                   <span>Drop-off Landmark</span>
-                  <span className="text-sky-600 font-mono text-[10px] font-bold">*MANDATORY</span>
+                  <span className="text-sky-700 font-mono text-[10px] font-bold">*MANDATORY</span>
                 </label>
                 <input
+                  id={`booking-stop-${stop.id}-landmark`}
+                  name={`stop-${index + 1}-dropoffLandmark`}
                   type="text"
                   required
                   value={stop.dropoffLandmark}
@@ -979,8 +993,10 @@ export function BookingForm({
 
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="text-[11px] text-slate-600 font-medium block mb-1">Recipient Name</label>
+                  <label htmlFor={`booking-stop-${stop.id}-recipient-name`} className="text-[11px] text-slate-700 font-medium block mb-1">Recipient Name</label>
                   <input
+                    id={`booking-stop-${stop.id}-recipient-name`}
+                    name={`stop-${index + 1}-recipientName`}
                     type="text"
                     required
                     value={stop.recipientName}
@@ -990,8 +1006,10 @@ export function BookingForm({
                   />
                 </div>
                 <div>
-                  <label className="text-[11px] text-slate-600 font-medium block mb-1">Recipient Phone</label>
+                  <label htmlFor={`booking-stop-${stop.id}-recipient-phone`} className="text-[11px] text-slate-700 font-medium block mb-1">Recipient Phone</label>
                   <input
+                    id={`booking-stop-${stop.id}-recipient-phone`}
+                    name={`stop-${index + 1}-recipientPhone`}
                     type="text"
                     required
                     value={stop.recipientPhone}
@@ -1003,8 +1021,10 @@ export function BookingForm({
               </div>
 
               <div>
-                <label className="text-[11px] text-slate-600 font-medium block mb-1">Package Description</label>
+                <label htmlFor={`booking-stop-${stop.id}-package-desc`} className="text-[11px] text-slate-700 font-medium block mb-1">Package Description</label>
                 <input
+                  id={`booking-stop-${stop.id}-package-desc`}
+                  name={`stop-${index + 1}-packageDescription`}
                   type="text"
                   value={stop.packageDescription}
                   onChange={(e) => handleUpdateStop(stop.id, 'packageDescription', e.target.value)}
@@ -1072,7 +1092,7 @@ export function BookingForm({
                     <span className="font-bold text-slate-900 text-sm block">Authoritative Total Fare</span>
                     <span className="text-[10px] text-slate-500 font-mono">Inclusive of 15% platform commission</span>
                   </div>
-                  <span className="font-extrabold text-bayniks-orange text-xl font-mono">
+                  <span className="font-extrabold text-[#C2410C] text-xl font-mono">
                     {formatNaira(fareEstimate.totalFareKobo)}
                   </span>
                 </div>
@@ -1089,10 +1109,10 @@ export function BookingForm({
         <div className="lg:hidden space-y-3" data-testid="mobile-payment-fare-summary">
           <div className="rounded-2xl px-4 py-3 bg-orange-50/70 border border-orange-200 flex items-center justify-between">
             <div>
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-700 block">
                 Estimated Fare • Paystack
               </span>
-              <span className="text-[11px] text-slate-600 font-medium">
+              <span className="text-[11px] text-slate-700 font-medium">
                 {isCalculatingFare
                   ? 'Calculating Lagos route...'
                   : fareEstimate
@@ -1101,7 +1121,7 @@ export function BookingForm({
               </span>
             </div>
             <div className="text-right">
-              <span className="text-lg font-extrabold text-bayniks-orange">
+              <span className="text-lg font-extrabold text-[#C2410C]">
                 {fareEstimate ? formatNaira(fareEstimate.totalFareKobo) : '₦—'}
               </span>
             </div>
@@ -1112,7 +1132,7 @@ export function BookingForm({
         <button
           type="submit"
           disabled={isSubmitting}
-          className="w-full h-12 md:h-14 bg-bayniks-orange hover:bg-bayniks-orangeDark text-white font-bold text-sm md:text-base rounded-2xl transition-all duration-150 shadow-bolt-glow active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center space-x-2"
+          className="w-full h-12 md:h-14 bg-[#C2410C] hover:bg-[#9A3412] text-white font-bold text-sm md:text-base rounded-2xl transition-all duration-150 shadow-bolt-glow active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center space-x-2"
         >
           {isSubmitting ? (
             <span>Preparing Checkout...</span>

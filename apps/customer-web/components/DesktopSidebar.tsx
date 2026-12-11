@@ -100,6 +100,7 @@ export function DesktopSidebar({
             type="button"
             onClick={onToggleCollapse}
             title={collapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
+            aria-label={collapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
             className="w-8 h-8 rounded-xl bg-neutral-100 hover:bg-neutral-200 text-neutral-900 flex items-center justify-center transition active:scale-95"
           >
             <Menu className="w-4 h-4 text-neutral-900 stroke-[2.2]" />
@@ -413,6 +414,7 @@ export function DesktopSidebar({
             onClick={() => handleNav('profile')}
             className="w-8 h-8 rounded-xl bg-white hover:bg-neutral-200 text-neutral-900 border border-neutral-200/90 flex items-center justify-center transition active:scale-95 shadow-2xs"
             title="Settings"
+            aria-label="Settings"
           >
             <Settings className="w-3.5 h-3.5 text-neutral-900 stroke-[2.2]" />
           </button>
