@@ -784,7 +784,7 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
     if (targetUrl) {
       try {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 5000);
+        const timeoutId = setTimeout(() => controller.abort(), 30000);
         const res = await fetch(`${targetUrl}/api/v1/auth/login`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -838,6 +838,9 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
             authToken: token,
             refreshToken,
             simulationMode: false,
+          });
+          await get().fetchRiderProfile(targetUrl).catch(() => {});
+          set({
             isAuthModalOpen: false,
             isSubmitting: false,
           });
@@ -902,7 +905,7 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
     if (targetUrl && (!get().simulationMode || apiBaseUrl)) {
       try {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 5000);
+        const timeoutId = setTimeout(() => controller.abort(), 30000);
         const res = await fetch(`${targetUrl}/api/v1/auth/register`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1017,7 +1020,7 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
     if (targetUrl && (!get().simulationMode || apiBaseUrl)) {
       try {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 5000);
+        const timeoutId = setTimeout(() => controller.abort(), 30000);
         const res = await fetch(`${targetUrl}/api/v1/auth/verify-otp`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

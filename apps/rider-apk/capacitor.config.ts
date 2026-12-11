@@ -15,18 +15,23 @@ const config: CapacitorConfig = {
     allowMixedContent: isDebugCleartext,
   },
   plugins: {
+    SystemBars: {
+      insetsHandling: 'native',
+      style: 'LIGHT',
+    },
     SplashScreen: {
-      launchShowDuration: 2000,
-      launchAutoHide: false,
-      backgroundColor: '#090D16',
+      launchShowDuration: 500,
+      launchAutoHide: true,
+      backgroundColor: '#FFFFFF',
       showSpinner: false,
       androidScaleType: 'CENTER_CROP',
-      splashFullScreen: true,
-      splashImmersive: true,
+      splashFullScreen: false,
+      splashImmersive: false,
     },
     StatusBar: {
-      style: 'DARK',
-      backgroundColor: '#090D16',
+      overlaysWebView: false,
+      style: 'LIGHT',
+      backgroundColor: '#FFFFFF',
     },
   },
 };

@@ -369,6 +369,11 @@ const MapLibreVectorCanvas: React.FC<{
     let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
 
     const initMap = async () => {
+      try {
+        (maplibregl as any).setWorkerUrl?.('/maplibre-gl-worker.mjs');
+      } catch {
+        // Ignore if worker URL configuration is unsupported
+      }
       const resolvedStyle = await loadSanitizedRiderStyle(OPENFREEMAP_POSITRON_STYLE_URL);
       if (isDisposed || !containerRef.current) return;
 

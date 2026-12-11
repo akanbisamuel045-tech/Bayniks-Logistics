@@ -26,9 +26,10 @@ export class NativeLifecycleService {
     }
 
     try {
-      // 1. Configure dark status bar
-      await StatusBar.setStyle({ style: Style.Dark });
-      await StatusBar.setBackgroundColor({ color: '#090D16' });
+      // 1. Reserve dedicated top status bar space with readable dark icons on white background
+      await StatusBar.setOverlaysWebView({ overlay: false });
+      await StatusBar.setStyle({ style: Style.Light });
+      await StatusBar.setBackgroundColor({ color: '#FFFFFF' });
     } catch {
       // Ignore if not supported on platform
     }
