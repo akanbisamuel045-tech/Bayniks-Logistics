@@ -1,0 +1,38 @@
+services:
+  - type: web
+    name: bayniks-api
+    runtime: node
+    plan: free
+    buildCommand: npm ci && npm run build --workspace=@logistics/shared-types && npm run build --workspace=api
+    startCommand: npm run start --workspace=api
+    healthCheckPath: /api/v1/health/live
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PUBLIC_WEB_URL
+        value: https://bayniks-customer.vercel.app
+      - key: ALLOW_LOCAL_STORAGE_FALLBACK
+        value: "true"
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: MONGODB_URI
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      - key: TERMII_API_KEY
+        sync: false
+      - key: TERMII_BASE_URL
+        sync: false
+      - key: TERMII_SENDER_ID
+        sync: false
+      - key: PAYSTACK_SECRET_KEY
+        sync: false
+      - key: GOOGLE_MAPS_API_KEY
+        sync: false
