@@ -114,6 +114,22 @@ describe('Feature 3: Native Android Capacitor & Device Integrations', () => {
     expect(receivedOffers[0]?.trackingCode).toBe('LGS-PUSH-1');
   });
 
+  it('skips native Android PushNotifications.register() when Firebase google-services.json is not bundled', async () => {
+    vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+    vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('android');
+
+    const onPushError = vi.fn();
+    const res = await registerDispatchPushNotifications({
+      onToken: vi.fn(),
+      onPushError,
+      hasAndroidFcmConfig: false,
+    });
+
+    expect(res).toEqual({ supported: false, registered: false });
+    expect(pushMocks.register).not.toHaveBeenCalled();
+    expect(onPushError).toHaveBeenCalledWith(expect.stringMatching(/google-services\.json/i));
+  });
+
   it('captures native camera photo via @capacitor/camera and compresses under 300KB', async () => {
     vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
     cameraMocks.requestPermissions.mockResolvedValue({ camera: 'granted', photos: 'granted' });

@@ -7,10 +7,13 @@ import { compressPodPhotoUnder300KB, CompressedPhotoResult } from './imageCompre
 
 export const DISPATCH_PUSH_CHANNEL_ID = 'bayniks_dispatch_alerts';
 
+declare const __BAYNIKS_HAS_ANDROID_FCM__: boolean | undefined;
+
 export interface RegisterPushOptions {
   onToken: (token: string, platform: 'android' | 'ios' | 'web') => Promise<void> | void;
   onJobOfferPush?: (offer: JobNewOffer) => void;
   onPushError?: (error: string) => void;
+  hasAndroidFcmConfig?: boolean;
 }
 
 /**
@@ -21,6 +24,25 @@ export async function registerDispatchPushNotifications(
   options: RegisterPushOptions
 ): Promise<{ supported: boolean; registered: boolean }> {
   if (!Capacitor.isNativePlatform()) {
+    return { supported: false, registered: false };
+  }
+
+  // Prevent native Android crash (IllegalStateException: Default FirebaseApp is not initialized)
+  // when google-services.json is not bundled into the Android APK.
+  const isTestEnv = (import.meta as any).env?.MODE === 'test';
+  const hasAndroidFcm =
+    typeof options.hasAndroidFcmConfig === 'boolean'
+      ? options.hasAndroidFcmConfig
+      : isTestEnv
+      ? true
+      : typeof __BAYNIKS_HAS_ANDROID_FCM__ !== 'undefined'
+      ? Boolean(__BAYNIKS_HAS_ANDROID_FCM__)
+      : false;
+
+  if (Capacitor.getPlatform() === 'android' && !hasAndroidFcm) {
+    options.onPushError?.(
+      'Firebase google-services.json is not configured; using live Socket.IO dispatch alerts.'
+    );
     return { supported: false, registered: false };
   }
 

@@ -1,9 +1,18 @@
+import fs from 'fs';
+import path from 'path';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+
+const hasAndroidFirebaseConfig = fs.existsSync(
+  path.resolve(__dirname, 'android/app/google-services.json')
+);
 
 // https://vitejs.dev/config/
 export default defineConfig({
   plugins: [react()],
+  define: {
+    __BAYNIKS_HAS_ANDROID_FCM__: JSON.stringify(hasAndroidFirebaseConfig),
+  },
   optimizeDeps: {
     exclude: ['maplibre-gl'],
   },
