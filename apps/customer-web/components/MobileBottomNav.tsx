@@ -33,7 +33,7 @@ export function MobileBottomNav({
   return (
     <nav
       aria-label="Mobile Primary Navigation"
-      className="fixed bottom-0 inset-x-0 z-50 lg:hidden bg-white border-t border-zinc-200 px-6 h-[64px] flex items-center justify-around"
+      className="fixed bottom-0 inset-x-0 z-50 xl:hidden bg-white border-t border-zinc-200 px-6 h-[64px] flex items-center justify-around md:justify-center md:gap-16"
     >
       {/* Tab 1: Home */}
         <button

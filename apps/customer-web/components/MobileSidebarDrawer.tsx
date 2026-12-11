@@ -71,7 +71,7 @@ export function MobileSidebarDrawer({
   };
 
   return (
-    <div className="fixed inset-0 z-[60] flex lg:hidden">
+    <div className="fixed inset-0 z-[60] flex xl:hidden">
       {/* Backdrop overlay with blur */}
       <div
         className="fixed inset-0 bg-black/60 backdrop-blur-xs transition-opacity"

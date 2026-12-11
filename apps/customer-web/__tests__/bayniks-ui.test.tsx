@@ -5,14 +5,14 @@ import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import '@testing-library/jest-dom/vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
-import { DesktopSidebar } from '../components/DesktopSidebar';
-import { DesktopHeader } from '../components/DesktopHeader';
 import { EnterpriseKpiConsole } from '../components/EnterpriseKpiConsole';
 import { BookingForm } from '../components/BookingForm';
+import { CustomerDesktopGate } from '../components/CustomerDesktopGate';
 import { formatNaira } from '@logistics/shared-types';
 
 // Mock Next.js router
 vi.mock('next/navigation', () => ({
+  usePathname: () => '/',
   useRouter: () => ({
     push: vi.fn(),
     replace: vi.fn(),
@@ -49,39 +49,17 @@ describe('Bayniks UI Alignment Migration: Design System, Tokens & Business Invar
     );
   });
 
-  describe('1. Brand Identity & Atomic Orange Palette', () => {
-    it('renders Bayniks brand identity and Atomic Orange color classes in DesktopSidebar', () => {
-      const { container } = render(
-        <DesktopSidebar
-          collapsed={false}
-          onToggleCollapse={vi.fn()}
-          activeTab="dashboard"
-          onSelectTab={vi.fn()}
-          walletBalanceKobo={4520000}
-        />
+  describe('1. Brand Identity & Mobile-Only Desktop Gate', () => {
+    it('renders Bayniks Dispatch lockup inside CustomerDesktopGate', () => {
+      render(
+        <CustomerDesktopGate>
+          <div>Mobile App Content</div>
+        </CustomerDesktopGate>
       );
 
       expect(screen.getByText('BAYNIKS')).toBeInTheDocument();
-      expect(screen.getByText('Express Logistics')).toBeInTheDocument();
-      expect(screen.getByText('Console Home')).toBeInTheDocument();
-      expect(screen.getByText('Active Deliveries')).toBeInTheDocument();
-
-      // Verify Atomic Orange background/glow classes are present
-      const orangeElements = container.querySelectorAll('.bg-bayniks-orange, .text-bayniks-orange, .shadow-bolt-glow');
-      expect(orangeElements.length).toBeGreaterThan(0);
-    });
-
-    it('renders DesktopHeader with Lagos Hub live status pill and omni-search', () => {
-      render(
-        <DesktopHeader
-          onOpenQrScanner={vi.fn()}
-          onBookDeliveryClick={vi.fn()}
-        />
-      );
-
-      expect(screen.getByText('Hub Online • 99.4% SLA')).toBeInTheDocument();
-      expect(screen.getByPlaceholderText(/Search waybill/i)).toBeInTheDocument();
-      expect(screen.getByText('Book Delivery')).toBeInTheDocument();
+      expect(screen.getByText('DISPATCH')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /Mobile only for now/i })).toBeInTheDocument();
     });
   });
 

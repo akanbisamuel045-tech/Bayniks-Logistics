@@ -24,7 +24,6 @@ import {
   haversineDistanceMeters,
 } from '@logistics/shared-types';
 import {
-  Bike,
   FileText,
   Package,
   Box,
@@ -32,9 +31,6 @@ import {
   Plus,
   Trash2,
   AlertCircle,
-  CreditCard,
-  Banknote,
-  Zap,
   Crosshair,
 } from 'lucide-react';
 
@@ -620,29 +616,7 @@ export function BookingForm({
   };
 
   return (
-    <div className="flex flex-col h-full bg-white lg:border-r border-slate-200 text-slate-900 overflow-y-auto">
-      {/* Header (Desktop >= lg only; hidden on mobile view) */}
-      <div className="hidden lg:block p-5 border-b border-slate-200 bg-white/95 sticky top-0 z-20 backdrop-blur-md">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center space-x-2.5">
-            <div className="w-9 h-9 rounded-xl bg-bayniks-orange text-white flex items-center justify-center font-bold shadow-bolt-glow">
-              <Zap className="w-5 h-5" />
-            </div>
-            <div>
-              <h1 className="text-sm font-bold text-slate-900 tracking-tight uppercase font-mono">
-                Bayniks Dispatch Console
-              </h1>
-              <p className="text-[11px] text-slate-500 font-medium">
-                Lagos Express Motorcycle Dispatch • Sub-45 Min SLA
-              </p>
-            </div>
-          </div>
-          <span className="px-2.5 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-full text-[10px] font-mono font-bold">
-            ● FLEET LIVE
-          </span>
-        </div>
-      </div>
-
+    <div className="flex flex-col h-full bg-white text-slate-900 overflow-y-auto">
       <form onSubmit={handleSubmitBooking} className="p-5 space-y-5 flex-1">
         {/* Error Alert */}
         {formError && (
@@ -652,70 +626,8 @@ export function BookingForm({
           </div>
         )}
 
-        {/* 1 & 2. Motorcycle Dispatch Category & Package Size (Desktop >= lg only; hidden on mobile view) */}
-        <div className="hidden lg:block space-y-5" data-testid="desktop-only-dispatch-meta">
-          <div>
-            <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-600 mb-2 block">
-              Fleet Dispatch Category
-            </div>
-            <div className="bg-orange-50/50 border border-orange-200 rounded-2xl p-4 flex items-center justify-between shadow-sm relative overflow-hidden">
-              <div className="flex items-center space-x-3.5">
-                <div className="w-10 h-10 rounded-xl bg-bayniks-orange/15 text-bayniks-orange flex items-center justify-center flex-shrink-0">
-                  <Bike className="w-6 h-6" />
-                </div>
-                <div>
-                  <div className="font-bold text-sm text-slate-900 flex items-center space-x-2">
-                    <span>Express Dispatch Bike</span>
-                    <span className="text-[10px] font-mono font-bold bg-bayniks-orange/20 text-bayniks-orange px-2 py-0.5 rounded-full border border-bayniks-orange/40">
-                      PARCEL DELIVERY ONLY
-                    </span>
-                  </div>
-                  <div className="text-[11px] text-slate-500 font-medium mt-0.5">
-                    Max 25kg • High-Agility Two-Wheel Courier Across Lagos
-                  </div>
-                </div>
-              </div>
-              <div className="text-right hidden sm:block">
-                <span className="text-[10px] uppercase font-mono text-slate-500 font-semibold block">Base Fare</span>
-                <span className="text-xs font-mono font-bold text-bayniks-orange">₦1,000</span>
-              </div>
-            </div>
-          </div>
-
-          <div>
-            <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-600 mb-2 block">
-              Parcel Weight & Envelope Size
-            </div>
-            <div className="grid grid-cols-3 gap-2">
-              {[
-                { id: 'document' as PackageSizeCategory, label: 'Document Pouch', desc: 'Up to 2kg', icon: FileText },
-                { id: 'standard' as PackageSizeCategory, label: 'Standard Parcel', desc: 'Up to 10kg', icon: Package },
-                { id: 'bulky' as PackageSizeCategory, label: 'Bulky Box', desc: 'Up to 25kg', icon: Box },
-              ].map((cat) => {
-                const IconComp = cat.icon;
-                return (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    onClick={() => setPackageSize(cat.id)}
-                    className={`p-3 rounded-xl border text-left transition-all ${
-                      packageSize === cat.id
-                        ? 'bg-orange-50 border-bayniks-orange text-slate-900 ring-1 ring-bayniks-orange shadow-sm'
-                        : 'bg-white border-slate-200 text-slate-700 hover:border-bayniks-orange/50'
-                    }`}
-                  >
-                    <IconComp className="w-5 h-5 text-bayniks-orange mb-1.5" />
-                    <div className="text-xs font-bold leading-tight text-slate-900">{cat.label}</div>
-                    <div className="text-[10px] text-slate-600 font-mono mt-0.5">{cat.desc}</div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-
-        {/* Compact Mobile Parcel Size Selector (< lg) */}
-        <div className="lg:hidden space-y-2" data-testid="mobile-package-size-selector">
+        {/* Parcel Size Selector (Mobile & Tablet) */}
+        <div className="space-y-2" data-testid="mobile-package-size-selector">
           <div className="flex items-center justify-between">
             <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
               Parcel Size
@@ -1036,77 +948,8 @@ export function BookingForm({
           ))}
         </div>
 
-        {/* 5 & 6. Paystack Badge & Live Fare Breakdown (Desktop >= lg only; hidden on mobile view) */}
-        <div className="hidden lg:block space-y-5" data-testid="desktop-only-payment-fare">
-          <div
-            data-testid="paystack-only-badge-desktop"
-            className="rounded-2xl px-4 py-3 bg-[#18181B] text-white flex items-center justify-between gap-3"
-          >
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-xl bg-white/10 text-[#FF5722] flex items-center justify-center shrink-0">
-                <CreditCard className="w-4 h-4" />
-              </div>
-              <div>
-                <div className="text-xs font-bold text-white">Pay with Paystack</div>
-                <div className="text-[10px] text-zinc-400">Card, Bank Transfer &amp; USSD</div>
-              </div>
-            </div>
-            <span className="text-[10px] font-mono font-bold text-[#FF5722] uppercase">
-              Secured
-            </span>
-          </div>
-
-          <div className="clay-card rounded-2xl p-4 space-y-2.5 bg-white border border-slate-200 shadow-sm">
-            <div className="flex items-center justify-between text-xs text-slate-500 border-b border-slate-100 pb-2">
-              <span className="font-mono font-bold uppercase text-[11px]">Guaranteed Fare Calculation</span>
-              {isCalculatingFare && (
-                <span className="text-bayniks-orange animate-pulse text-[11px] font-mono font-bold">
-                  Routing Lagos GPS...
-                </span>
-              )}
-            </div>
-
-            {fareEstimate ? (
-              <div className="space-y-1.5 text-xs text-slate-600">
-                <div className="flex justify-between">
-                  <span>Base Motorcycle Fare</span>
-                  <span className="font-mono font-bold text-slate-900">{formatNaira(fareEstimate.baseFareKobo)}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>Distance ({fareEstimate.estimatedDistanceKm} km)</span>
-                  <span className="font-mono font-bold text-slate-900">{formatNaira(fareEstimate.distanceFareKobo)}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>Lagos Traffic & ETA (~{fareEstimate.estimatedDurationMinutes} mins)</span>
-                  <span className="font-mono font-bold text-slate-900">{formatNaira(fareEstimate.durationTrafficFareKobo)}</span>
-                </div>
-                {fareEstimate.multiStopSurchargeKobo > 0 && (
-                  <div className="flex justify-between text-sky-700 font-mono font-bold">
-                    <span>Multi-Stop Surcharge ({stops.length - 1} extra stop)</span>
-                    <span>+{formatNaira(fareEstimate.multiStopSurchargeKobo)}</span>
-                  </div>
-                )}
-                <div className="h-px bg-slate-100 my-1" />
-                <div className="flex justify-between items-baseline pt-1">
-                  <div>
-                    <span className="font-bold text-slate-900 text-sm block">Authoritative Total Fare</span>
-                    <span className="text-[10px] text-slate-500 font-mono">Inclusive of 15% platform commission</span>
-                  </div>
-                  <span className="font-extrabold text-[#C2410C] text-xl font-mono">
-                    {formatNaira(fareEstimate.totalFareKobo)}
-                  </span>
-                </div>
-              </div>
-            ) : (
-              <div className="text-xs text-slate-500 text-center py-2 font-mono">
-                Select pickup and drop-off to compute guaranteed fare
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Compact Mobile Estimated Fare & Paystack Note (< lg) */}
-        <div className="lg:hidden space-y-3" data-testid="mobile-payment-fare-summary">
+        {/* Estimated Fare & Paystack Note (Mobile & Tablet) */}
+        <div className="space-y-3" data-testid="mobile-payment-fare-summary">
           <div className="rounded-2xl px-4 py-3 bg-orange-50/70 border border-orange-200 flex items-center justify-between">
             <div>
               <span className="text-[10px] font-bold uppercase tracking-wider text-slate-700 block">

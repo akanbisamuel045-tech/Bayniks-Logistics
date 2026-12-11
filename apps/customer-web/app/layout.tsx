@@ -3,6 +3,7 @@ import React from 'react';
 import './globals.css';
 import { ServiceWorkerRegister } from '../components/ServiceWorkerRegister';
 import { ThemeProvider } from '../components/ThemeProvider';
+import { CustomerDesktopGate } from '../components/CustomerDesktopGate';
 
 export const viewport: Viewport = {
   themeColor: '#FF6D1F',
@@ -49,7 +50,7 @@ export default function RootLayout({
       <body className="bg-white text-slate-900 font-sans min-h-screen antialiased selection:bg-bayniks-orange selection:text-white">
         <ThemeProvider>
           <ServiceWorkerRegister />
-          {children}
+          <CustomerDesktopGate>{children}</CustomerDesktopGate>
         </ThemeProvider>
       </body>
     </html>

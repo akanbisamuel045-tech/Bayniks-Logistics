@@ -26,8 +26,6 @@ import { VendorBulkUploader } from '../components/vendor/VendorBulkUploader';
 import { VendorBatchCheckoutCard } from '../components/vendor/VendorBatchCheckoutCard';
 import { VendorMultiBikeMap } from '../components/vendor/VendorMultiBikeMap';
 import VendorWorkstationPage from '../app/vendor/page';
-import { DesktopSidebar } from '../components/DesktopSidebar';
-import { DesktopHeader } from '../components/DesktopHeader';
 import { formatNaira, VendorBatchSummaryResponse } from '@logistics/shared-types';
 
 // Mock Next.js router
@@ -343,34 +341,6 @@ describe('Stage 17: Business Vendor Portal & Bulk Multi-Stop Dispatch UI', () =>
         const markerAfter = screen.getByTestId('vendor-bike-marker-BYN-771122');
         expect(markerAfter.getAttribute('data-coords')).toBe('6.4912,3.3895');
       });
-    });
-
-    it('navigates to /vendor from DesktopSidebar and DesktopHeader', () => {
-      render(
-        <DesktopSidebar
-          collapsed={false}
-          onToggleCollapse={vi.fn()}
-          activeTab="dashboard"
-          onSelectTab={vi.fn()}
-        />
-      );
-
-      const bulkCsvSidebarBtn = screen.getByText(/Vendor Bulk CSV/i);
-      fireEvent.click(bulkCsvSidebarBtn);
-      expect(mockPush).toHaveBeenCalledWith('/vendor');
-
-      cleanup();
-
-      render(
-        <DesktopHeader
-          onOpenQrScanner={vi.fn()}
-          onBookDeliveryClick={vi.fn()}
-        />
-      );
-
-      const bulkCsvHeaderBtn = screen.getByTitle(/Vendor Bulk Multi-Stop Dispatch/i);
-      fireEvent.click(bulkCsvHeaderBtn);
-      expect(mockPush).toHaveBeenCalledWith('/vendor');
     });
   });
 });

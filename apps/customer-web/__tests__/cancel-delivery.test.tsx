@@ -4,7 +4,6 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import TrackingPage from '../app/track/[trackingCode]/page';
 import { MobileDeliveriesView } from '../components/MobileRidesView';
 import { ActiveDeliveriesView } from '../components/ActiveDeliveriesView';
-import { CustomerDashboard } from '../components/CustomerDashboard';
 import { MobileCustomerHome } from '../components/MobileCustomerHome';
 import { ThemeProvider } from '../components/ThemeProvider';
 
@@ -390,103 +389,7 @@ describe('Customer Cancel Delivery Feature', () => {
     });
   });
 
-  it('6. CustomerDashboard shows Cancel only on pre-transit orders and removes cancelled card', async () => {
-    const cancelSpy = vi.fn(
-      async () =>
-        new Response(
-          JSON.stringify({
-            ok: true,
-            order: {
-              trackingCode: 'BYN-LGS-482019',
-              status: 'cancelled',
-              paymentStatus: 'refunded',
-            },
-          }),
-          { status: 200 }
-        )
-    );
-
-    global.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      if (url.includes('/api/v1/orders/my-orders')) {
-        return new Response(
-          JSON.stringify({
-            orders: [
-              {
-                _id: 'ord-d-1',
-                trackingCode: 'BYN-INTRANSIT-D1',
-                status: 'in_transit',
-                vehicleType: 'bike',
-                paymentMethod: 'wallet',
-                totalFareKobo: 300000,
-                pickup: { address: 'Yaba', landmark: 'Ozone', contactName: 'Sarah' },
-                stops: [
-                  {
-                    recipientName: 'Mike',
-                    recipientPhone: '+2348011112222',
-                    dropoffAddress: 'VI',
-                    dropoffLandmark: 'Zenith',
-                    packageDescription: 'Docs',
-                    deliveryPin: '1234',
-                  },
-                ],
-              },
-              {
-                _id: 'ord-d-2',
-                trackingCode: 'BYN-LGS-482019',
-                status: 'searching_rider',
-                vehicleType: 'bike',
-                paymentMethod: 'wallet',
-                totalFareKobo: 290000,
-                pickup: { address: 'Ikeja', landmark: 'Slot', contactName: 'Albert' },
-                stops: [
-                  {
-                    recipientName: 'Diego',
-                    recipientPhone: '+2348022223333',
-                    dropoffAddress: 'Lekki',
-                    dropoffLandmark: 'Tastee',
-                    packageDescription: 'Gift',
-                    deliveryPin: '9104',
-                  },
-                ],
-              },
-            ],
-          }),
-          { status: 200 }
-        );
-      }
-      if (url.includes('/api/v1/orders/BYN-LGS-482019/cancel') && init?.method === 'POST') {
-        return cancelSpy();
-      }
-      if (url.includes('/api/v1/wallet/me')) {
-        return new Response(JSON.stringify({ balanceKobo: 1500000 }), { status: 200 });
-      }
-      return new Response(JSON.stringify({}), { status: 200 });
-    }) as any;
-
-    render(
-      <ThemeProvider>
-        <CustomerDashboard onNewDeliveryClick={vi.fn()} />
-      </ThemeProvider>
-    );
-
-    const cancelBtn = await screen.findByTestId('dashboard-cancel-btn-BYN-LGS-482019');
-    expect(cancelBtn).toBeDefined();
-    expect(screen.queryByTestId('dashboard-cancel-btn-BYN-INTRANSIT-D1')).toBeNull();
-
-    fireEvent.click(cancelBtn);
-    fireEvent.click(screen.getByTestId('confirm-cancel-delivery-btn'));
-
-    await waitFor(() => {
-      expect(cancelSpy).toHaveBeenCalledTimes(1);
-    });
-
-    await waitFor(() => {
-      expect(screen.queryByTestId('dashboard-cancel-btn-BYN-LGS-482019')).toBeNull();
-    });
-  });
-
-  it('7. MobileCustomerHome displays active order bar with Cancel button and cancels pre-transit order', async () => {
+  it('6. MobileCustomerHome displays active order bar with Cancel button and cancels pre-transit order', async () => {
     const cancelSpy = vi.fn(
       async () =>
         new Response(

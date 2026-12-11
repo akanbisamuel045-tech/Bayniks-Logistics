@@ -12,14 +12,9 @@ export function ResponsiveSignInShell() {
   }
 
   return (
-    <>
-      <div className="lg:hidden">
-        <MobilePhoneSignInView onUseEmailPassword={() => setForceEmailView(true)} />
-      </div>
-      <div className="hidden lg:block">
-        <SignInView />
-      </div>
-    </>
+    <div className="xl:hidden">
+      <MobilePhoneSignInView onUseEmailPassword={() => setForceEmailView(true)} />
+    </div>
   );
 }
 

@@ -26,8 +26,6 @@ import { GodsEyeFleetMap } from '../components/admin/GodsEyeFleetMap';
 import { OrderReassignModal } from '../components/admin/OrderReassignModal';
 import { KycApprovalQueue } from '../components/admin/KycApprovalQueue';
 import AdminCommandCenterPage from '../app/admin/page';
-import { DesktopSidebar } from '../components/DesktopSidebar';
-import { DesktopHeader } from '../components/DesktopHeader';
 import { FleetBikeTelemetryItem } from '@logistics/shared-types';
 
 const mockPush = vi.fn();
@@ -390,34 +388,6 @@ describe('Stage 18: Super-Admin & Fleet Owner Command Center UI', () => {
       const ordersTab = screen.getByText(/Active Interventions/i);
       fireEvent.click(ordersTab);
       expect(screen.getByText(/Active Order Intervention & Breakdown Command/i)).toBeInTheDocument();
-    });
-
-    it('navigates to /admin from DesktopSidebar and DesktopHeader', () => {
-      render(
-        <DesktopSidebar
-          collapsed={false}
-          onToggleCollapse={vi.fn()}
-          activeTab="dashboard"
-          onSelectTab={vi.fn()}
-        />
-      );
-
-      const commandSidebarBtn = screen.getByText(/Command Center/i);
-      fireEvent.click(commandSidebarBtn);
-      expect(mockPush).toHaveBeenCalledWith('/admin');
-
-      cleanup();
-
-      render(
-        <DesktopHeader
-          onOpenQrScanner={vi.fn()}
-          onBookDeliveryClick={vi.fn()}
-        />
-      );
-
-      const commandHeaderBtn = screen.getByTitle(/Super-Admin & Fleet Command Center/i);
-      fireEvent.click(commandHeaderBtn);
-      expect(mockPush).toHaveBeenCalledWith('/admin');
     });
 
     it('surfaces explicit retry alert banner instead of hiding 500 API errors', async () => {

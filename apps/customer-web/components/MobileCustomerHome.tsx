@@ -73,7 +73,7 @@ export function MobileCustomerHome({
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const mq = window.matchMedia('(min-width: 1024px)');
+    const mq = window.matchMedia('(min-width: 1280px)');
     const syncViewport = () => setIsDesktopViewport(mq.matches);
     syncViewport();
     mq.addEventListener?.('change', syncViewport);
@@ -258,7 +258,7 @@ export function MobileCustomerHome({
   }, [trimmedQuery]);
 
   return (
-    <div className="relative w-full h-[calc(100dvh-64px)] bg-white overflow-hidden lg:hidden flex flex-col">
+    <div className="relative w-full h-[calc(100dvh-64px)] bg-white overflow-hidden xl:hidden flex flex-col">
       {/* Collapsed Map Layer (Screenshot 4) */}
       {!isExpanded && (
         <>
@@ -296,6 +296,7 @@ export function MobileCustomerHome({
             data-testid="mobile-home-collapsed-sheet"
             className="bg-white rounded-t-[24px] -mt-5 relative z-20 px-4 pt-2.5 pb-4 shadow-[0_-8px_28px_rgba(0,0,0,0.08)]"
           >
+            <div className="md:max-w-xl md:mx-auto w-full">
             <h1 className="sr-only">Bayniks Express Pickup Map</h1>
             <button
               type="button"
@@ -389,6 +390,7 @@ export function MobileCustomerHome({
                 <span>Later</span>
               </button>
             </div>
+            </div>
           </div>
         </>
       )}
@@ -399,6 +401,7 @@ export function MobileCustomerHome({
           data-testid="mobile-home-expanded-sheet"
           className="flex-1 overflow-y-auto bg-white px-4 pt-3 pb-6"
         >
+          <div className="md:max-w-xl md:mx-auto w-full">
           {/* Top bar with collapse back to map control */}
           <div className="flex items-center justify-between mb-2">
             <button
@@ -891,6 +894,7 @@ export function MobileCustomerHome({
               </div>
               <ChevronRight className="w-4 h-4 text-zinc-400 shrink-0" />
             </button>
+          </div>
           </div>
         </div>
       )}

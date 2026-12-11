@@ -97,7 +97,7 @@ export function MobileDeliveriesView({
   );
 
   return (
-    <div className="w-full min-h-[calc(100dvh-64px)] bg-white flex flex-col lg:hidden pb-4">
+    <div className="w-full min-h-[calc(100dvh-64px)] bg-white flex flex-col xl:hidden pb-4">
       {toastMessage && (
         <div
           data-testid="mobile-deliveries-toast"

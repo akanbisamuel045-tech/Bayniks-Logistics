@@ -340,9 +340,9 @@ export default function TrackingPage({
           </div>
         </div>
       ) : (
-        <div className="flex-1 flex flex-col lg:grid lg:grid-cols-12 min-h-screen relative">
-          {/* Map Area (Full-bleed upper canvas on mobile, left pane on desktop) */}
-          <div className="lg:col-span-7 relative h-[56vh] min-h-[380px] lg:h-screen">
+        <div className="flex-1 flex flex-col min-h-screen relative">
+          {/* Map Area (Full-bleed upper canvas on mobile & tablet) */}
+          <div className="relative h-[56vh] min-h-[380px]">
             {/* Floating Top Route Pill Bar (Image-2 style: [X] Pickup -> Dropoff [+]) */}
             <div className="absolute top-4 left-3 right-3 z-30 flex items-center justify-between gap-2 pointer-events-none">
               <div className="w-full max-w-xl mx-auto bg-white/95 backdrop-blur-md border border-zinc-200/90 rounded-full shadow-lg px-3 py-2 flex items-center justify-between gap-2 pointer-events-auto">
@@ -398,11 +398,11 @@ export default function TrackingPage({
             />
           </div>
 
-          {/* Simple Bolt-Style Bottom Sheet / Desktop Right Drawer */}
-          <div className="lg:col-span-5 -mt-5 lg:mt-0 relative z-20 flex-1 bg-white rounded-t-[28px] lg:rounded-none shadow-[0_-10px_30px_rgba(0,0,0,0.08)] lg:shadow-none lg:border-l border-zinc-200 px-4 pt-3 pb-6 lg:p-6 flex flex-col justify-between overflow-y-auto lg:max-h-screen">
+          {/* Simple Bolt-Style Bottom Sheet (Mobile & Tablet) */}
+          <div className="-mt-5 relative z-20 flex-1 bg-white rounded-t-[28px] shadow-[0_-10px_30px_rgba(0,0,0,0.08)] border-t border-zinc-100 px-4 pt-3 pb-6 flex flex-col justify-between overflow-y-auto">
             <div className="space-y-3.5 max-w-lg w-full mx-auto">
               {/* Mobile Bottom Sheet Grabber */}
-              <div className="w-10 h-1 rounded-full bg-zinc-300 mx-auto mb-1 lg:hidden" />
+              <div className="w-10 h-1 rounded-full bg-zinc-300 mx-auto mb-1" />
 
               {/* Primary Card (Black border + touch of Orange) */}
               <div className="rounded-2xl border-2 border-[#18181B] bg-white p-3.5 flex items-center justify-between gap-3">

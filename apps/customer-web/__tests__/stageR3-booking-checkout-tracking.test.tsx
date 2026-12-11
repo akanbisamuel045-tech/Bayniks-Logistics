@@ -46,8 +46,8 @@ describe('Stage R3: Mobile Booking Parity, Paystack Unpaid Guard, Shipment Subro
     const mobilePayFare = container.querySelector('[data-testid="mobile-payment-fare-summary"]');
     expect(mobileSize).not.toBeNull();
     expect(mobilePayFare).not.toBeNull();
-    expect(mobileSize?.className).toContain('lg:hidden');
-    expect(mobilePayFare?.className).toContain('lg:hidden');
+    expect(mobileSize?.className).not.toContain('lg:hidden');
+    expect(mobilePayFare?.className).not.toContain('lg:hidden');
 
     const exactBadge = screen.getByTestId('exact-pinpoint-badge');
     expect(exactBadge.className).toContain('whitespace-nowrap');

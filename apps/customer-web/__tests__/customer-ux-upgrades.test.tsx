@@ -112,7 +112,10 @@ describe('Customer UX Upgrades: Always-Visible Ride Details, Persistent PIN, Pay
   it('2. BookingForm removes non-Paystack payment options and shows Paystack-only checkout', () => {
     render(<BookingForm onRouteUpdated={vi.fn()} />);
 
-    expect(screen.getByTestId('paystack-only-badge-desktop')).toBeDefined();
+    const summary = screen.getByTestId('mobile-payment-fare-summary');
+    expect(summary).toBeDefined();
+    expect(summary.textContent).toContain('Paystack');
+    expect(screen.queryByTestId('paystack-only-badge-desktop')).toBeNull();
     expect(screen.queryByText(/Pay on Pickup/i)).toBeNull();
     expect(screen.queryByText(/Escrow Wallet/i)).toBeNull();
     expect(screen.queryByText(/Pay on Delivery/i)).toBeNull();

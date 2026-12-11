@@ -1,6 +1,5 @@
 import React, { Suspense } from 'react';
 import type { Metadata } from 'next';
-import { VerifyOtpView } from '../../../components/auth/VerifyOtpView';
 import { MobileVerifyOtpView } from '../../../components/auth/MobileVerifyOtpView';
 
 export const metadata: Metadata = {
@@ -17,11 +16,8 @@ export default function VerifyOtpPage() {
         </div>
       }
     >
-      <div className="lg:hidden">
+      <div className="xl:hidden">
         <MobileVerifyOtpView />
-      </div>
-      <div className="hidden lg:block">
-        <VerifyOtpView />
       </div>
     </Suspense>
   );

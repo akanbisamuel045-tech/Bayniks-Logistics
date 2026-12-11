@@ -246,32 +246,28 @@ describe('Customer Web Mobile Redesign Suite (7 Reference Screens)', () => {
       expect(css).toContain("var(--font-plus-jakarta), 'Plus Jakarta Sans', sans-serif !important");
     });
 
-    it('renders Continue Payment on the booking submit button and hides desktop-only header/meta blocks on mobile', () => {
+    it('renders Continue Payment on the booking submit button and removes desktop-only header/meta blocks', () => {
       const { container } = render(<BookingForm onRouteUpdated={vi.fn()} />);
       expect(screen.getByRole('button', { name: /continue payment/i })).toBeDefined();
       expect(screen.queryByText(/dispatch express motorcycle/i)).toBeNull();
+      expect(screen.queryByText('Bayniks Dispatch Console')).toBeNull();
 
-      const headerBlock = screen.getByText('Bayniks Dispatch Console').closest('.sticky');
-      expect(headerBlock?.className).toContain('hidden');
-      expect(headerBlock?.className).toContain('lg:block');
-
-      const metaBlock = container.querySelector('[data-testid="desktop-only-dispatch-meta"]');
-      expect(metaBlock?.className).toContain('hidden');
-      expect(metaBlock?.className).toContain('lg:block');
+      expect(container.querySelector('.hidden.lg\\:block')).toBeNull();
+      expect(container.querySelector('[data-testid="desktop-only-dispatch-meta"]')).toBeNull();
     });
 
-    it('renders compact mobile Parcel Size & Payment/Fare controls on < lg while hiding desktop-only blocks', async () => {
+    it('renders compact mobile/tablet Parcel Size & Paystack Fare controls without desktop-only blocks', async () => {
       global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 404 });
       const { container } = render(<BookingForm onRouteUpdated={vi.fn()} />);
 
-      const paymentFareBlock = container.querySelector('[data-testid="desktop-only-payment-fare"]');
-      expect(paymentFareBlock?.className).toContain('hidden');
-      expect(paymentFareBlock?.className).toContain('lg:block');
+      expect(container.querySelector('[data-testid="desktop-only-payment-fare"]')).toBeNull();
 
       const mobileSizeBlock = container.querySelector('[data-testid="mobile-package-size-selector"]');
       const mobilePayFareBlock = container.querySelector('[data-testid="mobile-payment-fare-summary"]');
-      expect(mobileSizeBlock?.className).toContain('lg:hidden');
-      expect(mobilePayFareBlock?.className).toContain('lg:hidden');
+      expect(mobileSizeBlock).not.toBeNull();
+      expect(mobilePayFareBlock).not.toBeNull();
+      expect(mobileSizeBlock?.className).not.toContain('lg:hidden');
+      expect(mobilePayFareBlock?.className).not.toContain('lg:hidden');
 
       const continueBtn = screen.getByRole('button', { name: /continue payment/i }) as HTMLButtonElement;
       expect(continueBtn.disabled).toBe(false);
