@@ -1,10 +1,15 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { describe, it, expect, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import { DriverScoreActivityScreen } from '../components/DriverScoreActivityScreen';
+import { useRiderStore } from '../store/riderStore';
 
 describe('DriverScoreActivityScreen (Video-Exact Activity & Confirmation Rate + Black & Atomic Orange Theme)', () => {
+  beforeEach(() => {
+    useRiderStore.setState({ simulationMode: true });
+  });
+
   afterEach(() => {
     cleanup();
   });
@@ -41,7 +46,7 @@ describe('DriverScoreActivityScreen (Video-Exact Activity & Confirmation Rate + 
     fireEvent.click(screen.getByTestId('activity-tab-hours'));
     expect(screen.getByTestId('activity-summary-badge').textContent).toBe('30h 31m');
     expect(screen.getByTestId('day-selected-callout').textContent).toBe('9h 44m');
-    expect(screen.getByText(/Waiting and driving hours in Bayniks app/i)).toBeDefined();
+    expect(screen.getByText(/Waiting and riding hours in Bayniks app/i)).toBeDefined();
   });
 
   it('renders CANCELS tab with unified bottom segmented bar and swipeable/clickable 3-slide Pro Tips carousel', () => {

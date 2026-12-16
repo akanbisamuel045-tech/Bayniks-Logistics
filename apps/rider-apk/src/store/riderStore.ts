@@ -809,7 +809,7 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
             set({ isSubmitting: false });
             return {
               success: false,
-              error: `This account is registered as a ${data.user.role}. Please use a Rider account or register a new driver account.`,
+              error: `This account is registered as a ${data.user.role}. Please use a Rider account or register a new rider account.`,
             };
           }
           const riderUser: RiderUser = {
@@ -1042,7 +1042,7 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
           set({ isSubmitting: false });
           return {
             success: false,
-            error: `This account is registered as a ${user.role}. Please use a Rider account or register a new driver account.`,
+            error: `This account is registered as a ${user.role}. Please use a Rider account or register a new rider account.`,
           };
         }
         try {

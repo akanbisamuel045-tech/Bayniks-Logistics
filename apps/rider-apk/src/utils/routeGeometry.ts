@@ -108,6 +108,30 @@ export const BAYNIKS_GOOGLE_LIGHT_STYLE: Array<Record<string, unknown>> = [
 
 export const OPENFREEMAP_POSITRON_STYLE_URL = 'https://tiles.openfreemap.org/styles/positron';
 
+/** Satellite imagery style using Esri World Imagery raster tiles for MapLibre. */
+export const ESRI_SATELLITE_STYLE: StyleSpecification = {
+  version: 8,
+  sources: {
+    'esri-satellite': {
+      type: 'raster',
+      tiles: [
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+      ],
+      tileSize: 256,
+      attribution: '© Esri, Maxar, Earthstar Geographics',
+    },
+  },
+  layers: [
+    {
+      id: 'esri-satellite-layer',
+      type: 'raster',
+      source: 'esri-satellite',
+      minzoom: 0,
+      maxzoom: 19,
+    },
+  ],
+};
+
 /** Resilient key-free OpenStreetMap raster style fallback for MapLibre if OpenFreeMap vector tiles fail. */
 export const OSM_FALLBACK_STYLE: StyleSpecification = {
   version: 8,

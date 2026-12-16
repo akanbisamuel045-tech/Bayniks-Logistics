@@ -7,6 +7,7 @@ import {
   BAYNIKS_GOOGLE_LIGHT_STYLE,
   buildFallbackRoutePath,
   buildRadarCircleCoordinates,
+  ESRI_SATELLITE_STYLE,
   OSM_FALLBACK_STYLE,
   fetchRoadRoute,
   LatLng,
@@ -33,6 +34,8 @@ export interface BayniksLiveMapProps {
   interactive?: boolean;
   recenterNonce?: number;
   fitRouteBounds?: boolean;
+  mapStyleMode?: 'street' | 'satellite';
+  zoomAction?: { delta: number; nonce: number };
   googleApiKeyOverride?: string;
   className?: string;
   testId?: string;
@@ -186,6 +189,7 @@ const GoogleMapsOverlays: React.FC<{
   zoom: number;
   recenterNonce: number;
   fitRouteBounds: boolean;
+  zoomAction?: { delta: number; nonce: number };
 }> = ({
   riderLocation,
   focusLocation,
@@ -197,8 +201,24 @@ const GoogleMapsOverlays: React.FC<{
   zoom,
   recenterNonce,
   fitRouteBounds,
+  zoomAction,
 }) => {
   const map = useMap();
+  const userPannedRef = useRef(false);
+  const hasInitialCenteredRef = useRef(false);
+  const prevRecenterNonceRef = useRef(recenterNonce);
+  const prevFocusKeyRef = useRef('');
+  const prevZoomActionNonceRef = useRef(zoomAction?.nonce ?? 0);
+
+  useEffect(() => {
+    if (!map || typeof google === 'undefined' || !google.maps) return;
+    const listener = map.addListener('dragstart', () => {
+      userPannedRef.current = true;
+    });
+    return () => {
+      listener.remove();
+    };
+  }, [map]);
 
   useEffect(() => {
     if (!map || typeof google === 'undefined' || !google.maps) return;
@@ -281,11 +301,11 @@ const GoogleMapsOverlays: React.FC<{
         map,
         center: riderLocation,
         radius: radarRadiusKm * 1000,
-        fillColor: '#FF5722',
-        fillOpacity: 0.12,
+        fillColor: '#18181B',
+        fillOpacity: 0.06,
         strokeColor: '#18181B',
         strokeWeight: 1.5,
-        strokeOpacity: 0.65,
+        strokeOpacity: 0.45,
       });
     }
 
@@ -299,15 +319,49 @@ const GoogleMapsOverlays: React.FC<{
 
   useEffect(() => {
     if (!map || typeof google === 'undefined' || !google.maps) return;
-    if (fitRouteBounds && routePath.length >= 2) {
+    const recenterRequested = recenterNonce !== prevRecenterNonceRef.current;
+    const focusKey = focusLocation
+      ? `${focusLocation.lat.toFixed(5)},${focusLocation.lng.toFixed(5)}`
+      : '';
+    const focusChanged = focusKey !== prevFocusKeyRef.current;
+    prevRecenterNonceRef.current = recenterNonce;
+    prevFocusKeyRef.current = focusKey;
+
+    if (recenterRequested) {
+      userPannedRef.current = false;
+      map.panTo(riderLocation);
+      map.setZoom(zoom);
+      return;
+    }
+
+    if (fitRouteBounds && routePath.length >= 2 && (!userPannedRef.current || focusChanged)) {
+      userPannedRef.current = false;
       const bounds = new google.maps.LatLngBounds();
       routePath.forEach((pt) => bounds.extend(pt));
       map.fitBounds(bounds, 42);
-    } else {
+      return;
+    }
+
+    if (focusChanged && focusLocation) {
+      userPannedRef.current = false;
+      map.panTo(focusLocation);
+      map.setZoom(zoom);
+      return;
+    }
+
+    if (!hasInitialCenteredRef.current) {
+      hasInitialCenteredRef.current = true;
       map.panTo(focusLocation || riderLocation);
       map.setZoom(zoom);
     }
   }, [map, riderLocation, focusLocation, zoom, recenterNonce, fitRouteBounds, routePath]);
+
+  useEffect(() => {
+    if (!map || !zoomAction || zoomAction.nonce === prevZoomActionNonceRef.current) return;
+    prevZoomActionNonceRef.current = zoomAction.nonce;
+    const currentZoom = map.getZoom() ?? zoom;
+    map.setZoom(Math.max(4, Math.min(20, currentZoom + zoomAction.delta)));
+  }, [map, zoomAction, zoom]);
 
   return null;
 };
@@ -331,6 +385,8 @@ const MapLibreVectorCanvas: React.FC<{
   interactive: boolean;
   recenterNonce: number;
   fitRouteBounds: boolean;
+  mapStyleMode: 'street' | 'satellite';
+  zoomAction?: { delta: number; nonce: number };
 }> = ({
   riderLocation,
   focusLocation,
@@ -349,6 +405,8 @@ const MapLibreVectorCanvas: React.FC<{
   interactive,
   recenterNonce,
   fitRouteBounds,
+  mapStyleMode,
+  zoomAction,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -356,6 +414,12 @@ const MapLibreVectorCanvas: React.FC<{
   const [styleReady, setStyleReady] = useState(false);
   const latestFocusRef = useRef<LatLng>(focusLocation || riderLocation);
   latestFocusRef.current = focusLocation || riderLocation;
+  const userPannedRef = useRef(false);
+  const hasInitialCenteredRef = useRef(false);
+  const prevRecenterNonceRef = useRef(recenterNonce);
+  const prevFocusKeyRef = useRef('');
+  const prevZoomActionNonceRef = useRef(zoomAction?.nonce ?? 0);
+  const prevMapStyleModeRef = useRef<'street' | 'satellite'>(mapStyleMode);
 
   const webGLAvailable = useMemo(() => hasWebGLSupport(), []);
 
@@ -374,7 +438,10 @@ const MapLibreVectorCanvas: React.FC<{
       } catch {
         // Ignore if worker URL configuration is unsupported
       }
-      const resolvedStyle = await loadSanitizedRiderStyle(OPENFREEMAP_POSITRON_STYLE_URL);
+      const resolvedStyle =
+        prevMapStyleModeRef.current === 'satellite'
+          ? ESRI_SATELLITE_STYLE
+          : await loadSanitizedRiderStyle(OPENFREEMAP_POSITRON_STYLE_URL);
       if (isDisposed || !containerRef.current) return;
 
       const map = new maplibregl.Map({
@@ -388,19 +455,33 @@ const MapLibreVectorCanvas: React.FC<{
         attributionControl: false,
       });
 
+      map.on('dragstart', (e: any) => {
+        if (e?.originalEvent) {
+          userPannedRef.current = true;
+        }
+      });
+      map.on('zoomstart', (e: any) => {
+        if (e?.originalEvent) {
+          userPannedRef.current = true;
+        }
+      });
+
       map.on('style.load', () => {
         if (isDisposed) return;
         loaded = true;
         setStyleReady(true);
-        try {
-          map.jumpTo({
-            center: toLngLatArray(latestFocusRef.current),
-            zoom,
-            pitch,
-            bearing: pitch > 0 ? riderBearing : 0,
-          });
-        } catch {
-          // Ignore camera sync errors
+        if (!hasInitialCenteredRef.current) {
+          hasInitialCenteredRef.current = true;
+          try {
+            map.jumpTo({
+              center: toLngLatArray(latestFocusRef.current),
+              zoom,
+              pitch,
+              bearing: pitch > 0 ? riderBearing : 0,
+            });
+          } catch {
+            // Ignore camera sync errors
+          }
         }
       });
 
@@ -496,7 +577,7 @@ const MapLibreVectorCanvas: React.FC<{
           id: 'bayniks-radar-fill',
           type: 'fill',
           source: 'bayniks-radar',
-          paint: { 'fill-color': '#FF5722', 'fill-opacity': 0.12 },
+          paint: { 'fill-color': '#18181B', 'fill-opacity': 0.06 },
         });
         map.addLayer({
           id: 'bayniks-radar-outline',
@@ -607,17 +688,45 @@ const MapLibreVectorCanvas: React.FC<{
     showSurgeZones,
   ]);
 
-  // Sync camera center / zoom / fitBounds cleanly
+  // Sync camera center / zoom / fitBounds cleanly without overriding user pan
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
 
+    const recenterRequested = recenterNonce !== prevRecenterNonceRef.current;
+    const focusKey = focusLocation
+      ? `${focusLocation.lat.toFixed(5)},${focusLocation.lng.toFixed(5)}`
+      : '';
+    const focusChanged = focusKey !== prevFocusKeyRef.current;
+    prevRecenterNonceRef.current = recenterNonce;
+    prevFocusKeyRef.current = focusKey;
+
     try {
-      if (fitRouteBounds && routePath.length >= 2) {
+      if (recenterRequested) {
+        userPannedRef.current = false;
+        map.easeTo({
+          center: toLngLatArray(riderLocation),
+          zoom,
+          pitch,
+          bearing: pitch > 0 ? riderBearing : 0,
+          duration: 350,
+        });
+      } else if (fitRouteBounds && routePath.length >= 2 && (!userPannedRef.current || focusChanged)) {
+        userPannedRef.current = false;
         const bounds = new maplibregl.LngLatBounds();
         routePath.forEach((pt) => bounds.extend(toLngLatArray(pt)));
         map.fitBounds(bounds, { padding: 42, duration: 400 });
-      } else {
+      } else if (focusChanged && focusLocation) {
+        userPannedRef.current = false;
+        map.easeTo({
+          center: toLngLatArray(focusLocation),
+          zoom,
+          pitch,
+          bearing: pitch > 0 ? riderBearing : 0,
+          duration: 350,
+        });
+      } else if (!hasInitialCenteredRef.current) {
+        hasInitialCenteredRef.current = true;
         map.easeTo({
           center: toLngLatArray(focusLocation || riderLocation),
           zoom,
@@ -631,6 +740,49 @@ const MapLibreVectorCanvas: React.FC<{
     }
   }, [riderLocation, focusLocation, zoom, pitch, riderBearing, recenterNonce, fitRouteBounds, routePath]);
 
+  // Handle explicit + / - zoom button presses around the current map center
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !zoomAction || zoomAction.nonce === prevZoomActionNonceRef.current) return;
+    prevZoomActionNonceRef.current = zoomAction.nonce;
+    try {
+      const nextZoom = Math.max(4, Math.min(19, map.getZoom() + zoomAction.delta));
+      map.zoomTo(nextZoom, { duration: 220 });
+    } catch {
+      // Ignore zoom guard
+    }
+  }, [zoomAction]);
+
+  // Switch between Live Map (street vector) and Satellite raster imagery cleanly
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || mapStyleMode === prevMapStyleModeRef.current) return;
+    prevMapStyleModeRef.current = mapStyleMode;
+    let cancelled = false;
+
+    const switchStyle = async () => {
+      setStyleReady(false);
+      try {
+        const nextStyle =
+          mapStyleMode === 'satellite'
+            ? ESRI_SATELLITE_STYLE
+            : await loadSanitizedRiderStyle(OPENFREEMAP_POSITRON_STYLE_URL);
+        if (!cancelled) {
+          map.setStyle(nextStyle);
+        }
+      } catch {
+        if (!cancelled && mapStyleMode === 'street') {
+          map.setStyle(OSM_FALLBACK_STYLE);
+        }
+      }
+    };
+
+    void switchStyle();
+    return () => {
+      cancelled = true;
+    };
+  }, [mapStyleMode]);
+
   if (!webGLAvailable) {
     return (
       <div
@@ -638,10 +790,10 @@ const MapLibreVectorCanvas: React.FC<{
         data-testid="maplibre-headless-fallback"
       >
         <svg viewBox="0 0 400 260" className="w-full h-full" preserveAspectRatio="xMidYMid slice">
-          <rect width="400" height="260" fill="#F2F3F5" />
-          <path d="M0 70 L400 60 M0 150 L400 140 M110 0 L100 260 M280 0 L265 260" stroke="#FFFFFF" strokeWidth="10" />
+          <rect width="400" height="260" fill={mapStyleMode === 'satellite' ? '#1E293B' : '#F2F3F5'} />
+          <path d="M0 70 L400 60 M0 150 L400 140 M110 0 L100 260 M280 0 L265 260" stroke={mapStyleMode === 'satellite' ? '#334155' : '#FFFFFF'} strokeWidth="10" />
           {showRadar && (
-            <circle cx="200" cy="130" r="64" fill="rgba(255,87,34,0.12)" stroke="#18181B" strokeWidth="1.5" strokeDasharray="5 4" />
+            <circle cx="200" cy="130" r="64" fill="rgba(24,24,27,0.06)" stroke="#18181B" strokeWidth="1.5" strokeDasharray="5 4" />
           )}
           {routePath.length >= 2 && (
             <>
@@ -679,6 +831,8 @@ export const BayniksLiveMap: React.FC<BayniksLiveMapProps> = ({
   interactive = true,
   recenterNonce = 0,
   fitRouteBounds = false,
+  mapStyleMode = 'street',
+  zoomAction,
   googleApiKeyOverride,
   className = '',
   testId = 'bayniks-live-map',
@@ -741,6 +895,7 @@ export const BayniksLiveMap: React.FC<BayniksLiveMapProps> = ({
       className={`relative w-full h-full overflow-hidden bg-[#F2F3F5] ${className}`}
       data-testid={testId}
       data-map-engine={activeEngine}
+      data-map-style={mapStyleMode}
       data-google-configured={Boolean(googleApiKey)}
     >
       {activeEngine === 'google' ? (
@@ -750,7 +905,8 @@ export const BayniksLiveMap: React.FC<BayniksLiveMapProps> = ({
             defaultZoom={zoom}
             gestureHandling={interactive ? 'greedy' : 'none'}
             disableDefaultUI={true}
-            styles={BAYNIKS_GOOGLE_LIGHT_STYLE as any}
+            mapTypeId={mapStyleMode === 'satellite' ? 'hybrid' : 'roadmap'}
+            styles={mapStyleMode === 'satellite' ? undefined : (BAYNIKS_GOOGLE_LIGHT_STYLE as any)}
             className="w-full h-full"
           >
             <GoogleMapsOverlays
@@ -764,6 +920,7 @@ export const BayniksLiveMap: React.FC<BayniksLiveMapProps> = ({
               zoom={zoom}
               recenterNonce={recenterNonce}
               fitRouteBounds={fitRouteBounds}
+              zoomAction={zoomAction}
             />
           </GoogleMap>
         </APIProvider>
@@ -786,6 +943,8 @@ export const BayniksLiveMap: React.FC<BayniksLiveMapProps> = ({
           interactive={interactive}
           recenterNonce={recenterNonce}
           fitRouteBounds={fitRouteBounds}
+          mapStyleMode={mapStyleMode}
+          zoomAction={zoomAction}
         />
       )}
     </div>

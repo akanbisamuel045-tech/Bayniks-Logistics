@@ -190,14 +190,59 @@ export const DriverScoreActivityScreen: React.FC<DriverScoreActivityScreenProps>
   const displayRating = simulationMode ? 4.92 : courierRating;
   const displayRiderCancelRate = simulationMode ? 6 : riderCancelRatePercent;
   const displayCustomerCancelRate = simulationMode ? 1 : customerCancelRatePercent;
-  const activeWeeks =
-    !simulationMode && liveActivityWeeks && liveActivityWeeks.length > 0
-      ? liveActivityWeeks
-      : ACTIVITY_WEEKS;
+  const emptyLiveWeeks: ActivityWeekData[] = [
+    {
+      id: 'w-current',
+      label: 'Current week',
+      totalCompletedTrips: 0,
+      totalIncomingTrips: 0,
+      totalHoursLabel: '0h 00m',
+      defaultSelectedDayIdx: 0,
+      days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((day) => ({
+        day,
+        tripsCompleted: 0,
+        tripsTotal: 0,
+        hoursLabel: '0h 00m',
+        hoursMinutes: 0,
+      })),
+    },
+  ];
+  const activeWeeks = simulationMode
+    ? ACTIVITY_WEEKS
+    : liveActivityWeeks && liveActivityWeeks.length > 0
+    ? liveActivityWeeks
+    : emptyLiveWeeks;
 
-  const [selectedWeekId, setSelectedWeekId] = useState<string>('w-1010');
+  const [selectedWeekId, setSelectedWeekId] = useState<string>(() =>
+    simulationMode ? 'w-1010' : activeWeeks[activeWeeks.length - 1]?.id || 'w-current'
+  );
   const [selectedDayIdx, setSelectedDayIdx] = useState<number>(1);
   const [proTipIdx, setProTipIdx] = useState<number>(0);
+
+  const liveCancelTotal = displayRiderCancelRate + displayCustomerCancelRate;
+  const displayedCancelReasons = simulationMode
+    ? CANCEL_REASONS
+    : liveCancelTotal > 0
+    ? [
+        {
+          label: 'You cancelled',
+          pct: Math.round((displayRiderCancelRate / liveCancelTotal) * 100),
+          color: '#FF5722',
+        },
+        { label: 'You did not confirm', pct: 0, color: '#71717A' },
+        {
+          label: 'Customer cancelled',
+          pct: Math.max(0, 100 - Math.round((displayRiderCancelRate / liveCancelTotal) * 100)),
+          color: '#F59E0B',
+        },
+        { label: 'Customer unavailable', pct: 0, color: '#18181B' },
+      ]
+    : [
+        { label: 'You cancelled', pct: 0, color: '#FF5722' },
+        { label: 'You did not confirm', pct: 0, color: '#71717A' },
+        { label: 'Customer cancelled', pct: 0, color: '#F59E0B' },
+        { label: 'Customer unavailable', pct: 0, color: '#18181B' },
+      ];
 
   const weekStripRef = useRef<HTMLDivElement>(null);
   const touchStartXRef = useRef<number | null>(null);
@@ -384,7 +429,9 @@ export const DriverScoreActivityScreen: React.FC<DriverScoreActivityScreenProps>
                 <div className="font-bold text-zinc-800">Customer feedback</div>
                 <div className="text-[11px] text-zinc-400">Reports on parcel handling or route</div>
               </div>
-              <span className="font-mono font-bold text-zinc-700">1%</span>
+              <span className="font-mono font-bold text-zinc-700">
+                {simulationMode ? '1%' : '0%'}
+              </span>
             </div>
 
             <div className="flex items-center justify-between text-sm py-1.5">
@@ -392,7 +439,9 @@ export const DriverScoreActivityScreen: React.FC<DriverScoreActivityScreenProps>
                 <div className="font-bold text-zinc-800">Conduct &amp; behaviour</div>
                 <div className="text-[11px] text-zinc-400">Politeness and safety compliance</div>
               </div>
-              <span className="font-mono font-bold text-zinc-700">1%</span>
+              <span className="font-mono font-bold text-zinc-700">
+                {simulationMode ? '1%' : '0%'}
+              </span>
             </div>
           </div>
         </div>
@@ -574,7 +623,7 @@ export const DriverScoreActivityScreen: React.FC<DriverScoreActivityScreenProps>
                 <div className="text-center text-[11px] font-medium text-zinc-500 pb-1">
                   {activitySubTab === 'trips'
                     ? 'Number of finished trips from all incoming requests'
-                    : 'Waiting and driving hours in Bayniks app'}
+                    : 'Waiting and riding hours in Bayniks app'}
                 </div>
               </div>
             )}
@@ -591,7 +640,7 @@ export const DriverScoreActivityScreen: React.FC<DriverScoreActivityScreenProps>
                   {/* White Card with Unified Bottom Segmented Bar */}
                   <div className="bg-white rounded-2xl shadow-sm border border-zinc-200/60 overflow-hidden">
                     <div className="p-5 space-y-4">
-                      {CANCEL_REASONS.map((reason) => (
+                      {displayedCancelReasons.map((reason) => (
                         <div key={reason.label} className="flex items-center justify-between text-xs">
                           <div className="flex items-center gap-3">
                             <span
@@ -607,7 +656,7 @@ export const DriverScoreActivityScreen: React.FC<DriverScoreActivityScreenProps>
 
                     {/* Unified Segmented Bar flush along bottom edge */}
                     <div className="h-1.5 w-full flex bg-zinc-100" data-testid="cancels-segmented-bar">
-                      {CANCEL_REASONS.map((reason) =>
+                      {displayedCancelReasons.map((reason) =>
                         reason.pct > 0 ? (
                           <div
                             key={`seg-${reason.label}`}

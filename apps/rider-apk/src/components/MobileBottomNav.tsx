@@ -1,5 +1,5 @@
 import React from 'react';
-import { Home, Bell, Clock, Settings, QrCode } from 'lucide-react';
+import { Home, Bell, Clock, Settings } from 'lucide-react';
 import { useRiderStore, RiderTab } from '../store/riderStore';
 import { playKeypadChime } from '../utils/audioChimes';
 
@@ -11,12 +11,9 @@ export interface MobileBottomNavProps {
 }
 
 export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
-  onOpenQr,
   onSelectTab,
-  onOpenEarnings,
-  onOpenHelp,
 }) => {
-  const { activeTab, setActiveTab, setQuickQrOpen } = useRiderStore();
+  const { activeTab, setActiveTab } = useRiderStore();
 
   const handleTabClick = (tab: RiderTab) => {
     playKeypadChime();
@@ -29,14 +26,6 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       if (scrollStage) {
         scrollStage.scrollTop = 0;
       }
-    }
-  };
-
-  const handleQrClick = () => {
-    playKeypadChime();
-    setQuickQrOpen(true);
-    if (onOpenQr) {
-      onOpenQr();
     }
   };
 
@@ -90,18 +79,6 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         <span className={`text-[10px] font-bold mt-1 tracking-tight ${isInboxActive ? 'text-zinc-950' : 'text-zinc-400'}`}>
           Inbox
         </span>
-      </button>
-
-      {/* Center Quick QR & Handover Scanner Action */}
-      <button
-        type="button"
-        className="nav-center-qr-orb w-11 h-11 rounded-2xl bg-[#18181B] hover:bg-black text-[#FF5722] flex items-center justify-center shadow-md active:scale-95 transition-all shrink-0 mx-1 cursor-pointer"
-        onClick={handleQrClick}
-        title="Quick QR & Handover Scanner"
-        aria-label="Quick QR & Handover Scanner"
-        data-testid="nav-center-qr-orb"
-      >
-        <QrCode size={19} strokeWidth={2.2} />
       </button>
 
       {/* Tab 3: Deliveries */}

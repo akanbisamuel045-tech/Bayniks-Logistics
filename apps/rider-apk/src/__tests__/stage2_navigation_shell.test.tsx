@@ -98,7 +98,7 @@ describe('Stage 2: Mobile Navigation Shell & Anchored 68px Bottom Bar', () => {
   });
 
   describe('2. MobileBottomNav Structure & Visual Elements', () => {
-    it('renders the 68px anchored bottom bar with Home, Center QR Orb, and Profile tabs', () => {
+    it('renders the 68px anchored bottom bar with 4 clean tabs (Home, Inbox, Deliveries, Settings) and no QR orb', () => {
       render(<MobileBottomNav />);
 
       const nav = screen.getByRole('navigation', { name: /Mobile Rider Navigation/i });
@@ -111,13 +111,10 @@ describe('Stage 2: Mobile Navigation Shell & Anchored 68px Bottom Bar', () => {
       expect(homeBtn.getAttribute('data-screen')).toBe('home');
       expect(homeBtn.textContent).toContain('Home');
 
-      // Check Central QR Orb
-      const qrOrb = screen.getByTestId('nav-center-qr-orb');
-      expect(qrOrb).toBeDefined();
-      expect(qrOrb.className).toContain('nav-center-qr-orb');
-      expect(qrOrb.getAttribute('aria-label')).toBe('Quick QR & Handover Scanner');
+      // Verify Center QR Orb is removed
+      expect(screen.queryByTestId('nav-center-qr-orb')).toBeNull();
 
-      // Check Profile button
+      // Check Profile / Settings button
       const profileBtn = screen.getByRole('button', { name: /Rider Profile & Performance/i });
       expect(profileBtn).toBeDefined();
       expect(profileBtn.getAttribute('data-screen')).toBe('profile');
@@ -178,16 +175,14 @@ describe('Stage 2: Mobile Navigation Shell & Anchored 68px Bottom Bar', () => {
       expect(profileBtn.className).toContain('active');
     });
 
-    it('triggers QR scanner opening, sets store isQuickQrOpen, and plays audio chime on Center QR Orb tap', () => {
-      const onOpenQrMock = vi.fn();
-      render(<MobileBottomNav onOpenQr={onOpenQrMock} />);
+    it('renders all 4 navigation tabs (Home, Inbox, Deliveries, Settings) cleanly', () => {
+      render(<MobileBottomNav />);
 
-      const qrOrb = screen.getByTestId('nav-center-qr-orb');
-      fireEvent.click(qrOrb);
-
-      expect(playKeypadChimeSpy).toHaveBeenCalledTimes(1);
-      expect(useRiderStore.getState().isQuickQrOpen).toBe(true);
-      expect(onOpenQrMock).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole('button', { name: /Home Cockpit/i })).toBeDefined();
+      expect(screen.getByRole('button', { name: /^Inbox$/i })).toBeDefined();
+      expect(screen.getByRole('button', { name: /^Deliveries$/i })).toBeDefined();
+      expect(screen.getByRole('button', { name: /Rider Profile & Performance/i })).toBeDefined();
+      expect(screen.queryByTestId('nav-center-qr-orb')).toBeNull();
     });
   });
 });

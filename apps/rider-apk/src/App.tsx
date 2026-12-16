@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { useRiderStore, resolveWsUrl } from './store/riderStore';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useRiderStore, resolveWsUrl, RiderTab } from './store/riderStore';
 import { nativeLifecycleService } from './services/nativeLifecycle.service';
 import { registerDispatchPushNotifications } from './services/nativeDevice.service';
 import { offlineTelemetryQueue } from './services/offlineTelemetryQueue.service';
@@ -83,6 +83,18 @@ export function App() {
   const [scoreActivityInitialTab, setScoreActivityInitialTab] = useState<'score' | 'activity'>('activity');
   const [authModalMode, setAuthModalMode] = useState<'welcome' | 'login_options' | 'login' | 'register' | 'otp_method' | 'otp'>('login');
   const [forceLandingView, setForceLandingView] = useState(false);
+
+  const tabHistoryRef = useRef<RiderTab[]>([]);
+  const navigateTab = useCallback(
+    (next: RiderTab) => {
+      const current = useRiderStore.getState().activeTab;
+      if (current !== next) {
+        tabHistoryRef.current = [...tabHistoryRef.current.slice(-19), current];
+      }
+      setActiveTab(next);
+    },
+    [setActiveTab]
+  );
 
   // Restore saved rider session from localStorage on app boot (ignoring dummy fallback tokens)
   useEffect(() => {
@@ -258,17 +270,87 @@ export function App() {
     }
   }, [setActiveTab, setDrawerOpen, setAuthModalOpen, triggerDemoOffer]);
 
-  // Initialize native Android lifecycle: dark status bar, hide splash screen, and hardware back button
+  const isKycGateActive = isLoggedIn && !simulationMode && kycStatus !== 'approved';
+  const showLanding = forceLandingView || (!isLoggedIn && activeTab === 'home');
+
+  const handleHardwareBackRef = useRef<() => boolean>(() => false);
+  handleHardwareBackRef.current = () => {
+    if (incomingOffer) {
+      declineOffer(incomingOffer.orderId);
+      return true;
+    }
+    if (isHandoverVerifyOpen) {
+      setIsHandoverVerifyOpen(false);
+      return true;
+    }
+    if (isDebtTopUpOpen) {
+      setIsDebtTopUpOpen(false);
+      return true;
+    }
+    if (isScheduledOrdersOpen) {
+      setIsScheduledOrdersOpen(false);
+      return true;
+    }
+    if (infoSheetMode) {
+      setInfoSheetMode(null);
+      return true;
+    }
+    if (isEditProfileOpen) {
+      setIsEditProfileOpen(false);
+      return true;
+    }
+    if (isDetailSheetOpen) {
+      setIsDetailSheetOpen(false);
+      return true;
+    }
+    if (isEarningsSheetOpen) {
+      setIsEarningsSheetOpen(false);
+      return true;
+    }
+    if (isSupportSheetOpen) {
+      setIsSupportSheetOpen(false);
+      return true;
+    }
+    if (isAuthModalOpen) {
+      setAuthModalOpen(false);
+      return true;
+    }
+    if (isDrawerOpen) {
+      setDrawerOpen(false);
+      return true;
+    }
+    if (isFullMapOpen) {
+      setIsFullMapOpen(false);
+      return true;
+    }
+    if (showLanding || isKycGateActive) {
+      return false;
+    }
+    if (tabHistoryRef.current.length > 0) {
+      const prev = tabHistoryRef.current.pop()!;
+      setActiveTab(prev);
+      return true;
+    }
+    if (activeTab !== 'home') {
+      setActiveTab('home');
+      return true;
+    }
+    return false;
+  };
+
+  // Initialize native Android lifecycle: light status bar, hide splash screen, and hardware back button
   useEffect(() => {
     nativeLifecycleService.initNativeLifecycle({
-      isOfferModalOpen: () => Boolean(incomingOffer),
+      isOfferModalOpen: () => Boolean(useRiderStore.getState().incomingOffer),
       onDismissOffer: () => {
-        if (incomingOffer) {
-          declineOffer(incomingOffer.orderId);
+        const offer = useRiderStore.getState().incomingOffer;
+        if (offer) {
+          useRiderStore.getState().declineOffer(offer.orderId);
         }
       },
+      onHardwareBack: () => handleHardwareBackRef.current(),
     });
-  }, [incomingOffer, declineOffer]);
+  }, []);
 
   // Initialize hardware battery monitoring and auto-throttling (Feature 7)
   useEffect(() => {
@@ -416,19 +498,19 @@ export function App() {
 
   const handleDrawerNavigate = (target: DrawerNavTarget) => {
     if (target === 'home') {
-      setActiveTab('home');
+      navigateTab('home');
     } else if (target === 'history') {
-      setActiveTab('history');
+      navigateTab('history');
     } else if (target === 'kyc') {
-      setActiveTab('kyc');
+      navigateTab('kyc');
     } else if (target === 'earnings') {
-      setActiveTab('earnings_dual');
+      navigateTab('earnings_dual');
     } else if (target === 'bank') {
-      setActiveTab('profile');
+      navigateTab('profile');
       setDetailSheetType('bank');
       setIsDetailSheetOpen(true);
     } else if (target === 'vehicle') {
-      setActiveTab('profile');
+      navigateTab('profile');
       setDetailSheetType('vehicle');
       setIsDetailSheetOpen(true);
     } else if (target === 'support_sos') {
@@ -445,12 +527,9 @@ export function App() {
     } else if (target === 'privacy') {
       setInfoSheetMode('privacy');
     } else if ((target as any) === 'settings') {
-      setActiveTab('settings');
+      navigateTab('settings');
     }
   };
-
-  const isKycGateActive = isLoggedIn && !simulationMode && kycStatus !== 'approved';
-  const showLanding = forceLandingView || (!isLoggedIn && activeTab === 'home');
 
   // A signed-in rider must never be stuck on the landing screen (e.g. after "Continue later" or a stale deep link)
   useEffect(() => {
@@ -465,7 +544,7 @@ export function App() {
         setIsHandoverVerifyOpen(true);
       }}
       onSelectTab={(tab) => {
-        setActiveTab(tab);
+        navigateTab(tab);
       }}
     >
       {/* Scrollable Mobile Viewport Stage: Landing, Cockpit, Inbox, Rides, Settings, Score, Earnings Dual or KYC */}
@@ -516,11 +595,11 @@ export function App() {
                   }}
                   onOpenFullMap={() => setIsFullMapOpen(true)}
                   onOpenEarnings={() => {
-                    setActiveTab('earnings_dual');
+                    navigateTab('earnings_dual');
                   }}
                   onOpenDriverScore={(subTab) => {
                     setScoreActivityInitialTab(subTab === 'score' ? 'score' : 'activity');
-                    setActiveTab('score');
+                    navigateTab('score');
                   }}
                   onOpenScheduledOrders={() => {
                     setIsScheduledOrdersOpen(true);
@@ -535,7 +614,7 @@ export function App() {
 
             {activeTab === 'inbox' && (
               <RiderInboxScreen
-                onOpenEarnings={() => setActiveTab('earnings_dual')}
+                onOpenEarnings={() => navigateTab('earnings_dual')}
               />
             )}
 
@@ -545,7 +624,7 @@ export function App() {
 
             {activeTab === 'profile' && (
               <RiderSettingsScreen
-                onOpenKyc={() => setActiveTab('kyc')}
+                onOpenKyc={() => navigateTab('kyc')}
                 onOpenSupport={() => {
                   setIsSupportSheetOpen(true);
                 }}
@@ -555,7 +634,7 @@ export function App() {
 
             {activeTab === 'settings' && (
               <RiderSettingsScreen
-                onOpenKyc={() => setActiveTab('kyc')}
+                onOpenKyc={() => navigateTab('kyc')}
                 onOpenSupport={() => {
                   setIsSupportSheetOpen(true);
                 }}
@@ -576,7 +655,7 @@ export function App() {
                 onOpenCashout={() => {
                   setIsEarningsSheetOpen(true);
                 }}
-                onOpenHistory={() => setActiveTab('history')}
+                onOpenHistory={() => navigateTab('history')}
                 onOpenDebtTopUp={() => setIsDebtTopUpOpen(true)}
               />
             )}

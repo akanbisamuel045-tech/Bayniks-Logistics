@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   ChevronLeft,
   ChevronDown,
@@ -10,7 +10,6 @@ import {
 import { useRiderStore } from '../store/riderStore';
 import { openGoogleMapsNavigation } from '../utils/navigationDeepLink';
 import { requestRealDeviceLocationWithDiagnostics } from '../utils/locationSearch';
-import { resolveLagosCorridorLabel } from '../utils/appConfig';
 import { BayniksLiveMap } from './map/BayniksLiveMap';
 import { PinVerificationModal } from './PinVerificationModal';
 
@@ -31,22 +30,20 @@ export const FullMapScreen: React.FC<FullMapScreenProps> = ({
     activeOrder,
     riderName,
     plateNumber,
-    toggleOnlineStatus,
     advanceTripPhase,
     verifyPickupPin,
     verifyDeliveryPin,
-    triggerDemoOffer,
     showToast,
     riderUser,
     simulationMode,
     currentLocation,
     currentBearing,
     setCurrentLocation,
-    preferredMapEngine,
-    setPreferredMapEngine,
     dispatchRadiusKm,
   } = useRiderStore();
   const [recenterNonce, setRecenterNonce] = useState(0);
+  const [mapStyleMode, setMapStyleMode] = useState<'street' | 'satellite'>('street');
+  const [zoomAction, setZoomAction] = useState<{ delta: number; nonce: number }>({ delta: 0, nonce: 0 });
   const [isPinModalOpen, setIsPinModalOpen] = useState(false);
   const [pinModalMode, setPinModalMode] = useState<'pickup' | 'dropoff'>('pickup');
   const [pinModalError, setPinModalError] = useState<string | null>(null);
@@ -54,36 +51,14 @@ export const FullMapScreen: React.FC<FullMapScreenProps> = ({
 
   const displayName = riderName || riderUser?.fullName || (simulationMode ? 'Joseph Okon' : 'Active Courier');
   const displayPlate = plateNumber || riderUser?.plateNumber || (simulationMode ? 'BLT-4912' : '');
-  const zoneInfo = resolveLagosCorridorLabel(currentLocation);
 
   const hasActiveDelivery = Boolean(activeOrder && tripPhase !== 'idle');
   const isOnline = riderStatus === 'available' || riderStatus === 'busy';
 
-  // Map Transformation State
-  const [zoom, setZoom] = useState(hasActiveDelivery ? 0.86 : 0.96);
-  const [panX, setPanX] = useState(hasActiveDelivery ? -140 : -80);
-  const [panY, setPanY] = useState(hasActiveDelivery ? -130 : -40);
-  const [showSurge, setShowSurge] = useState(true);
   const [isMinimized, setIsMinimized] = useState(false);
-
-  // Dragging State
-  const viewportRef = useRef<HTMLDivElement>(null);
-  const isDraggingRef = useRef(false);
-  const dragStartRef = useRef({ x: 0, y: 0, startPanX: 0, startPanY: 0 });
 
   const recenter = useCallback(
     (silent = false) => {
-      const vp = viewportRef.current;
-      const vw = vp ? vp.clientWidth : 390;
-      const vh = vp ? vp.clientHeight : 780;
-
-      const focusX = hasActiveDelivery ? 410 : 336;
-      const focusY = hasActiveDelivery ? 510 : 378;
-      const nextZoom = hasActiveDelivery ? 0.86 : 0.96;
-
-      setZoom(nextZoom);
-      setPanX(Math.round(vw / 2 - focusX * nextZoom));
-      setPanY(Math.round(vh / 2 - focusY * nextZoom));
       setRecenterNonce((n) => n + 1);
 
       if (!silent) {
@@ -109,7 +84,7 @@ export const FullMapScreen: React.FC<FullMapScreenProps> = ({
         });
       }
     },
-    [hasActiveDelivery, showToast, setCurrentLocation, displayName, displayPlate]
+    [showToast, setCurrentLocation, displayName, displayPlate]
   );
 
   useEffect(() => {
@@ -118,53 +93,23 @@ export const FullMapScreen: React.FC<FullMapScreenProps> = ({
     }
   }, [isOpen, recenter]);
 
-  const handleZoom = (delta: number) => {
-    const nextZoom = Math.min(1.65, Math.max(0.55, +(zoom + delta).toFixed(2)));
-    if (nextZoom === zoom) return;
-
-    const vp = viewportRef.current;
-    if (vp) {
-      const cx = vp.clientWidth / 2;
-      const cy = vp.clientHeight / 2;
-      const ratio = nextZoom / zoom;
-      setPanX(cx - (cx - panX) * ratio);
-      setPanY(cy - (cy - panY) * ratio);
-    }
-    setZoom(nextZoom);
-  };
-
-  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).closest('button')) return;
-    isDraggingRef.current = true;
-    dragStartRef.current = {
-      x: e.clientX,
-      y: e.clientY,
-      startPanX: panX,
-      startPanY: panY,
-    };
-    if (viewportRef.current) {
-      viewportRef.current.setPointerCapture(e.pointerId);
-    }
-  };
-
-  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!isDraggingRef.current) return;
-    const dx = e.clientX - dragStartRef.current.x;
-    const dy = e.clientY - dragStartRef.current.y;
-    const nextX = Math.min(120, Math.max(-520, dragStartRef.current.startPanX + dx));
-    const nextY = Math.min(120, Math.max(-560, dragStartRef.current.startPanY + dy));
-    setPanX(nextX);
-    setPanY(nextY);
-  };
-
-  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!isDraggingRef.current) return;
-    isDraggingRef.current = false;
-    try {
-      if (viewportRef.current) {
-        viewportRef.current.releasePointerCapture(e.pointerId);
+  useEffect(() => {
+    if (!isOpen || typeof window === 'undefined') return;
+    const onHardwareBack = (e: Event) => {
+      e.preventDefault();
+      if (isPinModalOpen) {
+        setPinModalError(null);
+        setIsPinModalOpen(false);
+      } else {
+        onClose();
       }
-    } catch {}
+    };
+    window.addEventListener('bayniks:hardware-back', onHardwareBack);
+    return () => window.removeEventListener('bayniks:hardware-back', onHardwareBack);
+  }, [isOpen, isPinModalOpen, onClose]);
+
+  const handleZoom = (delta: number) => {
+    setZoomAction((prev) => ({ delta, nonce: prev.nonce + 1 }));
   };
 
   const handleMissionCta = async () => {
@@ -277,71 +222,61 @@ export const FullMapScreen: React.FC<FullMapScreenProps> = ({
       aria-label="Full View Lagos Radar Map"
       data-testid="full-map-screen"
     >
-      {/* Floating Translucent Top Bar */}
-      <div
-        className="full-map-topbar"
-        style={{ backgroundColor: 'rgba(255, 255, 255, 0.96)', color: '#18181B' }}
-      >
+      {/* Clean Minimal Floating Top Controls: Back + Live Map / Satellite Switcher */}
+      <div className="absolute top-3 left-3 right-3 z-20 flex items-center justify-between pointer-events-none">
         <button
           type="button"
-          className="full-map-back-btn"
-          style={{ backgroundColor: '#F4F4F5', color: '#18181B', borderColor: '#E4E4E7' }}
+          className="full-map-back-btn pointer-events-auto shadow-md"
+          style={{ backgroundColor: '#FFFFFF', color: '#18181B', borderColor: '#E4E4E7' }}
           onClick={onClose}
           data-testid="full-map-back-btn"
           aria-label="Back to cockpit"
         >
-          <ChevronLeft size={15} strokeWidth={2.5} />
+          <ChevronLeft size={16} strokeWidth={2.5} />
           <span>Back</span>
         </button>
 
-        <div style={{ textAlign: 'center', minWidth: 0, flex: 1 }}>
-          <div
-            style={{
-              fontSize: '12px',
-              fontWeight: 800,
-              color: '#18181B',
-              whiteSpace: 'nowrap',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-            }}
-          >
-            {zoneInfo.cityLabel}
-          </div>
-          <div style={{ fontSize: '10px', color: '#52525B', fontWeight: 600 }}>
-            {(dispatchRadiusKm || 4).toFixed(1)} km Corridor Radar
-          </div>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => {
-            const nextEngine = preferredMapEngine === 'google' ? 'maplibre' : 'google';
-            setPreferredMapEngine(nextEngine);
-            showToast(
-              nextEngine === 'google'
-                ? 'Map Engine #1: Google Maps (with MapLibre auto-fallback)'
-                : 'Map Engine #2: MapLibre Vector'
-            );
-          }}
-          data-testid="full-map-engine-toggle"
-          className="px-2.5 py-1 rounded-full bg-[#18181B] text-white text-[10px] font-bold flex items-center gap-1.5 mr-1 cursor-pointer"
+        <div
+          className="pointer-events-auto inline-flex items-center p-1 rounded-full bg-white/95 backdrop-blur-md border border-zinc-200 shadow-md"
+          data-testid="full-map-style-toggle"
+          role="group"
+          aria-label="Map style switcher"
         >
-          <span className="w-1.5 h-1.5 rounded-full bg-[#FF5722]" />
-          <span>{preferredMapEngine === 'google' ? 'Google #1' : 'MapLibre #2'}</span>
-        </button>
-
-        <span className="full-map-gps-badge" data-testid="full-map-gps-badge">
-          <span className="w-2 h-2 rounded-full bg-[#FF5722] animate-ping inline-block" />
-          <span>LIVE GPS</span>
-        </span>
+          <button
+            type="button"
+            onClick={() => setMapStyleMode('street')}
+            data-testid="full-map-style-street"
+            className={`px-3 py-1.5 rounded-full text-[11px] font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
+              mapStyleMode === 'street'
+                ? 'bg-[#18181B] text-white'
+                : 'text-zinc-600 hover:text-[#18181B]'
+            }`}
+          >
+            {mapStyleMode === 'street' && <span className="w-1.5 h-1.5 rounded-full bg-[#FF5722]" />}
+            <span>Live Map</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMapStyleMode('satellite')}
+            data-testid="full-map-style-satellite"
+            className={`px-3 py-1.5 rounded-full text-[11px] font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
+              mapStyleMode === 'satellite'
+                ? 'bg-[#18181B] text-white'
+                : 'text-zinc-600 hover:text-[#18181B]'
+            }`}
+          >
+            {mapStyleMode === 'satellite' && <span className="w-1.5 h-1.5 rounded-full bg-[#FF5722]" />}
+            <span>Satellite</span>
+          </button>
+        </div>
       </div>
 
-      {/* Floating Right-Side Interactive Map Controls */}
+      {/* Floating Right-Side Interactive Map Controls (+, -, GPS Lock) */}
       <div className="full-map-controls" aria-label="Map Controls">
         <button
           type="button"
           className="full-map-fab"
-          onClick={() => handleZoom(0.22)}
+          onClick={() => handleZoom(1)}
           title="Zoom In"
           aria-label="Zoom In"
           data-testid="full-map-zoom-in"
@@ -351,7 +286,7 @@ export const FullMapScreen: React.FC<FullMapScreenProps> = ({
         <button
           type="button"
           className="full-map-fab"
-          onClick={() => handleZoom(-0.22)}
+          onClick={() => handleZoom(-1)}
           title="Zoom Out"
           aria-label="Zoom Out"
           data-testid="full-map-zoom-out"
@@ -362,38 +297,16 @@ export const FullMapScreen: React.FC<FullMapScreenProps> = ({
           type="button"
           className="full-map-fab"
           onClick={() => recenter(false)}
-          title="Recenter GPS on Rider"
-          aria-label="Recenter GPS"
+          title="GPS Lock & Recenter"
+          aria-label="GPS Lock"
           data-testid="full-map-recenter-btn"
         >
           <Crosshair size={18} strokeWidth={2.3} />
         </button>
-        <button
-          type="button"
-          id="fabToggleSurge"
-          className={`full-map-fab ${showSurge ? 'active-surge' : ''}`}
-          onClick={() => {
-            setShowSurge(!showSurge);
-            showToast(!showSurge ? 'Surge hotspots visible' : 'Surge hotspots hidden');
-          }}
-          title="Toggle Surge Hotspots"
-          aria-label="Toggle Surge Hotspots"
-          data-testid="full-map-surge-toggle"
-        >
-          🔥
-        </button>
       </div>
 
-      {/* Interactive Real Dual-Engine Map + Stage Overlay Markers */}
-      <div
-        ref={viewportRef}
-        id="fullMapViewport"
-        className="full-map-viewport"
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
-      >
+      {/* Interactive Real Dual-Engine Map (Pan & Pinch-Zoom Directly Handled by Map Engine) */}
+      <div id="fullMapViewport" className="full-map-viewport">
         <BayniksLiveMap
           riderLocation={currentLocation}
           riderBearing={currentBearing}
@@ -406,182 +319,69 @@ export const FullMapScreen: React.FC<FullMapScreenProps> = ({
           routeTarget={hasActiveDelivery ? activeOrder?.stops?.[0]?.dropoffLocation || { lat: 6.4281, lng: 3.4219 } : undefined}
           showRadar={isOnline && !hasActiveDelivery}
           radarRadiusKm={dispatchRadiusKm || 4}
-          showSurgeZones={showSurge}
-          zoom={Math.max(10, Math.min(18, Math.round((13.0 + (zoom - 0.96) * 5) * 10) / 10))}
+          showSurgeZones={false}
+          zoom={hasActiveDelivery ? 13.5 : 14}
           recenterNonce={recenterNonce}
+          mapStyleMode={mapStyleMode}
+          zoomAction={zoomAction}
           testId="full-map-live-canvas"
           className="absolute inset-0"
         />
 
-        {/* Semantic Overlay Markers Preserved for Accessibility & Interactive Dispatch */}
+        {/* Screen-reader / DOM status badge for active rider */}
         <div
-          id="fullMapTransformLayer"
-          className="full-map-layer pointer-events-none"
-          style={{
-            transform: `translate3d(${panX}px, ${panY}px, 0) scale(${zoom})`,
-          }}
+          id="fullMapRiderPuck"
+          className="full-map-rider-puck opacity-0 pointer-events-none"
+          style={{ left: puckLeft, top: puckTop }}
+          data-testid="full-map-rider-puck"
         >
-          {hasActiveDelivery && (
-            <>
-              <div id="fullMapRouteGroup" data-testid="full-map-route-group" className="hidden" />
-              <div id="fullMapRoutePins" data-testid="full-map-route-pins" className="hidden" />
-            </>
-          )}
-
-          {/* Screen-reader / DOM status badge for active rider */}
-          <div
-            id="fullMapRiderPuck"
-            className="full-map-rider-puck opacity-0 pointer-events-none"
-            style={{ left: puckLeft, top: puckTop }}
-            data-testid="full-map-rider-puck"
-          >
-            <div className="rider-puck-tag">
-              {displayName}{displayPlate ? ` • ${displayPlate}` : ''}
-            </div>
+          <div className="rider-puck-tag">
+            {displayName}{displayPlate ? ` • ${displayPlate}` : ''}
           </div>
         </div>
-
-        {/* Interactive Surge Hotspot Quick-Triggers (Viewport-Bound, Non-Clipping) */}
-        {showSurge && (
-          <div
-            id="fullMapSurgeLayer"
-            data-testid="full-map-surge-layer"
-            className="absolute top-[74px] left-3 right-16 flex flex-wrap gap-1.5 z-10 pointer-events-auto"
-          >
-            <button
-              type="button"
-              className="full-map-surge-pin hot !static !transform-none !px-2.5 !py-1 !text-[10.5px]"
-              onClick={() => {
-                showToast('Yaba Tech Hub (1.4x Surge • +₦1,250 per drop)');
-                if (!hasActiveDelivery && isOnline) triggerDemoOffer();
-              }}
-            >
-              <span>🔥 Yaba Tech Hub 1.4x • +₦1,250</span>
-            </button>
-            <button
-              type="button"
-              className="full-map-surge-pin hot !static !transform-none !px-2.5 !py-1 !text-[10.5px]"
-              onClick={() => {
-                showToast('VI Towers (1.5x Surge • +₦1,500 per drop)');
-                if (!hasActiveDelivery && isOnline) triggerDemoOffer();
-              }}
-            >
-              <span>⚡ VI Towers 1.5x • +₦1,500</span>
-            </button>
-            <button
-              type="button"
-              className="full-map-surge-pin !static !transform-none !px-2.5 !py-1 !text-[10.5px]"
-              onClick={() => {
-                showToast('Ikeja Hub (1.2x Surge • +₦850 per drop)');
-                if (!hasActiveDelivery && isOnline) triggerDemoOffer();
-              }}
-            >
-              <span>🔥 Ikeja Hub 1.2x • +₦850</span>
-            </button>
-          </div>
-        )}
       </div>
 
-      {/* Collapsible Bottom Floating Status Card / Pill */}
-      <div
-        id="fullMapBottomCard"
-        className={`full-map-bottom-card ${isMinimized ? 'minimized' : ''}`}
-        data-testid="full-map-bottom-card"
-      >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
-            {hasActiveDelivery ? (
+      {/* Active Delivery Bottom Card (Shown ONLY during an active trip) */}
+      {hasActiveDelivery && (
+        <div
+          id="fullMapBottomCard"
+          className={`full-map-bottom-card ${isMinimized ? 'minimized' : ''}`}
+          data-testid="full-map-bottom-card"
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
               <span id="fmStatusChip" className="live-chip">
                 <span className="live-chip-dot" /> {activeOrder?.trackingCode || '#BF-48291'} Live
               </span>
-            ) : (
-              <span id="fmStatusChip" className="live-chip">
-                <span className="live-chip-dot" /> 1.4x Surge Active
+              <span
+                id="fmSummaryHeadline"
+                style={{
+                  fontSize: '12px',
+                  fontWeight: 800,
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                }}
+              >
+                Active Delivery Corridor
               </span>
-            )}
-            <span
-              id="fmSummaryHeadline"
-              style={{
-                fontSize: '12px',
-                fontWeight: 800,
-                whiteSpace: 'nowrap',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-              }}
+            </div>
+
+            <button
+              type="button"
+              id="fmCollapseBtn"
+              className="chevron-pill-btn"
+              onClick={() => setIsMinimized(!isMinimized)}
+              title={isMinimized ? 'Expand card' : 'Minimize card'}
+              aria-label="Toggle Bottom Card"
+              data-testid="full-map-collapse-btn"
             >
-              {hasActiveDelivery ? 'Active Delivery Corridor' : zoneInfo.hubName}
-            </span>
+              {isMinimized ? <ChevronUp size={15} strokeWidth={2.5} /> : <ChevronDown size={15} strokeWidth={2.5} />}
+            </button>
           </div>
 
-          <button
-            type="button"
-            id="fmCollapseBtn"
-            className="chevron-pill-btn"
-            onClick={() => setIsMinimized(!isMinimized)}
-            title={isMinimized ? 'Expand card' : 'Minimize card'}
-            aria-label="Toggle Bottom Card"
-            data-testid="full-map-collapse-btn"
-          >
-            {isMinimized ? <ChevronUp size={15} strokeWidth={2.5} /> : <ChevronDown size={15} strokeWidth={2.5} />}
-          </button>
-        </div>
-
-        {/* Expandable Card Details & Quick Actions */}
-        {!isMinimized && (
-          <div id="fmCardExpandedBody" style={{ marginTop: '10px' }}>
-            {!hasActiveDelivery ? (
-              /* Standby / Surge Info View */
-              <div id="fmStandbyBody">
-                <p
-                  id="fmStandbyDesc"
-                  style={{
-                    fontSize: '11.5px',
-                    color: 'var(--text-secondary)',
-                    marginBottom: '10px',
-                  }}
-                >
-                  {zoneInfo.corridorDesc}. Go online or
-                  trigger a dispatch to start earning.
-                </p>
-                <div style={{ display: 'grid', gridTemplateColumns: '1.35fr 1fr', gap: '8px' }}>
-                  <button
-                    type="button"
-                    id="fmPrimaryStandbyBtn"
-                    className="btn-orange-xl"
-                    style={{ height: '46px', fontSize: '12px' }}
-                    onClick={() => {
-                      if (!isOnline) {
-                        toggleOnlineStatus();
-                        showToast('You are now ONLINE');
-                      } else if (simulationMode) {
-                        triggerDemoOffer();
-                      } else {
-                        toggleOnlineStatus();
-                        showToast('You are now OFFLINE');
-                      }
-                    }}
-                    data-testid="full-map-standby-cta"
-                  >
-                    <span>
-                      {!isOnline
-                        ? 'Go Online & Find Deliveries'
-                        : simulationMode
-                        ? 'Simulate Dispatch ⚡'
-                        : 'Go Offline'}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-neutral-xl"
-                    style={{ height: '46px', fontSize: '12px' }}
-                    onClick={() => recenter(false)}
-                  >
-                    <span>◎ Recenter</span>
-                  </button>
-                </div>
-              </div>
-            ) : (
-              /* Active Delivery Telemetry View */
+          {!isMinimized && (
+            <div id="fmCardExpandedBody" style={{ marginTop: '10px' }}>
               <div id="fmActiveMissionBody">
                 <div
                   className="sub-card"
@@ -614,7 +414,7 @@ export const FullMapScreen: React.FC<FullMapScreenProps> = ({
                   <div style={{ textAlign: 'right', flexShrink: 0 }}>
                     <span
                       className="tabular-num"
-                      style={{ fontSize: '13px', color: 'var(--accent-orange)' }}
+                      style={{ fontSize: '13px', color: '#FF5722' }}
                       id="fmMissionEta"
                     >
                       {etaText}
@@ -654,10 +454,10 @@ export const FullMapScreen: React.FC<FullMapScreenProps> = ({
                   </button>
                 </div>
               </div>
-            )}
-          </div>
-        )}
-      </div>
+            </div>
+          )}
+        </div>
+      )}
 
       <PinVerificationModal
         isOpen={isPinModalOpen}

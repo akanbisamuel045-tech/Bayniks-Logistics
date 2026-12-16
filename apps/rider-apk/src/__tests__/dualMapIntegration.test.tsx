@@ -155,18 +155,21 @@ describe('Dual Real Map Integration (#1 Google Maps + #2 MapLibre GL JS)', () =>
 
     render(<FullMapScreen isOpen={true} onClose={vi.fn()} />);
     expect(screen.getByTestId('full-map-live-canvas')).toBeDefined();
-    fireEvent.click(screen.getByTestId('full-map-engine-toggle'));
-    expect(useRiderStore.getState().preferredMapEngine).toBe('google');
+    expect(screen.getByTestId('full-map-live-canvas').getAttribute('data-map-style')).toBe('street');
+    fireEvent.click(screen.getByTestId('full-map-style-satellite'));
+    expect(screen.getByTestId('full-map-live-canvas').getAttribute('data-map-style')).toBe('satellite');
+    fireEvent.click(screen.getByTestId('full-map-style-street'));
+    expect(screen.getByTestId('full-map-live-canvas').getAttribute('data-map-style')).toBe('street');
 
     cleanup();
 
     render(<RiderSettingsScreen onOpenKyc={vi.fn()} onOpenSupport={vi.fn()} />);
     fireEvent.click(screen.getByTestId('settings-navigation-row'));
     const engineRow = screen.getByTestId('settings-map-engine-row');
-    expect(engineRow.textContent).toContain('Google Maps (#1 Primary)');
+    expect(engineRow.textContent).toContain('MapLibre Vector (#2 Open-Source)');
     fireEvent.click(engineRow);
-    expect(useRiderStore.getState().preferredMapEngine).toBe('maplibre');
-    expect(screen.getByTestId('settings-map-engine-row').textContent).toContain('MapLibre Vector (#2 Open-Source)');
+    expect(useRiderStore.getState().preferredMapEngine).toBe('google');
+    expect(screen.getByTestId('settings-map-engine-row').textContent).toContain('Google Maps (#1 Primary)');
   });
 
   it('sanitizes OpenFreeMap shield layer ref_length filters against null feature properties', () => {

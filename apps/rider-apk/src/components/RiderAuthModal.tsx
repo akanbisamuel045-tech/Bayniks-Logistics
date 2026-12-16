@@ -52,8 +52,29 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
   const [loginMethod, setLoginMethod] = useState<'phone' | 'email'>('phone');
 
   React.useEffect(() => {
-    setMode(initialMode);
-  }, [initialMode]);
+    if (isOpen) {
+      setMode(initialMode);
+      setErrorMsg(null);
+    }
+  }, [isOpen, initialMode]);
+
+  React.useEffect(() => {
+    if (!isOpen || typeof window === 'undefined') return;
+    const onHardwareBack = (e: Event) => {
+      e.preventDefault();
+      if (mode === 'set_password') {
+        setMode('otp');
+      } else if (mode === 'otp') {
+        setMode('otp_method');
+      } else if (mode === 'otp_method') {
+        setMode('register');
+      } else {
+        onClose();
+      }
+    };
+    window.addEventListener('bayniks:hardware-back', onHardwareBack);
+    return () => window.removeEventListener('bayniks:hardware-back', onHardwareBack);
+  }, [isOpen, mode, onClose]);
 
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
@@ -584,7 +605,7 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
                 >
                   <span>Don't have an account?</span>
                   <span className="underline font-bold text-zinc-900 group-hover:text-[#FF5722] transition-colors">
-                    Register as a driver
+                    Register as a rider
                   </span>
                   <ArrowUpRight size={13} className="text-zinc-600 group-hover:text-[#FF5722] transition-colors" />
                 </button>
@@ -598,7 +619,7 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
               <form onSubmit={handleRegisterSubmit} className="space-y-4">
                 <div>
                   <h1 className="text-2xl font-black text-zinc-900 tracking-tight">
-                    Become a driver
+                    Become a rider
                   </h1>
                 </div>
 
@@ -691,7 +712,7 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
 
                 {/* Promotional subtext */}
                 <p className="text-[11px] text-zinc-400 leading-relaxed pt-1">
-                  Once you've become a driver, we will occasionally send you offers and promotions related to our
+                  Once you've become a rider, we will occasionally send you offers and promotions related to our
                   services. You can always unsubscribe by changing your communication preferences.
                 </p>
 
@@ -707,7 +728,7 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
                     ) : (
                       <>
                         <span className="w-2 h-2 rounded-full bg-[#FF5722] group-hover:scale-125 transition-transform" />
-                        <span>Register as a driver</span>
+                        <span>Register as a rider</span>
                       </>
                     )}
                   </button>
@@ -717,7 +738,7 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
                     disabled={true}
                     className="w-full h-14 rounded-full bg-[#F4F4F5] text-zinc-400 font-bold text-sm tracking-wide flex items-center justify-center mt-3 cursor-not-allowed border border-zinc-200/60"
                   >
-                    <span>Register as a driver</span>
+                    <span>Register as a rider</span>
                   </button>
                 )}
 

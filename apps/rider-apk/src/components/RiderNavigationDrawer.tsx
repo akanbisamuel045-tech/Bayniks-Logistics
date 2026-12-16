@@ -46,6 +46,10 @@ export const RiderNavigationDrawer: React.FC<RiderNavigationDrawerProps> = ({
     riderStatus,
     walletBalanceKobo,
     toggleOnlineStatus,
+    courierScorePercent,
+    confirmRatePercent,
+    courierRating,
+    simulationMode,
   } = useRiderStore();
 
   if (!isOpen) return null;
@@ -53,10 +57,17 @@ export const RiderNavigationDrawer: React.FC<RiderNavigationDrawerProps> = ({
   const isOnline = riderStatus === 'available' || riderStatus === 'busy';
   const displayName = riderName || riderUser?.fullName || 'Bayniks Courier';
   const firstName = displayName.trim().split(/\s+/)[0] || 'Rider';
-  const displayRating =
-    typeof (riderUser as any)?.rating === 'number'
-      ? Number((riderUser as any).rating).toFixed(2)
-      : '4.92';
+  const displayRating = Number(
+    simulationMode
+      ? 4.92
+      : typeof courierRating === 'number'
+      ? courierRating
+      : typeof (riderUser as any)?.rating === 'number'
+      ? (riderUser as any).rating
+      : 5.0
+  ).toFixed(2);
+  const displayScore = simulationMode ? 92 : courierScorePercent;
+  const displayConfirmRate = simulationMode ? 100 : confirmRatePercent;
 
   const handleNavClick = (target: DrawerNavTarget) => {
     playKeypadChime();
@@ -104,15 +115,15 @@ export const RiderNavigationDrawer: React.FC<RiderNavigationDrawerProps> = ({
             </button>
           </div>
 
-          {/* Avatar and Driver Title / Vehicle */}
+          {/* Avatar and Rider Title / Vehicle */}
           <div className="flex items-center gap-3">
-            {/* Green Circular Avatar with Bayniks / Rider initial */}
-            <div className="relative w-12 h-12 rounded-full bg-[#10B981] text-white flex items-center justify-center font-black text-lg shadow-sm shrink-0 border-2 border-white">
+            {/* Black Circular Avatar with Bayniks / Rider initial */}
+            <div className="relative w-12 h-12 rounded-full bg-[#18181B] text-white flex items-center justify-center font-black text-lg shadow-sm shrink-0 border-2 border-white">
               <span>{firstName.slice(0, 1).toUpperCase()}</span>
               {/* Online Pulse Dot */}
               <span
                 className={`absolute bottom-0 right-0 w-3.5 h-3.5 rounded-full border-2 border-white ${
-                  isOnline ? 'bg-emerald-500 ring-2 ring-emerald-200' : 'bg-zinc-400'
+                  isOnline ? 'bg-[#FF5722] ring-2 ring-[#FF5722]/30' : 'bg-zinc-400'
                 }`}
               />
             </div>
@@ -127,18 +138,18 @@ export const RiderNavigationDrawer: React.FC<RiderNavigationDrawerProps> = ({
             </div>
           </div>
 
-          {/* Two Side-by-Side Stat Cards: Courier Score, Acceptance Rate */}
+          {/* Two Side-by-Side Stat Cards: Courier Score, Confirm Rate */}
           <div className="grid grid-cols-2 gap-2.5 mt-4">
             <div className="bg-white border border-[#E4DFD7] rounded-2xl p-3 shadow-2xs">
-              <div className="text-base font-black text-zinc-900 leading-tight">92%</div>
+              <div className="text-base font-black text-zinc-900 leading-tight">{displayScore}%</div>
               <div className="text-[11px] font-semibold text-zinc-500 mt-0.5 leading-none">
                 Courier Score
               </div>
             </div>
             <div className="bg-white border border-[#E4DFD7] rounded-2xl p-3 shadow-2xs">
-              <div className="text-base font-black text-zinc-900 leading-tight">100%</div>
+              <div className="text-base font-black text-zinc-900 leading-tight">{displayConfirmRate}%</div>
               <div className="text-[11px] font-semibold text-zinc-500 mt-0.5 leading-none">
-                Acceptance rate
+                Confirm rate
               </div>
             </div>
           </div>
@@ -214,13 +225,13 @@ export const RiderNavigationDrawer: React.FC<RiderNavigationDrawerProps> = ({
             onClick={toggleOnlineStatus}
             className={`w-full py-2.5 px-3 rounded-2xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition-all cursor-pointer ${
               isOnline
-                ? 'bg-emerald-50 text-emerald-700 border border-emerald-300'
+                ? 'bg-[#18181B] text-white border border-[#18181B]'
                 : 'bg-zinc-100 text-zinc-700 border border-zinc-300'
             }`}
           >
             <span
               className={`w-2.5 h-2.5 rounded-full ${
-                isOnline ? 'bg-emerald-500 animate-pulse' : 'bg-zinc-400'
+                isOnline ? 'bg-[#FF5722] animate-pulse' : 'bg-zinc-400'
               }`}
             />
             <span>{isOnline ? 'ONLINE • ACCEPTING JOBS' : 'OFFLINE • TAP TO START'}</span>

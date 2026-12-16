@@ -126,10 +126,10 @@ describe('Rider App: Auth, KYC, Delivery History & Left Drawer Suite', () => {
       const createAccountBtn = screen.getByRole('button', { name: /Create Account/i });
       fireEvent.click(createAccountBtn);
 
-      expect(screen.getByRole('heading', { name: /^Become a driver$/i })).toBeDefined();
+      expect(screen.getByRole('heading', { name: /^Become a rider$/i })).toBeDefined();
       expect(screen.getByText(/^Email address$/i)).toBeDefined();
       expect(screen.getByText(/^City$/i)).toBeDefined();
-      expect(screen.getByRole('button', { name: /Register as a driver/i })).toBeDefined();
+      expect(screen.getByRole('button', { name: /Register as a rider/i })).toBeDefined();
     });
 
     it('switches to email login mode and posts { email, password } to /api/v1/auth/login', async () => {
@@ -197,7 +197,7 @@ describe('Rider App: Auth, KYC, Delivery History & Left Drawer Suite', () => {
       const termsCheckbox = screen.getByRole('checkbox');
       fireEvent.click(termsCheckbox);
 
-      const form = screen.getByRole('heading', { name: /^Become a driver$/i }).closest('form');
+      const form = screen.getByRole('heading', { name: /^Become a rider$/i }).closest('form');
       if (form) {
         fireEvent.submit(form);
       }
@@ -273,9 +273,9 @@ describe('Rider App: Auth, KYC, Delivery History & Left Drawer Suite', () => {
       });
     });
 
-    it('omits Fleet owner option on Become a driver register screen', () => {
+    it('omits Fleet owner option on Become a rider register screen', () => {
       render(<RiderAuthModal isOpen={true} onClose={vi.fn()} initialMode="register" />);
-      expect(screen.getByRole('heading', { name: /^Become a driver$/i })).toBeDefined();
+      expect(screen.getByRole('heading', { name: /^Become a rider$/i })).toBeDefined();
       expect(screen.queryByText(/register as a Fleet owner/i)).toBeNull();
     });
 

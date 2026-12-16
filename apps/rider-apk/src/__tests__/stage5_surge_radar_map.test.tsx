@@ -60,20 +60,26 @@ describe('Stage 5: Nearby Surge Radar & Edge-to-Edge Full-View Lagos Map', () =>
       expect(screen.queryByTestId('full-map-screen')).toBeNull();
     });
 
-    it('renders top bar with back button, live GPS badge, and map controls when open', () => {
+    it('renders clean map controls (back, Live Map/Satellite switcher, +, -, GPS lock) without top info bar or surge clutter', () => {
       const handleClose = vi.fn();
       render(<FullMapScreen isOpen={true} onClose={handleClose} />);
 
       expect(screen.getByTestId('full-map-screen')).toBeDefined();
-      expect(screen.getByText(/Ikeja • Lagos Mainland/i)).toBeDefined();
-      expect(screen.getByText(/km Corridor Radar/i)).toBeDefined();
-      expect(screen.getByTestId('full-map-gps-badge').textContent).toContain('LIVE GPS');
+      expect(screen.queryByTestId('full-map-gps-badge')).toBeNull();
+      expect(screen.queryByTestId('full-map-surge-toggle')).toBeNull();
+      expect(screen.queryByTestId('full-map-surge-layer')).toBeNull();
+      expect(screen.queryByTestId('full-map-bottom-card')).toBeNull();
 
-      // Controls
+      // Clean Controls
       expect(screen.getByTestId('full-map-zoom-in')).toBeDefined();
       expect(screen.getByTestId('full-map-zoom-out')).toBeDefined();
       expect(screen.getByTestId('full-map-recenter-btn')).toBeDefined();
-      expect(screen.getByTestId('full-map-surge-toggle')).toBeDefined();
+      expect(screen.getByTestId('full-map-style-toggle')).toBeDefined();
+
+      // Switch between Live Map and Satellite
+      expect(screen.getByTestId('full-map-live-canvas').getAttribute('data-map-style')).toBe('street');
+      fireEvent.click(screen.getByTestId('full-map-style-satellite'));
+      expect(screen.getByTestId('full-map-live-canvas').getAttribute('data-map-style')).toBe('satellite');
 
       // Rider Puck
       expect(screen.getByTestId('full-map-rider-puck').textContent).toContain('Joseph Okon • BLT-4912');
@@ -84,41 +90,7 @@ describe('Stage 5: Nearby Surge Radar & Edge-to-Edge Full-View Lagos Map', () =>
       expect(handleClose).toHaveBeenCalledTimes(1);
     });
 
-    it('toggles surge hotspot layer on FAB click', () => {
-      render(<FullMapScreen isOpen={true} onClose={vi.fn()} />);
-
-      expect(screen.getByTestId('full-map-surge-layer')).toBeDefined();
-      const surgeToggle = screen.getByTestId('full-map-surge-toggle');
-      fireEvent.click(surgeToggle);
-
-      expect(screen.queryByTestId('full-map-surge-layer')).toBeNull();
-      expect(useRiderStore.getState().toastMessage).toBe('Surge hotspots hidden');
-
-      fireEvent.click(surgeToggle);
-      expect(screen.getByTestId('full-map-surge-layer')).toBeDefined();
-      expect(useRiderStore.getState().toastMessage).toBe('Surge hotspots visible');
-    });
-
-    it('renders collapsible bottom card and toggles minimization', () => {
-      render(<FullMapScreen isOpen={true} onClose={vi.fn()} />);
-
-      const bottomCard = screen.getByTestId('full-map-bottom-card');
-      expect(bottomCard).toBeDefined();
-      expect(bottomCard.classList.contains('minimized')).toBe(false);
-      expect(screen.getByText(/1.4x Surge Active/i)).toBeDefined();
-
-      const collapseBtn = screen.getByTestId('full-map-collapse-btn');
-      fireEvent.click(collapseBtn);
-
-      expect(bottomCard.classList.contains('minimized')).toBe(true);
-      expect(screen.queryByTestId('full-map-standby-cta')).toBeNull();
-
-      fireEvent.click(collapseBtn);
-      expect(bottomCard.classList.contains('minimized')).toBe(false);
-      expect(screen.getByTestId('full-map-standby-cta')).toBeDefined();
-    });
-
-    it('displays active delivery route polyline, route pins, and mission step actions when on mission', () => {
+    it('displays active delivery bottom card and mission step actions only when on mission', () => {
       useRiderStore.setState({
         riderStatus: 'busy',
         tripPhase: 'arriving_pickup',
@@ -156,10 +128,15 @@ describe('Stage 5: Nearby Surge Radar & Edge-to-Edge Full-View Lagos Map', () =>
       const handleOpenVerify = vi.fn();
       render(<FullMapScreen isOpen={true} onClose={vi.fn()} onOpenVerification={handleOpenVerify} />);
 
-      expect(screen.getByTestId('full-map-route-group')).toBeDefined();
-      expect(screen.getByTestId('full-map-route-pins')).toBeDefined();
+      const bottomCard = screen.getByTestId('full-map-bottom-card');
+      expect(bottomCard).toBeDefined();
       expect(screen.getByText(/#BF-48291 Live/i)).toBeDefined();
       expect(screen.getByText(/STEP 1 OF 4 • EN ROUTE TO PICKUP/i)).toBeDefined();
+
+      fireEvent.click(screen.getByTestId('full-map-collapse-btn'));
+      expect(bottomCard.classList.contains('minimized')).toBe(true);
+      fireEvent.click(screen.getByTestId('full-map-collapse-btn'));
+      expect(bottomCard.classList.contains('minimized')).toBe(false);
 
       const missionCta = screen.getByTestId('full-map-mission-cta');
       expect(missionCta.textContent).toContain('Arrived at Pickup →');

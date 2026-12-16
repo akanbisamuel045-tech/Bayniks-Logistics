@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   Car,
@@ -153,6 +153,31 @@ export const RiderSettingsScreen: React.FC<RiderSettingsScreenProps> = ({
   const [quickWidgetOn, setQuickWidgetOn] = useState(true);
   const [selectedTheme, setSelectedTheme] = useState<'System default' | 'Dark' | 'Light'>('Light');
   const [selectedLanguage, setSelectedLanguage] = useState<string>('English, United Kingdom, GB');
+
+  useEffect(() => {
+    if (view === 'main' || typeof window === 'undefined') return;
+    const onHardwareBack = (e: Event) => {
+      e.preventDefault();
+      if (view === 'add_vehicle') {
+        setView('vehicles');
+      } else if (view === 'default_navigator') {
+        setView('navigation');
+      } else if (view === 'documents_portal' || view === 'driver_portal') {
+        setView('account');
+      } else if (
+        view === 'quick_access' ||
+        view === 'auto_confirm' ||
+        view === 'theme' ||
+        view === 'language'
+      ) {
+        setView('app_settings');
+      } else {
+        setView('main');
+      }
+    };
+    window.addEventListener('bayniks:hardware-back', onHardwareBack);
+    return () => window.removeEventListener('bayniks:hardware-back', onHardwareBack);
+  }, [view]);
 
   const activeVehicle = vehicles.find((v) => v.id === selectedVehicleId) || vehicles[0] || INITIAL_VEHICLES[0]!;
   const displayName = riderName || riderUser?.fullName || 'Bayniks Courier';
@@ -395,7 +420,7 @@ export const RiderSettingsScreen: React.FC<RiderSettingsScreenProps> = ({
         <div className="flex-1 flex flex-col justify-between">
           <div>
             <p className="bg-white px-6 py-4 text-[13px] text-zinc-500 text-center leading-relaxed">
-              Please select your default navigation to reach it faster while driving with Bayniks
+              Please select your default navigation to reach it faster while riding with Bayniks
             </p>
             <div className="bg-white divide-y divide-zinc-100 mt-1">
               {[
@@ -549,8 +574,9 @@ export const RiderSettingsScreen: React.FC<RiderSettingsScreenProps> = ({
               partners.bayniks.ng
             </span>
           </div>
-          <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-[#FF5722] text-white">
-            Bayniks Courier
+          <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-zinc-800 border border-zinc-700 text-white inline-flex items-center gap-1.5">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#FF5722]" />
+            <span>Bayniks Courier</span>
           </span>
         </header>
 
@@ -635,8 +661,9 @@ export const RiderSettingsScreen: React.FC<RiderSettingsScreenProps> = ({
               partners.bayniks.ng/profile
             </span>
           </div>
-          <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-[#FF5722] text-white">
-            Bayniks Courier
+          <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-zinc-800 border border-zinc-700 text-white inline-flex items-center gap-1.5">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#FF5722]" />
+            <span>Bayniks Courier</span>
           </span>
         </header>
 

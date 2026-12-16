@@ -538,7 +538,8 @@ html, body {
   height: 54px;
   padding: 0 18px;
   border-radius: var(--radius-btn);
-  background-color: var(--accent-orange);
+  background-color: #18181B;
+  border: 1px solid rgba(255, 87, 34, 0.35);
   color: #FFFFFF;
   font-size: 14px;
   font-weight: 800;
@@ -547,13 +548,13 @@ html, body {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  box-shadow: var(--shadow-orange);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
   transition: background-color 0.18s, transform 0.12s;
   cursor: pointer;
 }
 
 .btn-orange-xl:active {
-  background-color: var(--accent-orange-hover);
+  background-color: #000000;
   transform: scale(0.98);
 }
 
@@ -607,8 +608,8 @@ html, body {
   gap: 5px;
   padding: 3px 9px;
   border-radius: var(--radius-pill);
-  background-color: var(--accent-peach);
-  color: var(--accent-orange);
+  background-color: #18181B;
+  color: #FFFFFF;
   font-size: 10px;
   font-weight: 800;
 }
@@ -1496,7 +1497,7 @@ html, body {
   bottom: 14px;
   z-index: 10;
   background-color: var(--bg-card);
-  border: 1.5px solid var(--accent-orange);
+  border: 1px solid var(--border-color);
   border-radius: 22px;
   padding: 13px 14px;
   box-shadow: 0 14px 34px rgba(17, 21, 30, 0.24);

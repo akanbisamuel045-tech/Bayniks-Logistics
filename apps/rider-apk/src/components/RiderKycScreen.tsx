@@ -825,7 +825,7 @@ export const RiderKycScreen: React.FC<RiderKycScreenProps> = ({ onBack, onComple
                   <ChevronDown size={18} className="absolute right-3.5 top-1/2 -translate-y-1/2 text-zinc-500 pointer-events-none" />
                 </div>
                 <p className="text-[11px] text-zinc-500 mt-1 leading-normal">
-                  If you select your gender as Female, then we may send you communications specific to women drivers
+                  If you select your gender as Female, then we may send you communications specific to women riders
                 </p>
               </div>
 

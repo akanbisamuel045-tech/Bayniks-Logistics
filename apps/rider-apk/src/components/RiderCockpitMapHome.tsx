@@ -100,6 +100,7 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
     recentJobsCount,
     sendChatMessage,
     riderUser,
+    isLoggedIn,
   } = useRiderStore();
 
   const isOnline = riderStatus === 'available' || riderStatus === 'busy';
@@ -127,6 +128,66 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
   const [cancelReason, setCancelReason] = useState('Vehicle mechanical issue');
   const [cancelError, setCancelError] = useState<string | null>(null);
   const [isCancelling, setIsCancelling] = useState(false);
+  const [mapStyleMode, setMapStyleMode] = useState<'street' | 'satellite'>('street');
+
+  // Hydrate live Courier Score, Rating, Confirm Rate, and Today's Earnings on Cockpit mount
+  useEffect(() => {
+    if (isLoggedIn && !simulationMode) {
+      void useRiderStore.getState().fetchShiftSummary();
+    }
+  }, [isLoggedIn, simulationMode]);
+
+  // Intercept Android hardware back when any cockpit sheet/modal is open
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onHardwareBack = (e: Event) => {
+      if (isCancelModalOpen) {
+        e.preventDefault();
+        setIsCancelModalOpen(false);
+      } else if (isPinVerifyOpen) {
+        e.preventDefault();
+        setPinErrorMessage(null);
+        setIsPinVerifyOpen(false);
+      } else if (isRatePassengerOpen) {
+        e.preventDefault();
+        setIsRatePassengerOpen(false);
+      } else if (isNavOverlayOpen) {
+        e.preventDefault();
+        setIsNavOverlayOpen(false);
+      } else if (isChatSheetOpen) {
+        e.preventDefault();
+        setIsChatSheetOpen(false);
+      } else if (isContactOptionsOpen) {
+        e.preventDefault();
+        setIsContactOptionsOpen(false);
+      } else if (isRouteDetailsOpen) {
+        e.preventDefault();
+        setIsRouteDetailsOpen(false);
+      } else if (isSearchSheetOpen) {
+        e.preventDefault();
+        setIsSearchSheetOpen(false);
+      } else if (isDestinationSheetOpen) {
+        e.preventDefault();
+        setIsDestinationSheetOpen(false);
+      } else if (isSurgePromptOpen) {
+        e.preventDefault();
+        setIsSurgePromptOpen(false);
+      }
+    };
+    window.addEventListener('bayniks:hardware-back', onHardwareBack);
+    return () => window.removeEventListener('bayniks:hardware-back', onHardwareBack);
+  }, [
+    isCancelModalOpen,
+    isPinVerifyOpen,
+    isRatePassengerOpen,
+    isNavOverlayOpen,
+    isChatSheetOpen,
+    isContactOptionsOpen,
+    isRouteDetailsOpen,
+    isSearchSheetOpen,
+    isDestinationSheetOpen,
+    isSurgePromptOpen,
+  ]);
 
   // Sync currentLocation with the rider's real device GPS location on mount and live movement
   useEffect(() => {
@@ -308,10 +369,11 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
             onClick={handleToggleOnline}
             aria-label="Go offline"
             data-testid="bolt-online-toggle-bar"
-            className="flex-1 max-w-[230px] h-11 rounded-full bg-[#FF5722] hover:bg-[#EA580C] text-white px-5 flex items-center justify-center gap-2.5 shadow-md active:scale-[0.98] transition-all cursor-pointer"
+            className="flex-1 max-w-[230px] h-11 rounded-full bg-[#18181B] hover:bg-black text-white px-5 flex items-center justify-center gap-2.5 shadow-md active:scale-[0.98] transition-all cursor-pointer"
           >
-            <ChevronsRight size={20} className="text-[#18181B]" strokeWidth={2.8} />
+            <ChevronsRight size={20} className="text-[#FF5722]" strokeWidth={2.8} />
             <span className="text-[14.5px] font-bold tracking-tight">Go offline</span>
+            <span className="w-2 h-2 rounded-full bg-[#FF5722]" />
           </button>
 
           <button
@@ -372,6 +434,7 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
           radarRadiusKm={dispatchRadiusKm}
           recenterNonce={recenterNonce}
           fitRouteBounds={Boolean(!showActiveRoute && searchedPlace)}
+          mapStyleMode={mapStyleMode}
           zoom={showActiveRoute || searchedPlace ? 14 : 13.5}
           testId="cockpit-live-map"
         />
@@ -554,7 +617,7 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
                     title="Chat with customer"
                     aria-label="Open customer chat"
                     data-testid="active-chat-fab"
-                    className="w-11 h-11 rounded-full bg-[#FF5722] text-white shadow-lg flex items-center justify-center active:scale-95 transition-all cursor-pointer hover:bg-[#EA580C]"
+                    className="w-11 h-11 rounded-full bg-[#18181B] text-[#FF5722] shadow-lg flex items-center justify-center active:scale-95 transition-all cursor-pointer hover:bg-black border border-zinc-800"
                   >
                     <MessageSquare size={18} />
                   </button>
@@ -567,7 +630,19 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
         {/* Bottom Map Corner Controls when Not in Incoming Offer */}
         {!incomingOffer && (
           <>
-            <div className="absolute bottom-3 left-4 z-20">
+            <div className="absolute bottom-3 left-4 z-20 flex flex-col items-start gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  playKeypadChime();
+                  setMapStyleMode((prev) => (prev === 'street' ? 'satellite' : 'street'));
+                }}
+                data-testid="cockpit-map-style-toggle"
+                className="px-2.5 py-1.5 rounded-full bg-[#18181B]/95 text-white shadow-md border border-zinc-800 flex items-center gap-1.5 text-[10.5px] font-bold cursor-pointer"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-[#FF5722]" />
+                <span>{mapStyleMode === 'satellite' ? 'Satellite' : 'Live Map'}</span>
+              </button>
               <button
                 type="button"
                 onClick={onOpenFullMap}
@@ -576,7 +651,7 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
                 className="w-10 h-10 rounded-full bg-white text-[#18181B] shadow-md border border-zinc-100 flex items-center justify-center relative active:scale-95 transition-all cursor-pointer hover:bg-zinc-50"
               >
                 <MapIcon size={18} strokeWidth={2.2} />
-                <span className="absolute -top-0.5 -right-0.5 w-3 h-3 rounded-full bg-[#FF5722] border-2 border-white" />
+                <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#FF5722] border-2 border-white" />
               </button>
             </div>
 
@@ -641,10 +716,10 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
           className="relative z-40 bg-[#18181B] text-white p-5 space-y-3.5 overflow-hidden shrink-0 animate-slideUp"
           data-testid="incoming-offer-card"
         >
-          {/* Animated Atomic Orange Fill Track Behind Offer Card */}
+          {/* Sleek Atomic Orange Countdown Bar Across Top Edge */}
           <div
-            className="absolute inset-y-0 left-0 bg-[#FF5722] transition-all duration-1000 ease-linear pointer-events-none"
-            style={{ width: `${autoConfirm ? autoConfirmProgress : 100}%`, opacity: 0.92 }}
+            className="absolute top-0 left-0 h-1.5 bg-[#FF5722] transition-all duration-1000 ease-linear pointer-events-none"
+            style={{ width: `${autoConfirm ? autoConfirmProgress : 100}%` }}
           />
 
           <div className="relative z-10 space-y-3">
@@ -833,9 +908,9 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
                     setIsPinVerifyOpen(true);
                   }}
                   data-testid="end-trip-btn"
-                  className="w-full py-3.5 px-5 rounded-xl bg-[#FF5722] hover:bg-[#EA580C] active:scale-[0.98] text-white font-bold text-[15px] flex items-center justify-between shadow-md transition-all cursor-pointer"
+                  className="w-full py-3.5 px-5 rounded-xl bg-[#18181B] hover:bg-black active:scale-[0.98] text-white font-bold text-[15px] flex items-center justify-between shadow-md transition-all cursor-pointer"
                 >
-                  <ChevronsRight size={22} className="text-[#18181B]" strokeWidth={2.8} />
+                  <ChevronsRight size={22} className="text-[#FF5722]" strokeWidth={2.8} />
                   <span>End Trip</span>
                   <span className="w-5" />
                 </button>

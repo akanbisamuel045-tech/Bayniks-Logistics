@@ -89,15 +89,12 @@ describe('Stage R9: Rider UI Visual Fixes & Complete Delivery Terminology Unific
     expect(storeSrc).not.toMatch(/Toyota Corolla/i);
   });
 
-  it('replaces sr-only QR center button with visible Quick QR control and renames Rides tab to Deliveries', () => {
+  it('removes QR center button from bottom nav and renames Rides tab to Deliveries', () => {
     render(
-      <MobileBottomNav onSelectTab={() => {}} onOpenQr={() => {}} />
+      <MobileBottomNav onSelectTab={() => {}} />
     );
 
-    const qrBtn = screen.getByTestId('nav-center-qr-orb');
-    expect(qrBtn.className).not.toContain('sr-only');
-    expect(qrBtn.className).not.toContain('pointer-events-none');
-    expect(qrBtn.getAttribute('aria-label')).toBe('Quick QR & Handover Scanner');
+    expect(screen.queryByTestId('nav-center-qr-orb')).toBeNull();
 
     const deliveriesTab = screen.getByRole('button', { name: 'Deliveries' });
     expect(deliveriesTab).toBeDefined();
@@ -113,7 +110,7 @@ describe('Stage R9: Rider UI Visual Fixes & Complete Delivery Terminology Unific
     expect(cssSrc).toMatch(/\.mobile-toast[\s\S]*top:\s*64px;/);
   });
 
-  it('synchronizes FullMapScreen corridor labels dynamically with rider GPS and keeps surge pins inside 390px bounds', () => {
+  it('renders clean FullMapScreen without top radar bar or surge pins and keeps Live Map / Satellite switcher', () => {
     render(<FullMapScreen isOpen={true} onClose={() => {}} />);
 
     expect(resolveLagosCorridorLabel({ lat: 6.5933, lng: 3.3421 }).cityLabel).toBe(
@@ -126,11 +123,12 @@ describe('Stage R9: Rider UI Visual Fixes & Complete Delivery Terminology Unific
       'Victoria Island / Lekki'
     );
 
-    expect(screen.getByText('Ikeja • Lagos Mainland')).toBeDefined();
-
-    const fullMapSrc = fs.readFileSync(path.resolve(__dirname, '../components/FullMapScreen.tsx'), 'utf8');
-    expect(fullMapSrc).toContain('!static !transform-none');
-    expect(fullMapSrc).toContain('right-16 flex flex-wrap');
+    expect(screen.queryByText('Ikeja • Lagos Mainland')).toBeNull();
+    expect(screen.getByTestId('full-map-back-btn')).toBeDefined();
+    expect(screen.getByTestId('full-map-style-toggle')).toBeDefined();
+    expect(screen.getByTestId('full-map-zoom-in')).toBeDefined();
+    expect(screen.getByTestId('full-map-zoom-out')).toBeDefined();
+    expect(screen.getByTestId('full-map-recenter-btn')).toBeDefined();
   });
 
   it('synchronizes app version constant and live plate across Navigation Drawer and Settings', () => {

@@ -52,7 +52,7 @@ describe('Rider App Bayniks Design System & Customer Parity Suite', () => {
       expect(screen.getByText('Tariq Danladi')).toBeDefined();
       expect(screen.getByText(/BAYNIKS COURIER/i)).toBeDefined();
       expect(screen.getByText(/Courier Score/i)).toBeDefined();
-      expect(screen.getByText(/Acceptance rate/i)).toBeDefined();
+      expect(screen.getByText(/Confirm rate/i)).toBeDefined();
 
       // Verify permitted sidebar navigation items
       expect(screen.getByText(/^Earnings$/i)).toBeDefined();

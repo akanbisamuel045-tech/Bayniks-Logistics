@@ -81,7 +81,7 @@ describe('Settings Page Redesign (Video-Exact Workflow + Black & Atomic Orange)'
 
     fireEvent.click(screen.getByTestId('default-navigation-row'));
     expect(screen.getByTestId('settings-default-navigator-view')).toBeDefined();
-    expect(screen.getByText(/while driving with Bayniks/i)).toBeDefined();
+    expect(screen.getByText(/while riding with Bayniks/i)).toBeDefined();
 
     fireEvent.click(screen.getByTestId('navigator-option-waze'));
     fireEvent.click(screen.getByTestId('default-navigator-done-btn'));
