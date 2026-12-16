@@ -723,6 +723,17 @@ export class AdminService {
       const referenced = userById.get(d.customerId);
       if (referenced && referenced.role !== 'admin' && referenced.role !== 'fleet_owner') {
         combinedCustomersMap.set(d.customerId, referenced);
+      } else if (!referenced) {
+        combinedCustomersMap.set(d.customerId, {
+          _id: d.customerId,
+          fullName: d.customerName || 'Archived Sender',
+          phone: d.customerPhone || '',
+          email: '',
+          role: d.customerName?.toLowerCase().includes('vendor') ? 'vendor' : 'customer',
+          isVerified: true,
+          savedAddresses: [],
+          createdAt: d.createdAt,
+        });
       }
     });
 

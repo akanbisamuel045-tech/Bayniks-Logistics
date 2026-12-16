@@ -32,7 +32,7 @@ describe('Stage 18: Super-Admin & Fleet Command Center ("God\'s Eye" Radar & Rea
     await User.deleteMany({ phone: { $regex: /^\+234812/ } });
     await Order.deleteMany({ trackingCode: { $regex: /^LGS-ADM/ } });
     await RiderProfile.deleteMany({
-      plateNumber: { $in: ['KJA-101-AD', 'KJA-202-BF', 'IKJ-999-SP', 'APP-777-YY'] },
+      plateNumber: { $in: ['KJA-101-AD', 'KJA-102-BF', 'KJA-202-BF', 'IKJ-999-SP', 'APP-777-YY'] },
     });
 
     // 1. Create Super-Admin
@@ -192,7 +192,7 @@ describe('Stage 18: Super-Admin & Fleet Command Center ("God\'s Eye" Radar & Rea
 
   afterAll(async () => {
     await User.deleteMany({ phone: { $regex: /^\+234812/ } });
-    await RiderProfile.deleteMany({ plateNumber: { $in: ['KJA-101-AD', 'KJA-202-BF', 'IKJ-999-SP', 'APP-777-YY'] } });
+    await RiderProfile.deleteMany({ plateNumber: { $in: ['KJA-101-AD', 'KJA-102-BF', 'KJA-202-BF', 'IKJ-999-SP', 'APP-777-YY'] } });
     await Order.deleteMany({ trackingCode: { $regex: /^LGS-ADM/ } });
     if (savedAdminConfig) {
       await AdminConfig.findOneAndUpdate(
@@ -656,6 +656,42 @@ describe('Stage 18: Super-Admin & Fleet Command Center ("God\'s Eye" Radar & Rea
         ],
       });
 
+      const archivedSenderOid = new mongoose.Types.ObjectId();
+      await Order.create({
+        trackingCode: 'LGS-ADMSND01',
+        senderId: archivedSenderOid,
+        riderId: archivedRiderOid,
+        vehicleType: 'bike',
+        paymentMethod: 'wallet',
+        paymentStatus: 'paid',
+        status: 'delivered',
+        estimatedDistanceKm: 2.5,
+        totalFareKobo: 120000,
+        platformCommissionKobo: 24000,
+        riderEarningKobo: 96000,
+        pickup: {
+          address: 'Yaba Hub',
+          landmark: 'Herbert Macaulay Way',
+          location: { type: 'Point', coordinates: [3.377, 6.5095] },
+          contactName: 'Kainul Archived Test',
+          contactPhone: '+2348121112233',
+          pickupPin: '2233',
+        },
+        stops: [
+          {
+            sequenceNumber: 1,
+            recipientName: 'Bola',
+            recipientPhone: '+2348123334455',
+            dropoffAddress: 'Surulere Stadium',
+            dropoffLandmark: 'Main Gate',
+            dropoffLocation: { type: 'Point', coordinates: [3.361, 6.497] },
+            packageDescription: 'Envelope',
+            deliveryPin: '4455',
+            status: 'delivered',
+          },
+        ],
+      });
+
       const snapRes = await request(app)
         .get('/api/v1/admin/dashboard/snapshot?range=all')
         .set('Authorization', `Bearer ${adminToken}`);
@@ -670,6 +706,11 @@ describe('Stage 18: Super-Admin & Fleet Command Center ("God\'s Eye" Radar & Rea
       expect(vendorCustomer).toBeDefined();
       expect(vendorCustomer.role).toBe('vendor');
       expect(vendorCustomer.totalOrders).toBe(1);
+
+      const archivedCustomer = snapRes.body.customers.find((c: any) => c.id === archivedSenderOid.toString());
+      expect(archivedCustomer).toBeDefined();
+      expect(archivedCustomer.fullName).toBe('Kainul Archived Test');
+      expect(archivedCustomer.totalOrders).toBe(1);
     });
   });
 });
