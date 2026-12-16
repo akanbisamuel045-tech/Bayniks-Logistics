@@ -20,8 +20,16 @@ import { ProfileSettingsView } from '../components/ProfileSettingsView';
 import { SavedAddressesView } from '../components/SavedAddressesView';
 import { ArrowLeft } from 'lucide-react';
 import { navigateBackOrHome } from '../lib/navigation';
+import AdminCommandCenterPage from './admin/page';
 
-export default function BookingPage() {
+export default function RootPage() {
+  if (process.env.NEXT_PUBLIC_PORTAL_MODE === 'admin') {
+    return <AdminCommandCenterPage />;
+  }
+  return <BookingPage />;
+}
+
+function BookingPage() {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState('dashboard');
   const [mobileHomeExpanded, setMobileHomeExpanded] = useState(false);

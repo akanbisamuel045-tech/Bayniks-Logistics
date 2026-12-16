@@ -131,5 +131,12 @@ describe('Customer Desktop Removal & Tablet-Shows-Mobile Parity', () => {
       }
     }
   });
+
+  it('6. app/page.tsx renders AdminCommandCenterPage directly when NEXT_PUBLIC_PORTAL_MODE=admin', () => {
+    const webRoot = path.resolve(__dirname, '..');
+    const homePageSrc = fs.readFileSync(path.join(webRoot, 'app/page.tsx'), 'utf8');
+    expect(homePageSrc).toContain("process.env.NEXT_PUBLIC_PORTAL_MODE === 'admin'");
+    expect(homePageSrc).toContain('<AdminCommandCenterPage />');
+  });
 });
 

@@ -8,16 +8,7 @@ const nextConfig = {
   },
   async rewrites() {
     const apiOrigin = process.env.NEXT_PUBLIC_API_ORIGIN || 'http://127.0.0.1:4000';
-    const isAdminPortal = process.env.NEXT_PUBLIC_PORTAL_MODE === 'admin';
     return [
-      ...(isAdminPortal
-        ? [
-            {
-              source: '/',
-              destination: '/admin',
-            },
-          ]
-        : []),
       {
         source: '/api/v1/:path*',
         destination: `${apiOrigin}/api/v1/:path*`,
