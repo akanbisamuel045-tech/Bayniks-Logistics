@@ -111,7 +111,9 @@ export function AdminOverviewSection({
   isRefreshing,
   onNavigate,
   onInspectDelivery,
+  onInspectRider,
   onOpenReassign,
+  onOpenReassignDirect,
   globalSearch,
 }: {
   snapshot: AdminDashboardSnapshot;
@@ -124,7 +126,9 @@ export function AdminOverviewSection({
   isRefreshing: boolean;
   onNavigate: (sec: AdminSectionId) => void;
   onInspectDelivery: (d: AdminDeliveryItem) => void;
+  onInspectRider?: (r: AdminRiderItem) => void;
   onOpenReassign: (d: AdminDeliveryItem) => void;
+  onOpenReassignDirect?: (orderId: string, trackingCode: string, currentRiderId: string) => void;
   globalSearch: string;
 }) {
   const [stageFilter, setStageFilter] = useState<string>('all');
@@ -285,11 +289,25 @@ export function AdminOverviewSection({
           </div>
           <GodsEyeFleetMap
             bikes={snapshot.fleet.bikes}
-            onSelectBike={(bike) => {
-              const matched = snapshot.deliveries.find((d) => d.id === bike.activeOrderId);
-              if (matched) onOpenReassign(matched);
+            onInspectRider={
+              onInspectRider
+                ? (bike) => {
+                    const matchedRider = snapshot.riders.find(
+                      (r) => r.riderUserId === bike.riderUserId
+                    );
+                    if (matchedRider) onInspectRider(matchedRider);
+                  }
+                : undefined
+            }
+            onInspectOrder={(orderId) => {
+              const matched = snapshot.deliveries.find((d) => d.id === orderId);
+              if (matched) onInspectDelivery(matched);
             }}
-            onReassignOrder={(orderId) => {
+            onReassignOrder={(orderId, trackingCode, currentRiderId) => {
+              if (onOpenReassignDirect) {
+                onOpenReassignDirect(orderId, trackingCode, currentRiderId);
+                return;
+              }
               const matched = snapshot.deliveries.find((d) => d.id === orderId);
               if (matched) onOpenReassign(matched);
             }}

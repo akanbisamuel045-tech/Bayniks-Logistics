@@ -25,6 +25,8 @@ vi.mock('socket.io-client', () => ({
 import { GodsEyeFleetMap } from '../components/admin/GodsEyeFleetMap';
 import { OrderReassignModal } from '../components/admin/OrderReassignModal';
 import { KycApprovalQueue } from '../components/admin/KycApprovalQueue';
+import { DeliveryDetailDrawer, RiderProfileDrawer } from '../components/admin/AdminDrawers';
+import { AdminPricingSection, AdminAnalyticsSection, AdminStaffSection } from '../components/admin/AdminBusinessViews';
 import AdminCommandCenterPage from '../app/admin/page';
 import { FleetBikeTelemetryItem } from '@logistics/shared-types';
 
@@ -148,10 +150,10 @@ describe('Stage 18: Super-Admin & Fleet Owner Command Center UI', () => {
       expect(screen.getByText('Suleiman Fast')).toBeInTheDocument();
       expect(screen.getByText(/Speed: 42 km\/h/i)).toBeInTheDocument();
       expect(screen.getByText(/Order: LGS-847291/i)).toBeInTheDocument();
-      expect(screen.getByText(/Mid-Trip Reassign/i)).toBeInTheDocument();
+      expect(screen.getByText(/Emergency Reassign/i)).toBeInTheDocument();
 
-      // Trigger mid-trip reassign button
-      fireEvent.click(screen.getByText(/Mid-Trip Reassign/i));
+      // Trigger emergency reassign button
+      fireEvent.click(screen.getByText(/Emergency Reassign/i));
       expect(handleReassign).toHaveBeenCalledWith('order-123', 'LGS-847291', 'rider-2');
     });
   });
@@ -239,7 +241,7 @@ describe('Stage 18: Super-Admin & Fleet Owner Command Center UI', () => {
 
       expect(screen.getByText('Ibrahim Olatunji')).toBeInTheDocument();
       expect(screen.getByText('APP-505-LG')).toBeInTheDocument();
-      expect(screen.getByText(/View Document/i)).toBeInTheDocument();
+      expect(screen.getByText(/Demo Seed Doc/i)).toBeInTheDocument();
 
       // Click Approve
       const approveBtn = screen.getByRole('button', { name: /Approve/i });
@@ -542,9 +544,11 @@ describe('Stage 18: Super-Admin & Fleet Owner Command Center UI', () => {
       act(() => {
         adminSocketHandlers['connect']?.forEach((cb) => cb());
       });
-      expect(mockAdminSocketEmit).toHaveBeenCalledWith('room:join_private', {
-        room: 'admin:fleet',
-      });
+      expect(mockAdminSocketEmit).toHaveBeenCalledWith(
+        'room:join_private',
+        { room: 'admin:fleet' },
+        expect.any(Function)
+      );
 
       // Simulate real-time tracking:update + rider:emergency_sos
       act(() => {
@@ -637,6 +641,153 @@ describe('Stage 18: Super-Admin & Fleet Owner Command Center UI', () => {
         expect(screen.getByText(/Internal Server Error/i)).toBeInTheDocument();
         expect(screen.getByRole('button', { name: /Retry Connection/i })).toBeInTheDocument();
       });
+    });
+  });
+
+  describe('5. Audit Bug Fixes Verification', () => {
+    it('renders safe fallback instead of broken <img> for seed/PDF KYC documents and shows Assign Rider on searching_rider orders', () => {
+      const { container } = render(
+        <>
+          <RiderProfileDrawer
+            rider={{
+              ...mockBikes[0]!,
+              profileId: 'prof-1',
+              vehicleType: 'bike',
+              rating: 4.9,
+              completedDeliveries: 20,
+              walletBalanceKobo: 150000,
+              isDebtLocked: false,
+              ridersCardNumber: 'LAG-123',
+              ridersCardDocumentUrl: 'https://cdn.bayniks.com/docs/lasr-kja-491.pdf',
+              vehiclePhotoUrl: 'https://example.com/bike-spec.pdf',
+              kycRejectionReason: null,
+              createdAt: '2026-12-10T00:00:00.000Z',
+            }}
+            onClose={vi.fn()}
+            onToggleStatus={vi.fn()}
+            isActionPending={false}
+          />
+          <DeliveryDetailDrawer
+            delivery={{
+              id: 'ord-searching',
+              trackingCode: 'LGS-359953',
+              status: 'searching_rider',
+              vehicleType: 'bike',
+              paymentMethod: 'wallet',
+              paymentStatus: 'paid',
+              estimatedDistanceKm: 4.5,
+              totalFareKobo: 180000,
+              platformCommissionKobo: 36000,
+              riderEarningKobo: 144000,
+              customerId: 'cust-1',
+              customerName: 'Akanbi Samuel',
+              customerPhone: '+2348000000000',
+              riderId: null,
+              riderName: null,
+              riderPhone: null,
+              riderPlate: null,
+              pickupAddress: 'Ikeja',
+              pickupLandmark: 'Allen',
+              dropoffAddress: 'Yaba',
+              dropoffLandmark: 'Sabot',
+              recipientName: 'Bola',
+              recipientPhone: '+2348011111111',
+              stopsCount: 1,
+              cancelledBy: null,
+              cancellationReason: null,
+              createdAt: '2026-12-10T00:00:00.000Z',
+              deliveredAt: null,
+              disputes: [],
+              incidents: [],
+            }}
+            onClose={vi.fn()}
+            onOpenReassign={vi.fn()}
+            onCancelOrder={vi.fn()}
+            isActionPending={false}
+          />
+        </>
+      );
+
+      expect(container.querySelectorAll('img')).toHaveLength(0);
+      expect(screen.getByTestId('rider-doc-seed-fallback')).toBeInTheDocument();
+      expect(screen.getByTestId('rider-doc-pdf-card')).toBeInTheDocument();
+      expect(screen.getByTestId('drawer-assign-rider-btn')).toHaveTextContent('Assign Available Rider');
+    });
+
+    it('supports Promotions CRUD in Pricing and reconciles Analytics & Staff views', async () => {
+      const onSave = vi.fn().mockResolvedValue(undefined);
+      const baseSnap: any = {
+        generatedAt: '2026-12-16T10:00:00.000Z',
+        range: 'all',
+        summary: {
+          totalDeliveries: 5,
+          activeDeliveries: 1,
+          completedDeliveries: 4,
+          cancelledDeliveries: 0,
+          unassignedDeliveries: 1,
+          availableRiders: 2,
+          busyRiders: 1,
+          offlineRiders: 0,
+          totalRiders: 3,
+          pendingKycCount: 0,
+          mockLocationFlaggedCount: 0,
+          totalCustomers: 3,
+          openDisputesCount: 0,
+          grossCollectionsKobo: 2990000,
+          netPlatformRevenueKobo: 478500,
+          pendingPaymentsKobo: 0,
+          totalRefundsKobo: 3985000,
+          riderPayoutsDueKobo: 0,
+          totalPayoutsPaidKobo: 200000,
+        },
+        revenueTrend: [{ label: 'Mon', grossKobo: 2990000, netKobo: 478500, payoutKobo: 200000, count: 5 }],
+        fleet: { onlineCount: 3, busyCount: 1, mockLocationFlaggedCount: 0, pendingKycCount: 0, bikes: [] },
+        deliveries: [],
+        riders: [],
+        pendingKyc: [],
+        customers: [],
+        serviceAreas: [],
+        finance: { transactions: [], payouts: [], refunds: [] },
+        pricing: {
+          defaultBaseFareKobo: 120000,
+          perKmRateKobo: 15000,
+          commissionPercent: 20,
+          maxActiveOrdersPerRider: 3,
+          weightSurcharges: [],
+          promotions: [],
+        },
+        disputes: [],
+        staff: [
+          { id: '1', fullName: 'Admin One', email: 'a@bayniks.com', phone: '123', role: 'admin', isVerified: true, createdAt: '2026-12-01T00:00:00Z' },
+        ],
+        settings: {},
+        integrations: [],
+      };
+
+      render(
+        <>
+          <AdminPricingSection snapshot={baseSnap} onSavePricingAndZones={onSave} isSaving={false} />
+          <AdminAnalyticsSection snapshot={baseSnap} />
+          <AdminStaffSection snapshot={baseSnap} subTab="overview" onChangeSubTab={vi.fn()} />
+        </>
+      );
+
+      expect(screen.getByTestId('admin-promotions-section')).toBeInTheDocument();
+      fireEvent.change(screen.getByLabelText('Promo Code'), { target: { value: 'LAGOS20' } });
+      fireEvent.click(screen.getByTestId('add-promo-btn'));
+      expect(screen.getByText('LAGOS20')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: /Save Pricing Rules/i }));
+      await waitFor(() => {
+        expect(onSave).toHaveBeenCalledTimes(1);
+        expect(onSave.mock.calls[0]![0].promotions[0].code).toBe('LAGOS20');
+      });
+
+      expect(screen.getByTestId('cashflow-chart-legend')).toBeInTheDocument();
+      expect(screen.getByText('Net Platform Commission')).toBeInTheDocument();
+      expect(screen.getByText('16%')).toBeInTheDocument();
+      expect(screen.getByText('84%')).toBeInTheDocument();
+      expect(screen.getByTestId('staff-overview-panel')).toBeInTheDocument();
     });
   });
 });

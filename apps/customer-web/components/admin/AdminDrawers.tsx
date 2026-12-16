@@ -1,8 +1,10 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
+  ExternalLink,
+  FileText,
   MapPin,
   Package,
   Phone,
@@ -162,9 +164,21 @@ export function DeliveryDetailDrawer({
                 Administrative Dispatch Intervention
               </p>
               <div className="flex flex-wrap gap-2">
-                {delivery.status !== 'searching_rider' && (
+                {delivery.status === 'searching_rider' || !delivery.riderId ? (
                   <button
                     type="button"
+                    data-testid="drawer-assign-rider-btn"
+                    disabled={isActionPending}
+                    onClick={() => onOpenReassign(delivery)}
+                    className="px-3.5 py-2 rounded-lg bg-[#C64B16] hover:bg-[#A83E12] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <Truck className="w-3.5 h-3.5" />
+                    <span>Assign Available Rider</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    data-testid="drawer-reassign-rider-btn"
                     disabled={isActionPending}
                     onClick={() => onOpenReassign(delivery)}
                     className="px-3.5 py-2 rounded-lg bg-[#C64B16] hover:bg-[#A83E12] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
@@ -188,6 +202,101 @@ export function DeliveryDetailDrawer({
         </div>
       </div>
     </div>
+  );
+}
+
+function DocumentPreviewTile({
+  url,
+  title,
+  alt,
+}: {
+  url: string;
+  title: string;
+  alt: string;
+}) {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [url]);
+
+  const isSeedPlaceholder = /cdn\.bayniks\.com/i.test(url);
+  const isPdf = /\.(pdf)(\?|$)/i.test(url);
+  const fileName = url.split('/').pop()?.split('?')[0] || 'document';
+
+  if (isSeedPlaceholder) {
+    return (
+      <div
+        data-testid="rider-doc-seed-fallback"
+        className="rounded-xl border border-[#E5EAE6] bg-[#F8FAF8] overflow-hidden flex flex-col justify-between"
+      >
+        <div className="h-28 flex flex-col items-center justify-center p-3 text-center gap-1.5">
+          <FileText className="w-6 h-6 text-[#C64B16]" />
+          <span className="text-[10px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded bg-[#FDF0EA] text-[#C64B16]">
+            Demo Seed Document
+          </span>
+          <span className="text-[10px] font-mono text-[#69756D] truncate max-w-full">
+            {fileName}
+          </span>
+        </div>
+        <div className="p-2 border-t border-[#E5EAE6] bg-white text-[11px] font-semibold text-[#202822]">
+          {title} (No Live Upload)
+        </div>
+      </div>
+    );
+  }
+
+  if (isPdf) {
+    return (
+      <a
+        href={url}
+        target="_blank"
+        rel="noreferrer"
+        data-testid="rider-doc-pdf-card"
+        className="block rounded-xl border border-[#E5EAE6] bg-[#F8FAF8] overflow-hidden hover:border-[#C64B16] transition"
+      >
+        <div className="h-28 flex flex-col items-center justify-center p-3 text-center gap-1.5">
+          <FileText className="w-6 h-6 text-[#C64B16]" />
+          <span className="text-[10px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded bg-[#FDF0EA] text-[#C64B16]">
+            PDF Document
+          </span>
+          <span className="text-[10px] font-mono text-[#69756D] truncate max-w-full">
+            {fileName}
+          </span>
+        </div>
+        <div className="p-2 border-t border-[#E5EAE6] bg-white text-[11px] font-semibold text-[#202822] flex items-center justify-between">
+          <span>{title}</span>
+          <ExternalLink className="w-3 h-3 text-[#C64B16]" />
+        </div>
+      </a>
+    );
+  }
+
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noreferrer"
+      className="block rounded-xl border border-[#E5EAE6] overflow-hidden hover:border-[#C64B16]"
+    >
+      {imgFailed ? (
+        <div className="w-full h-28 bg-[#F8FAF8] flex flex-col items-center justify-center p-3 text-center gap-1">
+          <FileText className="w-5 h-5 text-[#69756D]" />
+          <span className="text-[10px] text-[#69756D]">Preview unavailable</span>
+        </div>
+      ) : (
+        <img
+          src={url}
+          alt={alt}
+          onError={() => setImgFailed(true)}
+          className="w-full h-28 object-cover"
+        />
+      )}
+      <div className="p-2 text-[11px] font-semibold text-[#202822] flex items-center justify-between">
+        <span>{title}</span>
+        <ExternalLink className="w-3 h-3 text-[#69756D]" />
+      </div>
+    </a>
   );
 }
 
@@ -265,38 +374,22 @@ export function RiderProfileDrawer({
             )}
           </div>
 
-          {/* KYC Photos */}
+          {/* KYC Photos & Safe Document Preview */}
           {(rider.ridersCardDocumentUrl || rider.vehiclePhotoUrl) && (
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {rider.ridersCardDocumentUrl && (
-                <a
-                  href={rider.ridersCardDocumentUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="block rounded-xl border border-[#E5EAE6] overflow-hidden hover:border-[#C64B16]"
-                >
-                  <img
-                    src={rider.ridersCardDocumentUrl}
-                    alt="Rider KYC Card"
-                    className="w-full h-28 object-cover"
-                  />
-                  <div className="p-2 text-[11px] font-semibold text-[#202822]">Rider&apos;s License / Card</div>
-                </a>
+                <DocumentPreviewTile
+                  url={rider.ridersCardDocumentUrl}
+                  title="Rider's License / Card"
+                  alt="Rider KYC Card"
+                />
               )}
               {rider.vehiclePhotoUrl && (
-                <a
-                  href={rider.vehiclePhotoUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="block rounded-xl border border-[#E5EAE6] overflow-hidden hover:border-[#C64B16]"
-                >
-                  <img
-                    src={rider.vehiclePhotoUrl}
-                    alt="Motorcycle Photo"
-                    className="w-full h-28 object-cover"
-                  />
-                  <div className="p-2 text-[11px] font-semibold text-[#202822]">Vehicle Photo</div>
-                </a>
+                <DocumentPreviewTile
+                  url={rider.vehiclePhotoUrl}
+                  title="Vehicle Photo"
+                  alt="Motorcycle Photo"
+                />
               )}
             </div>
           )}

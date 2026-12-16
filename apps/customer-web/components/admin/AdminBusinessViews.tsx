@@ -11,11 +11,13 @@ import {
   Lock,
   MessageSquareWarning,
   Plug,
+  Plus,
   Save,
   Settings,
   ShieldCheck,
   Sliders,
   Tag,
+  Trash2,
   Wallet,
 } from 'lucide-react';
 import { BreakdownDonutChart, CashflowGroupedBarChart, RevenueTrendChart } from './AdminCharts';
@@ -152,6 +154,32 @@ export function AdminFinanceSection({
               <div className="p-3 rounded-lg bg-[#F8FAF8] border border-[#E5EAE6] text-[#69756D]">
                 All wallet deductions, escrow holds, and rider payouts use integer Kobo MongoDB ACID
                 transactions.
+              </div>
+              <div className="pt-2 grid grid-cols-1 gap-2">
+                <button
+                  type="button"
+                  onClick={() => onChangeSubTab('transactions')}
+                  className="w-full py-2 px-3 rounded-lg border border-[#E5EAE6] hover:border-[#C64B16] text-left font-semibold text-[#202822] flex items-center justify-between cursor-pointer"
+                >
+                  <span>Inspect Transactions ({finance.transactions.length})</span>
+                  <span className="text-[#C64B16]">→</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeSubTab('payouts')}
+                  className="w-full py-2 px-3 rounded-lg border border-[#E5EAE6] hover:border-[#C64B16] text-left font-semibold text-[#202822] flex items-center justify-between cursor-pointer"
+                >
+                  <span>Review Rider Payouts ({finance.payouts.length})</span>
+                  <span className="text-[#C64B16]">→</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeSubTab('refunds')}
+                  className="w-full py-2 px-3 rounded-lg border border-[#E5EAE6] hover:border-[#C64B16] text-left font-semibold text-[#202822] flex items-center justify-between cursor-pointer"
+                >
+                  <span>Audit Refunded Orders ({finance.refunds.length})</span>
+                  <span className="text-[#C64B16]">→</span>
+                </button>
               </div>
             </div>
           </div>
@@ -326,13 +354,42 @@ export function AdminPricingSection({
   const [perKmNaira, setPerKmNaira] = useState(Math.round(snapshot.pricing.perKmRateKobo / 100));
   const [commissionPct, setCommissionPct] = useState(snapshot.pricing.commissionPercent);
   const [zonesDraft, setZonesDraft] = useState<AdminServiceAreaItem[]>(snapshot.serviceAreas);
+  const [promotionsDraft, setPromotionsDraft] = useState<
+    AdminDashboardSnapshot['pricing']['promotions']
+  >(snapshot.pricing.promotions || []);
+  const [newPromoCode, setNewPromoCode] = useState('');
+  const [newPromoDesc, setNewPromoDesc] = useState('');
+  const [newPromoDiscount, setNewPromoDiscount] = useState(15);
+  const [newPromoMaxCapNaira, setNewPromoMaxCapNaira] = useState(1000);
 
   useEffect(() => {
     setBaseFareNaira(Math.round(snapshot.pricing.defaultBaseFareKobo / 100));
     setPerKmNaira(Math.round(snapshot.pricing.perKmRateKobo / 100));
     setCommissionPct(snapshot.pricing.commissionPercent);
     setZonesDraft(snapshot.serviceAreas);
+    setPromotionsDraft(snapshot.pricing.promotions || []);
   }, [snapshot.pricing, snapshot.serviceAreas]);
+
+  const handleAddPromo = () => {
+    const cleanCode = newPromoCode.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+    if (!cleanCode) return;
+    const pct = Math.max(1, Math.min(90, Math.round(Number(newPromoDiscount) || 10)));
+    const capKobo = Math.max(0, Math.round((Number(newPromoMaxCapNaira) || 0) * 100));
+    setPromotionsDraft((prev) => [
+      {
+        id: `${cleanCode.toLowerCase()}-${Date.now()}`,
+        code: cleanCode,
+        description: newPromoDesc.trim() || `${pct}% dispatch discount`,
+        discountPercent: pct,
+        maxDiscountKobo: capKobo,
+        status: 'active',
+        usageCount: 0,
+      },
+      ...prev.filter((p) => p.code !== cleanCode),
+    ]);
+    setNewPromoCode('');
+    setNewPromoDesc('');
+  };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -342,6 +399,7 @@ export function AdminPricingSection({
         defaultBaseFareKobo: Math.max(100, Math.round(baseFareNaira * 100)),
         perKmRateKobo: Math.max(50, Math.round(perKmNaira * 100)),
         commissionPercent: Math.max(5, Math.min(50, commissionPct)),
+        promotions: promotionsDraft,
       },
       zonesDraft
     );
@@ -393,7 +451,7 @@ export function AdminPricingSection({
           <div>
             <p className="text-xs font-medium text-[#69756D]">Active Promotions</p>
             <p className="text-2xl font-bold text-[#202822] mt-2 tabular-nums">
-              {snapshot.pricing.promotions.filter((p) => p.status === 'active').length}
+              {promotionsDraft.filter((p) => p.status === 'active').length}
             </p>
           </div>
           <span className="w-9 h-9 rounded-lg bg-[#FDF0EA] text-[#C64B16] flex items-center justify-center">
@@ -410,6 +468,8 @@ export function AdminPricingSection({
           <input
             id="pricing-base-fare"
             type="number"
+            min={100}
+            max={50000}
             value={baseFareNaira}
             onChange={(e) => setBaseFareNaira(Number(e.target.value))}
             className="w-full h-10 px-3 rounded-lg border border-[#E5EAE6] text-xs font-semibold"
@@ -422,6 +482,8 @@ export function AdminPricingSection({
           <input
             id="pricing-per-km"
             type="number"
+            min={50}
+            max={10000}
             value={perKmNaira}
             onChange={(e) => setPerKmNaira(Number(e.target.value))}
             className="w-full h-10 px-3 rounded-lg border border-[#E5EAE6] text-xs font-semibold"
@@ -434,6 +496,8 @@ export function AdminPricingSection({
           <input
             id="pricing-commission"
             type="number"
+            min={5}
+            max={50}
             value={commissionPct}
             onChange={(e) => setCommissionPct(Number(e.target.value))}
             className="w-full h-10 px-3 rounded-lg border border-[#E5EAE6] text-xs font-semibold"
@@ -453,10 +517,11 @@ export function AdminPricingSection({
                 <span className="text-[10px] uppercase text-[#69756D]">{z.status}</span>
               </div>
               <label htmlFor={`surge-${z.id}`} className="block text-[11px] text-[#69756D]">
-                Surge Multiplier
+                Surge Multiplier ({z.name})
               </label>
               <input
                 id={`surge-${z.id}`}
+                aria-label={`Surge multiplier for ${z.name}`}
                 type="number"
                 step="0.1"
                 min="1"
@@ -472,6 +537,163 @@ export function AdminPricingSection({
               />
             </div>
           ))}
+        </div>
+      </div>
+
+      {/* Promotions & Discount Codes CRUD */}
+      <div
+        className="bg-white border border-[#E5EAE6] rounded-xl p-5 space-y-4"
+        data-testid="admin-promotions-section"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold text-[#202822]">Promotions &amp; Discount Codes</h2>
+            <p className="text-xs text-[#69756D]">
+              Create, pause, or delete promotional codes — click Save Pricing Rules above to publish changes
+            </p>
+          </div>
+          <span className="text-xs font-semibold text-[#C64B16]">
+            {promotionsDraft.length} configured
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 p-3.5 rounded-lg border border-[#E5EAE6] bg-[#F8FAF8]">
+          <div>
+            <label htmlFor="promo-code-input" className="block text-[11px] font-semibold text-[#202822] mb-1">
+              Promo Code
+            </label>
+            <input
+              id="promo-code-input"
+              type="text"
+              placeholder="e.g. LAGOS20"
+              value={newPromoCode}
+              onChange={(e) => setNewPromoCode(e.target.value.toUpperCase())}
+              className="w-full h-9 px-2.5 rounded border border-[#E5EAE6] bg-white text-xs font-mono font-semibold"
+            />
+          </div>
+          <div>
+            <label htmlFor="promo-desc-input" className="block text-[11px] font-semibold text-[#202822] mb-1">
+              Description
+            </label>
+            <input
+              id="promo-desc-input"
+              type="text"
+              placeholder="Weekend express promo"
+              value={newPromoDesc}
+              onChange={(e) => setNewPromoDesc(e.target.value)}
+              className="w-full h-9 px-2.5 rounded border border-[#E5EAE6] bg-white text-xs"
+            />
+          </div>
+          <div>
+            <label htmlFor="promo-discount-input" className="block text-[11px] font-semibold text-[#202822] mb-1">
+              Discount (%)
+            </label>
+            <input
+              id="promo-discount-input"
+              type="number"
+              min={1}
+              max={90}
+              value={newPromoDiscount}
+              onChange={(e) => setNewPromoDiscount(Number(e.target.value))}
+              className="w-full h-9 px-2.5 rounded border border-[#E5EAE6] bg-white text-xs font-semibold"
+            />
+          </div>
+          <div>
+            <label htmlFor="promo-maxcap-input" className="block text-[11px] font-semibold text-[#202822] mb-1">
+              Max Cap (₦)
+            </label>
+            <input
+              id="promo-maxcap-input"
+              type="number"
+              min={0}
+              max={100000}
+              value={newPromoMaxCapNaira}
+              onChange={(e) => setNewPromoMaxCapNaira(Number(e.target.value))}
+              className="w-full h-9 px-2.5 rounded border border-[#E5EAE6] bg-white text-xs font-semibold"
+            />
+          </div>
+          <div className="flex items-end">
+            <button
+              type="button"
+              data-testid="add-promo-btn"
+              onClick={handleAddPromo}
+              className="w-full h-9 px-3 rounded-lg bg-[#202822] hover:bg-black text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add Promo</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-[#F8FAF8] text-[11px] uppercase tracking-wider text-[#556159]">
+              <tr>
+                <th className="py-2.5 px-3 font-semibold">Code</th>
+                <th className="py-2.5 px-3 font-semibold">Description</th>
+                <th className="py-2.5 px-3 font-semibold">Discount</th>
+                <th className="py-2.5 px-3 font-semibold">Max Cap</th>
+                <th className="py-2.5 px-3 font-semibold">Status</th>
+                <th className="py-2.5 px-3 font-semibold text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#E5EAE6]">
+              {promotionsDraft.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-6 text-center text-[#69756D]">
+                    No promotions configured yet. Use the form above to add a discount code.
+                  </td>
+                </tr>
+              ) : (
+                promotionsDraft.map((promo) => (
+                  <tr key={promo.id} className="hover:bg-[#F8FAF8]">
+                    <td className="py-3 px-3 font-mono font-bold text-[#C64B16]">{promo.code}</td>
+                    <td className="py-3 px-3 text-[#202822]">{promo.description}</td>
+                    <td className="py-3 px-3 font-semibold tabular-nums">{promo.discountPercent}%</td>
+                    <td className="py-3 px-3 font-semibold tabular-nums">
+                      {formatNairaFromKobo(promo.maxDiscountKobo)}
+                    </td>
+                    <td className="py-3 px-3">
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border uppercase ${statusBadgeStyle(
+                          promo.status
+                        )}`}
+                      >
+                        {promo.status}
+                      </span>
+                    </td>
+                    <td className="py-3 px-3 text-right space-x-2 whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPromotionsDraft((prev) =>
+                            prev.map((item) =>
+                              item.id === promo.id
+                                ? { ...item, status: item.status === 'active' ? 'paused' : 'active' }
+                                : item
+                            )
+                          )
+                        }
+                        className="px-2.5 py-1 rounded border border-[#E5EAE6] bg-white hover:bg-[#F5F7F5] text-xs font-semibold text-[#202822] cursor-pointer"
+                      >
+                        {promo.status === 'active' ? 'Pause' : 'Activate'}
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Delete promo ${promo.code}`}
+                        onClick={() =>
+                          setPromotionsDraft((prev) => prev.filter((item) => item.id !== promo.id))
+                        }
+                        className="p-1.5 rounded border border-[#D45B50]/30 text-[#D45B50] hover:bg-[#FBECEB] cursor-pointer inline-flex items-center"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
         </div>
       </div>
     </form>
@@ -539,9 +761,12 @@ export function AdminAnalyticsSection({ snapshot }: { snapshot: AdminDashboardSn
           <p className="text-2xl font-bold text-[#269B68] mt-2 tabular-nums">{completionRate}%</p>
         </div>
         <div className="bg-white border border-[#E5EAE6] rounded-xl p-5">
-          <p className="text-xs font-medium text-[#69756D]">Net Platform Cashflow</p>
+          <p className="text-xs font-medium text-[#69756D]">Net Platform Commission</p>
           <p className="text-2xl font-bold text-[#C64B16] mt-2 tabular-nums">
             {formatNairaFromKobo(summary.netPlatformRevenueKobo)}
+          </p>
+          <p className="text-[11px] text-[#69756D] mt-1 tabular-nums">
+            Net Cash Retained: {formatNairaFromKobo(Math.max(0, summary.grossCollectionsKobo - summary.totalPayoutsPaidKobo))}
           </p>
         </div>
       </div>
@@ -556,13 +781,13 @@ export function AdminAnalyticsSection({ snapshot }: { snapshot: AdminDashboardSn
         </div>
 
         <div className="bg-white border border-[#E5EAE6] rounded-xl p-5 space-y-4">
-          <h2 className="text-base font-semibold text-[#202822]">Revenue Split</h2>
+          <h2 className="text-base font-semibold text-[#202822]">Paid Revenue Split</h2>
           <BreakdownDonutChart
             centerLabel="Gross Volume"
             centerValue={formatNairaFromKobo(summary.grossCollectionsKobo)}
             segments={[
               {
-                label: 'Rider Earnings',
+                label: 'Rider Share (Paid)',
                 value: Math.max(0, summary.grossCollectionsKobo - summary.netPlatformRevenueKobo),
                 color: '#202822',
               },
@@ -571,13 +796,14 @@ export function AdminAnalyticsSection({ snapshot }: { snapshot: AdminDashboardSn
                 value: summary.netPlatformRevenueKobo,
                 color: '#C64B16',
               },
-              {
-                label: 'Refunds',
-                value: summary.totalRefundsKobo,
-                color: '#D45B50',
-              },
             ]}
           />
+          <div className="pt-3 border-t border-[#E5EAE6] text-[11px] text-[#69756D] flex items-center justify-between">
+            <span>Refunds (excluded from Paid Volume)</span>
+            <span className="font-semibold text-[#D45B50] tabular-nums">
+              {formatNairaFromKobo(summary.totalRefundsKobo)} ({snapshot.finance.refunds.length})
+            </span>
+          </div>
         </div>
       </div>
     </div>
@@ -773,8 +999,72 @@ export function AdminStaffSection({
         ))}
       </div>
 
-      {(subTab === 'overview' || subTab === 'directory') && (
-        <div className="bg-white border border-[#E5EAE6] rounded-xl p-5">
+      {subTab === 'overview' && (
+        <div className="space-y-4" data-testid="staff-overview-panel">
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            <div className="bg-white border border-[#E5EAE6] rounded-xl p-5">
+              <p className="text-xs font-medium text-[#69756D]">Total Staff Accounts</p>
+              <p className="text-2xl font-bold text-[#202822] mt-2 tabular-nums">
+                {snapshot.staff.length}
+              </p>
+            </div>
+            <div className="bg-white border border-[#E5EAE6] rounded-xl p-5">
+              <p className="text-xs font-medium text-[#69756D]">Super Admins</p>
+              <p className="text-2xl font-bold text-[#C64B16] mt-2 tabular-nums">
+                {snapshot.staff.filter((s) => s.role === 'admin').length}
+              </p>
+            </div>
+            <div className="bg-white border border-[#E5EAE6] rounded-xl p-5">
+              <p className="text-xs font-medium text-[#69756D]">Fleet Owners</p>
+              <p className="text-2xl font-bold text-[#202822] mt-2 tabular-nums">
+                {snapshot.staff.filter((s) => s.role === 'fleet_owner').length}
+              </p>
+            </div>
+            <div className="bg-white border border-[#E5EAE6] rounded-xl p-5">
+              <p className="text-xs font-medium text-[#69756D]">Verified Accounts</p>
+              <p className="text-2xl font-bold text-[#269B68] mt-2 tabular-nums">
+                {snapshot.staff.filter((s) => s.isVerified).length}
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="bg-white border border-[#E5EAE6] rounded-xl p-5 flex items-center justify-between gap-4">
+              <div>
+                <h2 className="text-sm font-semibold text-[#202822]">Staff Accounts Directory</h2>
+                <p className="text-xs text-[#69756D] mt-1">
+                  Inspect contact details, verification status, and account creation timestamps.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onChangeSubTab('directory')}
+                className="px-3.5 py-2 rounded-lg bg-[#FDF0EA] text-[#C64B16] text-xs font-semibold shrink-0 cursor-pointer"
+              >
+                Open Directory →
+              </button>
+            </div>
+            <div className="bg-white border border-[#E5EAE6] rounded-xl p-5 flex items-center justify-between gap-4">
+              <div>
+                <h2 className="text-sm font-semibold text-[#202822]">RBAC Access Policies</h2>
+                <p className="text-xs text-[#69756D] mt-1">
+                  Compare Super Admin vs Fleet Owner module permissions and route isolation.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onChangeSubTab('roles')}
+                className="px-3.5 py-2 rounded-lg border border-[#E5EAE6] bg-white hover:bg-[#F5F7F5] text-[#202822] text-xs font-semibold shrink-0 cursor-pointer"
+              >
+                View Matrix →
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {subTab === 'directory' && (
+        <div className="bg-white border border-[#E5EAE6] rounded-xl p-5" data-testid="staff-directory-panel">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-[#F8FAF8] text-[11px] uppercase tracking-wider text-[#556159]">

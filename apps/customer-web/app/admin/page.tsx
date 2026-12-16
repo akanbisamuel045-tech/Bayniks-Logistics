@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { io, Socket } from 'socket.io-client';
 import {
@@ -145,7 +145,7 @@ const VALID_SECTIONS: AdminSectionId[] = [
 function AdminCommandCenterContent() {
   const router = useRouter();
   const [activeSection, setActiveSection] = useState<AdminSectionId>('overview');
-  const [financeTab, setFinanceTab] = useState<'transactions' | 'payouts' | 'refunds'>('transactions');
+  const [financeTab, setFinanceTab] = useState<'overview' | 'transactions' | 'payouts' | 'refunds'>('overview');
   const [supportTab, setSupportTab] = useState<'overview' | 'disputes' | 'incidents'>('overview');
   const [staffTab, setStaffTab] = useState<'overview' | 'directory' | 'roles'>('overview');
   const [settingsPanel, setSettingsPanel] = useState<
@@ -227,7 +227,10 @@ function AdminCommandCenterContent() {
       ? (rawSection as AdminSectionId)
       : 'overview';
     setActiveSection(matched);
-    if (matched === 'finance' && (rawSub === 'transactions' || rawSub === 'payouts' || rawSub === 'refunds')) {
+    if (
+      matched === 'finance' &&
+      (rawSub === 'overview' || rawSub === 'transactions' || rawSub === 'payouts' || rawSub === 'refunds')
+    ) {
       setFinanceTab(rawSub);
     }
     if (matched === 'support' && (rawSub === 'overview' || rawSub === 'disputes' || rawSub === 'incidents')) {
@@ -259,7 +262,10 @@ function AdminCommandCenterContent() {
   const handleNavigateSection = useCallback(
     (section: AdminSectionId, sub?: string) => {
       setActiveSection(section);
-      if (section === 'finance' && (sub === 'transactions' || sub === 'payouts' || sub === 'refunds')) {
+      if (
+        section === 'finance' &&
+        (sub === 'overview' || sub === 'transactions' || sub === 'payouts' || sub === 'refunds')
+      ) {
         setFinanceTab(sub);
       } else if (section === 'support' && (sub === 'overview' || sub === 'disputes' || sub === 'incidents')) {
         setSupportTab(sub);
@@ -330,6 +336,11 @@ function AdminCommandCenterContent() {
     }
   }, [dateRange, customFrom, customTo]);
 
+  const fetchSnapshotRef = useRef(fetchSnapshot);
+  useEffect(() => {
+    fetchSnapshotRef.current = fetchSnapshot;
+  }, [fetchSnapshot]);
+
   useEffect(() => {
     void fetchSnapshot();
   }, [fetchSnapshot]);
@@ -340,14 +351,26 @@ function AdminCommandCenterContent() {
       const apiOrigin = resolveApiOrigin();
       const { token } = getStoredAuth();
       socket = io(apiOrigin, {
-        transports: ['websocket', 'polling'],
+        transports: ['polling', 'websocket'],
         auth: token ? { token } : undefined,
         reconnectionAttempts: 5,
       });
 
       socket.on('connect', () => {
         setIsSocketLive(true);
-        socket?.emit(SOCKET_EVENTS.ROOM_JOIN_PRIVATE, { room: getAdminFleetRoom() });
+        socket?.emit(
+          SOCKET_EVENTS.ROOM_JOIN_PRIVATE,
+          { room: getAdminFleetRoom() },
+          (ack?: { ok?: boolean }) => {
+            if (ack && ack.ok === false) {
+              setIsSocketLive(false);
+            }
+          }
+        );
+      });
+
+      socket.on('connect_error', () => {
+        setIsSocketLive(false);
       });
 
       socket.on('disconnect', () => {
@@ -394,7 +417,7 @@ function AdminCommandCenterContent() {
           type: 'success',
           message: `Order ${payload?.trackingCode || 'waybill'} reassigned live across fleet dispatch.`,
         });
-        void fetchSnapshot();
+        void fetchSnapshotRef.current();
       });
     } catch {
       // Ignore socket failures in offline test environments
@@ -404,7 +427,7 @@ function AdminCommandCenterContent() {
       if (socket) socket.disconnect();
       setIsSocketLive(false);
     };
-  }, [fetchSnapshot]);
+  }, []);
 
   const callAdminPatch = useCallback(
     async (path: string, body: unknown, successMessage: string) => {
@@ -580,7 +603,13 @@ function AdminCommandCenterContent() {
 
   const subTabLabel = useMemo(() => {
     if (activeSection === 'finance') {
-      return financeTab === 'transactions' ? 'Transactions' : financeTab === 'payouts' ? 'Rider Payouts' : 'Refunds';
+      return financeTab === 'overview'
+        ? 'Overview'
+        : financeTab === 'transactions'
+          ? 'Transactions'
+          : financeTab === 'payouts'
+            ? 'Rider Payouts'
+            : 'Refunds';
     }
     if (activeSection === 'support') {
       return supportTab === 'overview'
@@ -611,6 +640,7 @@ function AdminCommandCenterContent() {
       globalSearch={globalSearch}
       onGlobalSearchChange={setGlobalSearch}
       isSocketLive={isSocketLive}
+      hasApiError={Boolean(apiError)}
       notifications={notifications}
       adminName={adminUser.fullName}
       adminRoleLabel={adminUser.roleLabel}
@@ -730,7 +760,9 @@ function AdminCommandCenterContent() {
           isRefreshing={isLoadingSnapshot}
           onNavigate={handleNavigateSection}
           onInspectDelivery={setSelectedDelivery}
+          onInspectRider={setSelectedRider}
           onOpenReassign={(d) => handleOpenReassign(d.id, d.trackingCode, d.riderId || '')}
+          onOpenReassignDirect={handleOpenReassign}
           globalSearch={globalSearch}
         />
       )}
@@ -842,12 +874,13 @@ function AdminCommandCenterContent() {
         onClose={() => setSelectedCustomer(null)}
       />
 
-      {/* Mid-Trip Reassign Modal */}
+      {/* Mid-Trip Reassign / Manual Assignment Modal */}
       <OrderReassignModal
         isOpen={reassignModal.isOpen}
         orderId={reassignModal.orderId}
         trackingCode={reassignModal.trackingCode}
         currentRiderId={reassignModal.currentRiderId}
+        mode={reassignModal.currentRiderId ? 'reassign' : 'assign'}
         availableBikes={snapshot.fleet.bikes}
         onClose={() =>
           setReassignModal({

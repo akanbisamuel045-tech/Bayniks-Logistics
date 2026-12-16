@@ -42,6 +42,7 @@ export interface AdminShellProps {
   globalSearch: string;
   onGlobalSearchChange: (val: string) => void;
   isSocketLive: boolean;
+  hasApiError?: boolean;
   notifications: AdminNotificationItem[];
   adminName: string;
   adminRoleLabel: string;
@@ -67,6 +68,7 @@ export function AdminShell({
   globalSearch,
   onGlobalSearchChange,
   isSocketLive,
+  hasApiError = false,
   notifications,
   adminName,
   adminRoleLabel,
@@ -379,19 +381,38 @@ export function AdminShell({
 
             {/* Live Systems Status Pill */}
             <div
+              data-testid="admin-live-status-pill"
               className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
-                isSocketLive
-                  ? 'bg-[#EAF7F1] text-[#269B68] border-[#269B68]/20'
-                  : 'bg-[#FDF6E9] text-[#B87A14] border-[#E3A33C]/30'
+                hasApiError
+                  ? 'bg-[#FBECEB] text-[#D45B50] border-[#D45B50]/30'
+                  : isSocketLive
+                    ? 'bg-[#EAF7F1] text-[#269B68] border-[#269B68]/20'
+                    : 'bg-[#FDF6E9] text-[#B87A14] border-[#E3A33C]/30'
               }`}
-              title={isSocketLive ? 'Socket.io admin:fleet connected' : 'Polling REST snapshot'}
+              title={
+                hasApiError
+                  ? 'Backend API snapshot request failed'
+                  : isSocketLive
+                    ? 'Socket.io admin:fleet connected'
+                    : 'REST snapshot sync active (Socket connecting)'
+              }
             >
               <span
                 className={`w-1.5 h-1.5 rounded-full ${
-                  isSocketLive ? 'bg-[#269B68] animate-pulse' : 'bg-[#E3A33C]'
+                  hasApiError
+                    ? 'bg-[#D45B50]'
+                    : isSocketLive
+                      ? 'bg-[#269B68] animate-pulse'
+                      : 'bg-[#E3A33C]'
                 }`}
               />
-              <span>{isSocketLive ? 'Systems Operational' : 'REST Sync Active'}</span>
+              <span>
+                {hasApiError
+                  ? 'API Degraded'
+                  : isSocketLive
+                    ? 'Live Socket Connected'
+                    : 'REST Sync Active'}
+              </span>
             </div>
 
             {/* Notifications Bell + Popover */}

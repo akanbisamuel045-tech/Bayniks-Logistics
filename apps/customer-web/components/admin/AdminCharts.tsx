@@ -134,7 +134,20 @@ export function CashflowGroupedBarChart({ data }: { data: TrendPoint[] }) {
   const barW = Math.min(18, Math.max(8, groupW * 0.28));
 
   return (
-    <div className="w-full" data-testid="admin-cashflow-bar-chart">
+    <div className="w-full space-y-2.5" data-testid="admin-cashflow-bar-chart">
+      <div
+        data-testid="cashflow-chart-legend"
+        className="flex flex-wrap items-center gap-4 text-[11px] font-medium text-[#354139]"
+      >
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-2.5 h-2.5 rounded-sm bg-[#269B68]" />
+          <span>Money Received (Paid Orders)</span>
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-2.5 h-2.5 rounded-sm bg-[#C64B16]" />
+          <span>Rider Payouts Disbursed</span>
+        </span>
+      </div>
       <svg
         viewBox={`0 0 ${width} ${height}`}
         preserveAspectRatio="xMidYMid meet"

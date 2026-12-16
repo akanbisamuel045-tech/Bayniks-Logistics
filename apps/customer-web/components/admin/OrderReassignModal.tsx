@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { FleetBikeTelemetryItem } from '@logistics/shared-types';
 import { Zap, X, AlertTriangle, Bike, Info } from 'lucide-react';
 
@@ -9,6 +9,7 @@ export interface OrderReassignModalProps {
   trackingCode: string;
   currentRiderId: string;
   availableBikes: FleetBikeTelemetryItem[];
+  mode?: 'assign' | 'reassign';
   isOpen: boolean;
   onClose: () => void;
   onSuccess: (updatedOrder: any) => void;
@@ -19,14 +20,32 @@ export function OrderReassignModal({
   trackingCode,
   currentRiderId,
   availableBikes,
+  mode,
   isOpen,
   onClose,
   onSuccess,
 }: OrderReassignModalProps) {
+  const isManualAssign = mode === 'assign' || !currentRiderId;
   const [selectedRiderId, setSelectedRiderId] = useState<string>('');
-  const [reason, setReason] = useState<string>('Motorcycle flat tire / emergency breakdown on route');
+  const [reason, setReason] = useState<string>(
+    isManualAssign
+      ? 'Manual dispatch assignment by Admin'
+      : 'Motorcycle flat tire / emergency breakdown on route'
+  );
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      setSelectedRiderId('');
+      setErrorMessage(null);
+      setReason(
+        isManualAssign
+          ? 'Manual dispatch assignment by Admin'
+          : 'Motorcycle flat tire / emergency breakdown on route'
+      );
+    }
+  }, [isOpen, isManualAssign, orderId]);
 
   if (!isOpen) return null;
 
@@ -76,14 +95,21 @@ export function OrderReassignModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={isManualAssign ? 'Manual Rider Assignment' : 'Emergency Mid-Trip Reassignment'}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm"
+    >
       <div className="bg-white border border-slate-200 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-5 animate-in fade-in zoom-in-95 duration-150">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-200 pb-3">
           <div className="flex items-center gap-2">
             <Zap className="w-5 h-5 text-bayniks-orange" />
             <div>
-              <h3 className="text-sm font-bold text-slate-900">Emergency Mid-Trip Reassignment</h3>
+              <h3 className="text-sm font-bold text-slate-900">
+                {isManualAssign ? 'Manual Rider Assignment' : 'Emergency Mid-Trip Reassignment'}
+              </h3>
               <p className="text-[11px] font-mono text-bayniks-orange font-bold">
                 Waybill: {trackingCode}
               </p>
@@ -91,8 +117,9 @@ export function OrderReassignModal({
           </div>
           <button
             type="button"
+            aria-label="Close reassignment modal"
             onClick={onClose}
-            className="text-slate-400 hover:text-slate-700 p-1 rounded-lg"
+            className="text-slate-400 hover:text-slate-700 p-1 rounded-lg cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -196,12 +223,16 @@ export function OrderReassignModal({
               {isSubmitting ? (
                 <>
                   <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                  <span>Reassigning...</span>
+                  <span>{isManualAssign ? 'Assigning...' : 'Reassigning...'}</span>
                 </>
               ) : (
                 <>
                   <Zap className="w-4 h-4" />
-                  <span>Confirm Emergency Reassignment</span>
+                  <span>
+                    {isManualAssign
+                      ? 'Confirm Rider Assignment'
+                      : 'Confirm Emergency Reassignment'}
+                  </span>
                 </>
               )}
             </button>

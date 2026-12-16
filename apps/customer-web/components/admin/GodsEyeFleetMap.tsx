@@ -10,6 +10,8 @@ import { Radio, AlertTriangle, RefreshCw, Bike, Zap, X } from 'lucide-react';
 export interface GodsEyeFleetMapProps {
   bikes: FleetBikeTelemetryItem[];
   onSelectBike?: (bike: FleetBikeTelemetryItem) => void;
+  onInspectRider?: (bike: FleetBikeTelemetryItem) => void;
+  onInspectOrder?: (orderId: string) => void;
   onReassignOrder?: (orderId: string, trackingCode: string, currentRiderId: string) => void;
   onRefresh?: () => void;
   isLoading?: boolean;
@@ -81,6 +83,8 @@ function buildFleetGeoJson(bikes: FleetBikeTelemetryItem[]): GeoJSON.FeatureColl
 export function GodsEyeFleetMap({
   bikes,
   onSelectBike,
+  onInspectRider,
+  onInspectOrder,
   onReassignOrder,
   onRefresh,
   isLoading = false,
@@ -502,10 +506,33 @@ export function GodsEyeFleetMap({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {onInspectRider && (
+              <button
+                type="button"
+                data-testid="radar-inspect-rider-btn"
+                onClick={() => onInspectRider(selectedBike)}
+                className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold transition-all cursor-pointer"
+              >
+                Rider Profile
+              </button>
+            )}
+
+            {selectedBike.activeOrderId && onInspectOrder && (
+              <button
+                type="button"
+                data-testid="radar-inspect-order-btn"
+                onClick={() => onInspectOrder(selectedBike.activeOrderId!)}
+                className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold transition-all cursor-pointer"
+              >
+                Inspect Order
+              </button>
+            )}
+
             {selectedBike.activeOrderId && onReassignOrder && (
               <button
                 type="button"
+                data-testid="radar-reassign-btn"
                 onClick={() =>
                   onReassignOrder(
                     selectedBike.activeOrderId!,
@@ -513,17 +540,18 @@ export function GodsEyeFleetMap({
                     selectedBike.riderUserId
                   )
                 }
-                className="px-3 py-1.5 rounded-xl bg-bayniks-orange hover:bg-bayniks-orangeDark text-white text-xs font-semibold shadow-bolt-glow transition-all flex items-center gap-1.5"
+                className="px-3 py-1.5 rounded-xl bg-bayniks-orange hover:bg-bayniks-orangeDark text-white text-xs font-semibold shadow-bolt-glow transition-all flex items-center gap-1.5 cursor-pointer"
               >
                 <Zap className="w-3.5 h-3.5" />
-                <span>Mid-Trip Reassign</span>
+                <span>Emergency Reassign</span>
               </button>
             )}
 
             <button
               type="button"
+              aria-label="Close bike telemetry"
               onClick={() => setSelectedBike(null)}
-              className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 text-xs"
+              className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 text-xs cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>

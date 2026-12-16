@@ -188,15 +188,29 @@ export function KycApprovalQueue({
                     </td>
                     <td className="py-3 px-4 font-mono text-[11px]">
                       {applicant.ridersCardDocumentUrl ? (
-                        <a
-                          href={applicant.ridersCardDocumentUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="text-bayniks-orange hover:underline flex items-center gap-1 font-semibold"
-                        >
-                          <FileText className="w-3.5 h-3.5" />
-                          <span>View Document</span>
-                        </a>
+                        /cdn\.bayniks\.com/i.test(applicant.ridersCardDocumentUrl) ? (
+                          <span
+                            title={applicant.ridersCardDocumentUrl}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-100 text-slate-600 font-semibold"
+                          >
+                            <FileText className="w-3.5 h-3.5 text-slate-500" />
+                            <span>Demo Seed Doc</span>
+                          </span>
+                        ) : (
+                          <a
+                            href={applicant.ridersCardDocumentUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-bayniks-orange hover:underline flex items-center gap-1 font-semibold"
+                          >
+                            <FileText className="w-3.5 h-3.5" />
+                            <span>
+                              {/\.(pdf)(\?|$)/i.test(applicant.ridersCardDocumentUrl)
+                                ? 'View PDF'
+                                : 'View Document'}
+                            </span>
+                          </a>
+                        )
                       ) : (
                         <span className="text-slate-400">No file</span>
                       )}

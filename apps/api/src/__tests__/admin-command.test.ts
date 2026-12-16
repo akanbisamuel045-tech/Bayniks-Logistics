@@ -28,6 +28,9 @@ describe('Stage 18: Super-Admin & Fleet Command Center ("God\'s Eye" Radar & Rea
     await connectMongo();
     await User.deleteMany({ phone: { $regex: /^\+234812/ } });
     await Order.deleteMany({ trackingCode: { $regex: /^LGS-ADM/ } });
+    await RiderProfile.deleteMany({
+      plateNumber: { $in: ['KJA-101-AD', 'KJA-202-BF', 'IKJ-999-SP', 'APP-777-YY'] },
+    });
 
     // 1. Create Super-Admin
     const adminUser = await User.create({
@@ -484,6 +487,113 @@ describe('Stage 18: Super-Admin & Fleet Command Center ("God\'s Eye" Radar & Rea
 
       const reloaded = await Order.findById(disputedOrder._id);
       expect((reloaded?.disputes[0] as any).status).toBe('resolved');
+    });
+
+    it('POST /api/v1/admin/orders/:orderId/reassign manually assigns an available rider to a searching_rider order', async () => {
+      const searchingOrder = await Order.create({
+        trackingCode: 'LGS-ADMSRC01',
+        senderId: adminUserId,
+        riderId: null,
+        vehicleType: 'bike',
+        paymentMethod: 'wallet',
+        paymentStatus: 'paid',
+        status: 'searching_rider',
+        estimatedDistanceKm: 5.5,
+        totalFareKobo: 220000,
+        platformCommissionKobo: 44000,
+        riderEarningKobo: 176000,
+        pickup: {
+          address: 'Allen Avenue',
+          landmark: 'Roundabout',
+          location: { type: 'Point', coordinates: [3.3512, 6.6018] },
+          contactName: 'Tolu',
+          contactPhone: '+2348011119999',
+          pickupPin: '9012',
+        },
+        stops: [
+          {
+            sequenceNumber: 1,
+            recipientName: 'Bola',
+            recipientPhone: '+2348022229999',
+            dropoffAddress: 'Ikeja Mall',
+            dropoffLandmark: 'Main Gate',
+            dropoffLocation: { type: 'Point', coordinates: [3.358, 6.614] },
+            packageDescription: 'Parcel',
+            deliveryPin: '3456',
+            status: 'pending',
+          },
+        ],
+      });
+
+      const res = await request(app)
+        .post(`/api/v1/admin/orders/${searchingOrder._id.toString()}/reassign`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          newRiderUserId: riderAId,
+          reason: 'Manual dispatch assignment by Admin',
+        });
+
+      expect(res.status).toBe(200);
+      expect(res.body.newRiderId).toBe(riderAId);
+
+      const updatedOrder = await Order.findById(searchingOrder._id);
+      expect(updatedOrder?.status).toBe('rider_assigned');
+      expect(updatedOrder?.riderId?.toString()).toBe(riderAId);
+
+      // Verify GET /fleet/live falls back to MongoDB activeOrderId even if Redis lacks activeOrderId
+      const redis = getRedisClient();
+      await redis.hdel(`rider:telemetry:${riderAId}`, 'activeOrderId', 'trackingCode');
+      const liveRes = await request(app)
+        .get('/api/v1/admin/fleet/live')
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(liveRes.status).toBe(200);
+      const bikeA = liveRes.body.bikes.find((b: any) => b.riderUserId === riderAId);
+      expect(bikeA?.activeOrderId).toBe(searchingOrder._id.toString());
+      expect(bikeA?.activeTrackingCode).toBe('LGS-ADMSRC01');
+    });
+
+    it('PATCH /api/v1/admin/config persists pricing.promotions and snapshot reconciles payouts & Paystack status', async () => {
+      const cfgRes = await request(app)
+        .patch('/api/v1/admin/config')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          pricing: {
+            defaultBaseFareKobo: 140000,
+            perKmRateKobo: 18000,
+            commissionPercent: 20,
+            maxActiveOrdersPerRider: 3,
+            weightSurcharges: [],
+            promotions: [
+              {
+                id: 'lagos20',
+                code: 'LAGOS20',
+                description: '20% express promo',
+                discountPercent: 20,
+                maxDiscountKobo: 100000,
+                status: 'active',
+                usageCount: 0,
+              },
+            ],
+          },
+        });
+
+      expect(cfgRes.status).toBe(200);
+      expect(cfgRes.body.config.pricing.promotions).toHaveLength(1);
+      expect(cfgRes.body.config.pricing.promotions[0].code).toBe('LAGOS20');
+
+      const snapRes = await request(app)
+        .get('/api/v1/admin/dashboard/snapshot?range=all')
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(snapRes.status).toBe(200);
+      expect(snapRes.body.pricing.promotions[0].code).toBe('LAGOS20');
+      const trendPayoutTotal = snapRes.body.revenueTrend.reduce(
+        (sum: number, p: any) => sum + Number(p.payoutKobo || 0),
+        0
+      );
+      expect(trendPayoutTotal).toBeLessThanOrEqual(snapRes.body.summary.totalPayoutsPaidKobo);
+      const paystackInteg = snapRes.body.integrations.find((i: any) => i.id === 'paystack');
+      expect(paystackInteg).toBeDefined();
+      expect(paystackInteg.details).not.toBe('Sandbox/Local Mode');
     });
   });
 });

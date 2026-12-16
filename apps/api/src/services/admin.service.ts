@@ -55,7 +55,7 @@ export class AdminService {
       filter.fleetOwnerId = new Types.ObjectId(requesterUser.userId);
     }
 
-    const [profiles, pendingKycCount] = await Promise.all([
+    const [profiles, pendingKycCount, activeOrders] = await Promise.all([
       RiderProfile.find(filter)
         .populate('userId', 'fullName phone email isVerified')
         .sort({ updatedAt: -1 })
@@ -64,7 +64,25 @@ export class AdminService {
         ...filter,
         kycStatus: { $in: ['pending', 'pending_review'] },
       }),
+      Order.find({
+        status: { $in: ['rider_assigned', 'arrived_pickup', 'in_transit', 'arrived_dropoff'] },
+        riderId: { $ne: null },
+      })
+        .select('_id trackingCode riderId')
+        .lean(),
     ]);
+
+    const activeOrderByRider = new Map<string, { orderId: string; trackingCode: string }>();
+    activeOrders.forEach((ord: any) => {
+      if (!ord?.riderId) return;
+      const rKey = String(ord.riderId);
+      if (!activeOrderByRider.has(rKey)) {
+        activeOrderByRider.set(rKey, {
+          orderId: String(ord._id),
+          trackingCode: ord.trackingCode || 'LGS-ACTIVE',
+        });
+      }
+    });
 
     const redis = getRedisClient();
 
@@ -95,14 +113,18 @@ export class AdminService {
           bearing = Number(telemetry.bearing || 0);
           speed = Number(telemetry.speed || 0);
           isMockLocation = telemetry.isMockLocation === 'true';
-          activeOrderId = telemetry.activeOrderId || null;
-          activeTrackingCode = telemetry.trackingCode || null;
+          const fallbackOrd = activeOrderByRider.get(riderUserId);
+          activeOrderId = telemetry.activeOrderId || fallbackOrd?.orderId || null;
+          activeTrackingCode = telemetry.trackingCode || fallbackOrd?.trackingCode || null;
           updatedAt = Number(telemetry.updatedAt || Date.now());
         } else {
           // Golden Rule 4 Fallback: profile.lastLocation.coordinates is [lng, lat]
           const coords = profile.lastLocation?.coordinates || [3.3792, 6.5244];
           lng = coords[0];
           lat = coords[1];
+          const fallbackOrd = activeOrderByRider.get(riderUserId);
+          activeOrderId = fallbackOrd?.orderId || null;
+          activeTrackingCode = fallbackOrd?.trackingCode || null;
         }
 
         if (profile.status === 'busy') {
@@ -168,11 +190,17 @@ export class AdminService {
       throw new AdminOperationError('Order not found', 404, 'ORDER_NOT_FOUND');
     }
 
-    // Verify order is in an active delivery state
-    const activeStatuses = ['rider_assigned', 'arrived_pickup', 'in_transit', 'arrived_dropoff'];
+    // Verify order is assignable / reassignable
+    const activeStatuses = [
+      'searching_rider',
+      'rider_assigned',
+      'arrived_pickup',
+      'in_transit',
+      'arrived_dropoff',
+    ];
     if (!activeStatuses.includes(order.status)) {
       throw new AdminOperationError(
-        `Order with status '${order.status}' cannot be reassigned mid-trip`,
+        `Order with status '${order.status}' cannot be assigned or reassigned`,
         400,
         'ORDER_NOT_REASSIGNABLE'
       );
@@ -222,6 +250,9 @@ export class AdminService {
 
         // 3. Update order rider assignment, strictly preserving all completed stop states and PINs
         order.riderId = new Types.ObjectId(newRiderUserId);
+        if (order.status === 'searching_rider') {
+          order.status = 'rider_assigned';
+        }
         await order.save({ session });
       });
     } finally {
@@ -616,10 +647,18 @@ export class AdminService {
       if (bucket) {
         bucket.grossKobo += o.totalFareKobo;
         bucket.netKobo += o.platformCommissionKobo;
-        bucket.payoutKobo += o.riderEarningKobo;
         bucket.count += 1;
       }
     });
+    mappedPayouts
+      .filter((p) => p.status === 'success')
+      .forEach((p) => {
+        const key = p.createdAt.slice(0, 10);
+        const bucket = trendMap.get(key);
+        if (bucket) {
+          bucket.payoutKobo += p.amountKobo;
+        }
+      });
     const revenueTrend = Array.from(trendMap.values());
 
     // Enrich Riders with KYC docs, wallet balance, completed trips, and live GPS
@@ -774,8 +813,14 @@ export class AdminService {
         id: 'paystack',
         name: 'Paystack Payments & Transfers',
         category: 'Payments',
-        configured: Boolean(process.env.PAYSTACK_SECRET_KEY),
-        details: process.env.PAYSTACK_SECRET_KEY ? 'Live Gateway Configured' : 'Sandbox/Local Mode',
+        configured: Boolean((process.env.PAYSTACK_SECRET_KEY || '').trim()),
+        details: (() => {
+          const pk = (process.env.PAYSTACK_SECRET_KEY || '').trim();
+          if (pk.startsWith('sk_live_')) return 'Live Production Gateway';
+          if (pk.startsWith('sk_test_')) return 'Test Mode (sk_test configured)';
+          if (pk.length > 0) return 'Gateway Key Configured';
+          return 'Not Configured — Set PAYSTACK_SECRET_KEY in Render';
+        })(),
       },
       {
         id: 'resend',
