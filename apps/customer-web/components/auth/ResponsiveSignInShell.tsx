@@ -6,8 +6,9 @@ import { SignInView } from './SignInView';
 
 export function ResponsiveSignInShell() {
   const [forceEmailView, setForceEmailView] = useState(false);
+  const isAdminPortalMode = process.env.NEXT_PUBLIC_PORTAL_MODE === 'admin';
 
-  if (forceEmailView) {
+  if (isAdminPortalMode || forceEmailView) {
     return <SignInView />;
   }
 

@@ -110,5 +110,26 @@ describe('Customer Desktop Removal & Tablet-Shows-Mobile Parity', () => {
     expect(screen.getByTestId('mobile-fallback-map')).toBeInTheDocument();
     expect(matchMediaMock).toHaveBeenCalledWith('(min-width: 1280px)');
   });
+
+  it('5. CustomerDesktopGate bypasses desktop restriction on / when NEXT_PUBLIC_PORTAL_MODE=admin', () => {
+    const prev = process.env.NEXT_PUBLIC_PORTAL_MODE;
+    process.env.NEXT_PUBLIC_PORTAL_MODE = 'admin';
+    try {
+      mockPathname = '/';
+      render(
+        <CustomerDesktopGate>
+          <div data-testid="admin-standalone-child">Standalone Admin Portal</div>
+        </CustomerDesktopGate>
+      );
+      expect(screen.queryByTestId('customer-desktop-gate')).toBeNull();
+      expect(screen.getByTestId('admin-standalone-child')).toBeInTheDocument();
+    } finally {
+      if (prev === undefined) {
+        delete process.env.NEXT_PUBLIC_PORTAL_MODE;
+      } else {
+        process.env.NEXT_PUBLIC_PORTAL_MODE = prev;
+      }
+    }
+  });
 });
 

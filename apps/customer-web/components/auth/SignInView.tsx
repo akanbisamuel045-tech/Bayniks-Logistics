@@ -20,7 +20,8 @@ export function SignInView({ onSuccess, onRegisterClick, onBackClick }: SignInVi
   const { isDark } = useTheme();
   const isTest = isUnitTestEnv();
 
-  const [method, setMethod] = useState<'phone' | 'email'>('phone');
+  const isAdminPortalMode = process.env.NEXT_PUBLIC_PORTAL_MODE === 'admin';
+  const [method, setMethod] = useState<'phone' | 'email'>(isAdminPortalMode ? 'email' : 'phone');
   const [phoneNumber, setPhoneNumber] = useState(isTest ? '812 345 6789' : '');
   const [email, setEmail] = useState(isTest ? 'kainul.merchant@bayniks.com' : '');
   const [password, setPassword] = useState(isTest ? 'LagosExpress2026!' : '');
@@ -89,6 +90,10 @@ export function SignInView({ onSuccess, onRegisterClick, onBackClick }: SignInVi
       setLoading(false);
       if (onSuccess) {
         onSuccess();
+      } else if (isAdminPortalMode) {
+        router.push('/');
+      } else if (data.user?.role === 'admin' || data.user?.role === 'fleet_owner') {
+        router.push('/admin');
       } else {
         router.push('/');
       }

@@ -15,8 +15,11 @@ export interface CustomerDesktopGateProps {
  */
 export function CustomerDesktopGate({ children }: CustomerDesktopGateProps) {
   const pathname = usePathname();
+  const isAdminPortalMode = process.env.NEXT_PUBLIC_PORTAL_MODE === 'admin';
   const isEnterprisePortal =
-    Boolean(pathname?.startsWith('/admin')) || Boolean(pathname?.startsWith('/vendor'));
+    isAdminPortalMode ||
+    Boolean(pathname?.startsWith('/admin')) ||
+    Boolean(pathname?.startsWith('/vendor'));
 
   if (isEnterprisePortal) {
     return <>{children}</>;

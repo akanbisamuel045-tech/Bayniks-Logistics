@@ -77,13 +77,15 @@ export function PortalRoleGuard({
               <span>Sign In with Authorized Account</span>
               <ArrowRight className="w-4 h-4 text-[#FF5722]" />
             </Link>
-            <Link
-              href="/"
-              className="w-full py-3 px-5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs flex items-center justify-center gap-1.5 transition"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Return to Customer Home</span>
-            </Link>
+            {process.env.NEXT_PUBLIC_PORTAL_MODE !== 'admin' && (
+              <Link
+                href="/"
+                className="w-full py-3 px-5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs flex items-center justify-center gap-1.5 transition"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Return to Customer Home</span>
+              </Link>
+            )}
           </div>
         </div>
       </div>
