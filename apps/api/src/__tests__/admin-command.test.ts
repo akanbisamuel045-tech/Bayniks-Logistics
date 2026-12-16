@@ -389,4 +389,101 @@ describe('Stage 18: Super-Admin & Fleet Command Center ("God\'s Eye" Radar & Rea
       expect(profile?.kycStatus).toBe('approved');
     });
   });
+
+  describe('Suite 5: Admin Dashboard Snapshot, Config Persistence & Dispute Resolution', () => {
+    it('GET /api/v1/admin/dashboard/snapshot returns unified live KPIs, 8 service areas, and non-secret integrations', async () => {
+      const res = await request(app)
+        .get('/api/v1/admin/dashboard/snapshot?range=all')
+        .set('Authorization', `Bearer ${adminToken}`);
+
+      expect(res.status).toBe(200);
+      const snap = res.body;
+      expect(snap).toBeDefined();
+      expect(snap.summary.totalDeliveries).toBeGreaterThanOrEqual(1);
+      expect(snap.serviceAreas.length).toBeGreaterThanOrEqual(8);
+      expect(snap.pricing.defaultBaseFareKobo).toBeGreaterThan(0);
+      expect(Array.isArray(snap.integrations)).toBe(true);
+      const serialized = JSON.stringify(snap.integrations);
+      expect(serialized).not.toContain('test-secret');
+    });
+
+    it('PATCH /api/v1/admin/config persists pricing & service area updates in MongoDB', async () => {
+      const res = await request(app)
+        .patch('/api/v1/admin/config')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          pricing: {
+            defaultBaseFareKobo: 150000,
+            perKmRateKobo: 20000,
+            commissionPercent: 18,
+            maxActiveOrdersPerRider: 3,
+            weightSurcharges: [],
+            promotions: [],
+          },
+        });
+
+      expect(res.status).toBe(200);
+      expect(res.body.config.pricing.defaultBaseFareKobo).toBe(150000);
+      expect(res.body.config.pricing.commissionPercent).toBe(18);
+    });
+
+    it('PATCH /api/v1/admin/disputes/:orderId/:disputeId resolves an open order dispute', async () => {
+      const disputedOrder = await Order.create({
+        trackingCode: 'LGS-ADMDSP01',
+        senderId: adminUserId,
+        riderId: riderBId,
+        vehicleType: 'bike',
+        paymentMethod: 'wallet',
+        paymentStatus: 'paid',
+        status: 'delivered',
+        estimatedDistanceKm: 4.2,
+        totalFareKobo: 180000,
+        platformCommissionKobo: 36000,
+        riderEarningKobo: 144000,
+        pickup: {
+          address: 'Yaba Tech Gate',
+          landmark: 'Main Gate',
+          location: { type: 'Point', coordinates: [3.3741, 6.5178] },
+          contactName: 'Ada',
+          contactPhone: '+2348011110000',
+          pickupPin: '1234',
+        },
+        stops: [
+          {
+            sequenceNumber: 1,
+            recipientName: 'Chidi',
+            recipientPhone: '+2348022220000',
+            dropoffAddress: 'Surulere Stadium',
+            dropoffLandmark: 'National Stadium',
+            dropoffLocation: { type: 'Point', coordinates: [3.3612, 6.4972] },
+            packageDescription: 'Box',
+            deliveryPin: '5678',
+            status: 'delivered',
+          },
+        ],
+        disputes: [
+          {
+            customerId: adminUserId,
+            riderId: riderBId,
+            topic: 'Late arrival',
+            details: 'Traffic delay on corridor',
+            status: 'open',
+            createdAt: new Date(),
+          },
+        ],
+      });
+
+      const disputeId = (disputedOrder.disputes[0] as any)._id.toString();
+      const res = await request(app)
+        .patch(`/api/v1/admin/disputes/${disputedOrder._id.toString()}/${disputeId}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ resolutionNote: 'Credited wallet courtesy voucher' });
+
+      expect(res.status).toBe(200);
+      expect(res.body.message).toContain('resolved');
+
+      const reloaded = await Order.findById(disputedOrder._id);
+      expect((reloaded?.disputes[0] as any).status).toBe('resolved');
+    });
+  });
 });

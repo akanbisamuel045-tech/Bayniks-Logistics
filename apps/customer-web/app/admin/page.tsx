@@ -1,35 +1,172 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
-import Link from 'next/link';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { useRouter } from 'next/navigation';
 import { io, Socket } from 'socket.io-client';
 import {
   FleetBikeTelemetryItem,
-  AdminFleetOverviewResponse,
   SOCKET_EVENTS,
   getAdminFleetRoom,
 } from '@logistics/shared-types';
-import { GodsEyeFleetMap } from '../../components/admin/GodsEyeFleetMap';
-import { KycApprovalQueue, PendingKycApplicant } from '../../components/admin/KycApprovalQueue';
-import { OrderReassignModal } from '../../components/admin/OrderReassignModal';
+import { AlertTriangle, CheckCircle2, X } from 'lucide-react';
 import { PortalRoleGuard } from '../../components/auth/PortalRoleGuard';
+import { OrderReassignModal } from '../../components/admin/OrderReassignModal';
+import { AdminShell, AdminNotificationItem } from '../../components/admin/AdminShell';
+import {
+  AdminOverviewSection,
+  AdminDeliveriesSection,
+  AdminRidersSection,
+  AdminCustomersSection,
+  AdminServiceAreasSection,
+} from '../../components/admin/AdminOperationsViews';
+import {
+  AdminFinanceSection,
+  AdminPricingSection,
+  AdminAnalyticsSection,
+  AdminSupportSection,
+  AdminStaffSection,
+  AdminSettingsSection,
+} from '../../components/admin/AdminBusinessViews';
+import {
+  DeliveryDetailDrawer,
+  RiderProfileDrawer,
+  CustomerDetailDrawer,
+} from '../../components/admin/AdminDrawers';
+import {
+  AdminCustomerItem,
+  AdminDashboardSnapshot,
+  AdminDeliveryItem,
+  AdminRiderItem,
+  AdminSectionId,
+  DateRangePreset,
+  formatWatDateTime,
+} from '../../components/admin/adminTypes';
 import { getStoredAuth, resolveApiOrigin } from '../../lib/runtime';
-import { ShieldCheck, ArrowLeft, CheckCircle2, AlertTriangle, X, Zap, Radio, UserCheck } from 'lucide-react';
 
-function AdminCommandCenterContent() {
-  const [activeTab, setActiveTab] = useState<'radar' | 'kyc' | 'orders'>('radar');
-  const [fleetOverview, setFleetOverview] = useState<AdminFleetOverviewResponse>({
+const EMPTY_SNAPSHOT: AdminDashboardSnapshot = {
+  generatedAt: new Date(0).toISOString(),
+  range: 'all',
+  summary: {
+    totalDeliveries: 0,
+    activeDeliveries: 0,
+    completedDeliveries: 0,
+    cancelledDeliveries: 0,
+    unassignedDeliveries: 0,
+    availableRiders: 0,
+    busyRiders: 0,
+    offlineRiders: 0,
+    totalRiders: 0,
+    pendingKycCount: 0,
+    mockLocationFlaggedCount: 0,
+    totalCustomers: 0,
+    openDisputesCount: 0,
+    grossCollectionsKobo: 0,
+    netPlatformRevenueKobo: 0,
+    pendingPaymentsKobo: 0,
+    totalRefundsKobo: 0,
+    riderPayoutsDueKobo: 0,
+    totalPayoutsPaidKobo: 0,
+  },
+  revenueTrend: [],
+  fleet: {
     onlineCount: 0,
     busyCount: 0,
     mockLocationFlaggedCount: 0,
     pendingKycCount: 0,
     bikes: [],
-  });
-  const [kycQueue, setKycQueue] = useState<PendingKycApplicant[]>([]);
-  const [isLoadingFleet, setIsLoadingFleet] = useState(false);
-  const [isLoadingKyc, setIsLoadingKyc] = useState(false);
+  },
+  deliveries: [],
+  riders: [],
+  pendingKyc: [],
+  customers: [],
+  serviceAreas: [],
+  finance: {
+    transactions: [],
+    payouts: [],
+    refunds: [],
+  },
+  pricing: {
+    defaultBaseFareKobo: 120000,
+    perKmRateKobo: 15000,
+    commissionPercent: 20,
+    maxActiveOrdersPerRider: 3,
+    weightSurcharges: [],
+    promotions: [],
+  },
+  disputes: [],
+  staff: [],
+  settings: {
+    general: {
+      platformName: 'BAYNIKS Logistics',
+      supportEmail: 'support@bayniks.com',
+      supportPhone: '+234 800 229 6457',
+      timezone: 'Africa/Lagos (WAT)',
+    },
+    business: {
+      legalEntityName: 'BAYNIKS Logistics Ltd',
+      currency: 'NGN (₦)',
+      payoutCadence: 'Daily @ 18:00 WAT',
+    },
+    operations: {
+      autoAssignEnabled: true,
+      maxDispatchRadiusKm: 8,
+      requireDeliveryPin: true,
+      requirePodPhoto: true,
+    },
+    notifications: {
+      sosAlertsEnabled: true,
+      kycAlertsEnabled: true,
+      disputeAlertsEnabled: true,
+      emailDigestEnabled: true,
+    },
+    security: {
+      minPasswordLength: 8,
+      require2FAForAdmins: false,
+      sessionTimeoutMinutes: 120,
+    },
+  },
+  integrations: [],
+};
 
-  // Reassignment Modal State
+const VALID_SECTIONS: AdminSectionId[] = [
+  'overview',
+  'deliveries',
+  'riders',
+  'customers',
+  'service-areas',
+  'finance',
+  'pricing',
+  'analytics',
+  'support',
+  'staff',
+  'settings',
+];
+
+function AdminCommandCenterContent() {
+  const router = useRouter();
+  const [activeSection, setActiveSection] = useState<AdminSectionId>('overview');
+  const [financeTab, setFinanceTab] = useState<'transactions' | 'payouts' | 'refunds'>('transactions');
+  const [supportTab, setSupportTab] = useState<'overview' | 'disputes' | 'incidents'>('overview');
+  const [staffTab, setStaffTab] = useState<'overview' | 'directory' | 'roles'>('overview');
+  const [settingsPanel, setSettingsPanel] = useState<
+    'overview' | 'general' | 'business' | 'operations' | 'notifications' | 'integrations' | 'security'
+  >('overview');
+
+  const [dateRange, setDateRange] = useState<DateRangePreset>('all');
+  const [customFrom, setCustomFrom] = useState<string>('');
+  const [customTo, setCustomTo] = useState<string>('');
+  const [globalSearch, setGlobalSearch] = useState<string>('');
+
+  const [snapshot, setSnapshot] = useState<AdminDashboardSnapshot>(EMPTY_SNAPSHOT);
+  const [isLoadingSnapshot, setIsLoadingSnapshot] = useState<boolean>(false);
+  const [isSavingAction, setIsSavingAction] = useState<boolean>(false);
+  const [apiError, setApiError] = useState<string | null>(null);
+  const [isSocketLive, setIsSocketLive] = useState<boolean>(false);
+
+  const [selectedDelivery, setSelectedDelivery] = useState<AdminDeliveryItem | null>(null);
+  const [selectedRider, setSelectedRider] = useState<AdminRiderItem | null>(null);
+  const [selectedCustomer, setSelectedCustomer] = useState<AdminCustomerItem | null>(null);
+
   const [reassignModal, setReassignModal] = useState<{
     isOpen: boolean;
     orderId: string;
@@ -45,121 +182,199 @@ function AdminCommandCenterContent() {
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [sosAlert, setSosAlert] = useState<{
     riderUserId?: string;
-    riderName?: string;
+    riderName: string;
     trackingCode?: string;
     orderId?: string;
-    message?: string;
+    message: string;
     location?: { lat: number; lng: number };
   } | null>(null);
-  const [isSocketLive, setIsSocketLive] = useState(false);
 
-  const [fleetError, setFleetError] = useState<string | null>(null);
-  const [kycError, setKycError] = useState<string | null>(null);
+  const [adminUser, setAdminUser] = useState<{ fullName: string; roleLabel: string }>({
+    fullName: 'Admin Operator',
+    roleLabel: 'Super Admin',
+  });
 
-  // Fetch Live Fleet Overview from Redis/MongoDB
-  const fetchFleetOverview = useCallback(async () => {
-    setIsLoadingFleet(true);
-    try {
-      const { token } = getStoredAuth();
-      const response = await fetch('/api/v1/admin/fleet/live', {
-        credentials: 'include',
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
+  useEffect(() => {
+    const { user } = getStoredAuth();
+    if (user) {
+      setAdminUser({
+        fullName: user.fullName || user.email || 'Admin Operator',
+        roleLabel: user.role === 'fleet_owner' ? 'Fleet Owner' : 'Super Admin',
       });
-      if (response.ok) {
-        const data: AdminFleetOverviewResponse = await response.json();
-        setFleetOverview(data);
-        setFleetError(null);
-      } else {
-        setFleetError(`Unable to load live fleet radar (HTTP ${response.status}).`);
-      }
-    } catch {
-      setFleetError('Unable to reach Bayniks API for live fleet telemetry.');
-    } finally {
-      setIsLoadingFleet(false);
     }
   }, []);
 
-  // Fetch Pending KYC Queue
-  const fetchKycQueue = useCallback(async () => {
-    setIsLoadingKyc(true);
-    try {
-      const { token } = getStoredAuth();
-      const response = await fetch('/api/v1/admin/kyc/pending', {
-        credentials: 'include',
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      });
-      if (response.ok) {
-        const data = await response.json();
-        setKycQueue(data.riders || []);
-        setKycError(null);
-      } else {
-        setKycError(`Unable to load pending KYC applications (HTTP ${response.status}).`);
+  const syncHashFromState = useCallback(
+    (section: AdminSectionId, sub?: string) => {
+      if (typeof window === 'undefined') return;
+      const hash = sub ? `#${section}/${sub}` : `#${section}`;
+      if (window.location.hash !== hash) {
+        window.history.replaceState(null, '', hash);
       }
-    } catch {
-      setKycError('Unable to reach Bayniks API for KYC queue.');
-    } finally {
-      setIsLoadingKyc(false);
+    },
+    []
+  );
+
+  const applyHashToState = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    const raw = window.location.hash.replace(/^#/, '').trim();
+    if (!raw) {
+      setActiveSection('overview');
+      return;
+    }
+    const [rawSection, rawSub] = raw.split('/');
+    const matched = VALID_SECTIONS.includes(rawSection as AdminSectionId)
+      ? (rawSection as AdminSectionId)
+      : 'overview';
+    setActiveSection(matched);
+    if (matched === 'finance' && (rawSub === 'transactions' || rawSub === 'payouts' || rawSub === 'refunds')) {
+      setFinanceTab(rawSub);
+    }
+    if (matched === 'support' && (rawSub === 'overview' || rawSub === 'disputes' || rawSub === 'incidents')) {
+      setSupportTab(rawSub);
+    }
+    if (matched === 'staff' && (rawSub === 'overview' || rawSub === 'directory' || rawSub === 'roles')) {
+      setStaffTab(rawSub);
+    }
+    if (
+      matched === 'settings' &&
+      (rawSub === 'overview' ||
+        rawSub === 'general' ||
+        rawSub === 'business' ||
+        rawSub === 'operations' ||
+        rawSub === 'notifications' ||
+        rawSub === 'integrations' ||
+        rawSub === 'security')
+    ) {
+      setSettingsPanel(rawSub);
     }
   }, []);
 
   useEffect(() => {
-    fetchFleetOverview();
-    fetchKycQueue();
+    applyHashToState();
+    window.addEventListener('hashchange', applyHashToState);
+    return () => window.removeEventListener('hashchange', applyHashToState);
+  }, [applyHashToState]);
 
-    // Conservative 60s background reconciliation while real-time updates flow via Socket.io admin:fleet
-    const interval = setInterval(() => {
-      fetchFleetOverview();
-    }, 60000);
+  const handleNavigateSection = useCallback(
+    (section: AdminSectionId, sub?: string) => {
+      setActiveSection(section);
+      if (section === 'finance' && (sub === 'transactions' || sub === 'payouts' || sub === 'refunds')) {
+        setFinanceTab(sub);
+      } else if (section === 'support' && (sub === 'overview' || sub === 'disputes' || sub === 'incidents')) {
+        setSupportTab(sub);
+      } else if (section === 'staff' && (sub === 'overview' || sub === 'directory' || sub === 'roles')) {
+        setStaffTab(sub);
+      } else if (
+        section === 'settings' &&
+        (sub === 'overview' ||
+          sub === 'general' ||
+          sub === 'business' ||
+          sub === 'operations' ||
+          sub === 'notifications' ||
+          sub === 'integrations' ||
+          sub === 'security')
+      ) {
+        setSettingsPanel(sub);
+      }
+      const resolvedSub =
+        sub ||
+        (section === 'finance'
+          ? financeTab
+          : section === 'support'
+            ? supportTab
+            : section === 'staff'
+              ? staffTab
+              : section === 'settings'
+                ? settingsPanel
+                : undefined);
+      syncHashFromState(section, resolvedSub);
+    },
+    [financeTab, supportTab, staffTab, settingsPanel, syncHashFromState]
+  );
 
-    return () => clearInterval(interval);
-  }, [fetchFleetOverview, fetchKycQueue]);
+  const fetchSnapshot = useCallback(async () => {
+    setIsLoadingSnapshot(true);
+    setApiError(null);
+    try {
+      const apiOrigin = resolveApiOrigin();
+      const { token } = getStoredAuth();
+      const params = new URLSearchParams();
+      params.set('range', dateRange);
+      if (dateRange === 'custom') {
+        if (customFrom) params.set('from', customFrom);
+        if (customTo) params.set('to', customTo);
+      }
 
-  // Real-Time Socket.io connection to admin:fleet room
+      const res = await fetch(`${apiOrigin}/api/v1/admin/dashboard/snapshot?${params.toString()}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        setApiError(errBody.error || `Admin Dashboard API returned HTTP ${res.status}`);
+        return;
+      }
+
+      const data = await res.json();
+      const resolved = data?.success && data?.data ? data.data : data;
+      if (resolved && resolved.summary && resolved.fleet) {
+        setSnapshot(resolved as AdminDashboardSnapshot);
+      } else {
+        setApiError(data?.error || 'Admin Dashboard snapshot returned unexpected response.');
+      }
+    } catch (err: any) {
+      setApiError(err?.message || 'Unable to connect to BAYNIKS Admin API.');
+    } finally {
+      setIsLoadingSnapshot(false);
+    }
+  }, [dateRange, customFrom, customTo]);
+
   useEffect(() => {
-    const { token } = getStoredAuth();
-    if (!token) return;
+    void fetchSnapshot();
+  }, [fetchSnapshot]);
 
+  useEffect(() => {
     let socket: Socket | null = null;
     try {
-      socket = io(resolveApiOrigin(), {
-        auth: { token },
+      const apiOrigin = resolveApiOrigin();
+      const { token } = getStoredAuth();
+      socket = io(apiOrigin, {
         transports: ['websocket', 'polling'],
+        auth: token ? { token } : undefined,
         reconnectionAttempts: 5,
-        reconnectionDelay: 3000,
       });
 
       socket.on('connect', () => {
         setIsSocketLive(true);
-        socket?.emit(SOCKET_EVENTS.ROOM_JOIN_PRIVATE, {
-          room: getAdminFleetRoom(),
-        });
-      });
-
-      socket.on('connect_error', () => {
-        setIsSocketLive(false);
+        socket?.emit(SOCKET_EVENTS.ROOM_JOIN_PRIVATE, { room: getAdminFleetRoom() });
       });
 
       socket.on('disconnect', () => {
         setIsSocketLive(false);
       });
 
-      socket.on(SOCKET_EVENTS.TRACKING_UPDATE, (update: any) => {
-        if (!update || !update.riderId) return;
-        setFleetOverview((prev) => ({
+      socket.on(SOCKET_EVENTS.TRACKING_UPDATE, (payload: any) => {
+        const nextLat = typeof payload?.lat === 'number' ? payload.lat : payload?.location?.lat;
+        const nextLng = typeof payload?.lng === 'number' ? payload.lng : payload?.location?.lng;
+        if (!payload?.riderId || typeof nextLat !== 'number' || typeof nextLng !== 'number') return;
+        setSnapshot((prev) => ({
           ...prev,
-          bikes: prev.bikes.map((bike) =>
-            bike.riderUserId === update.riderId
-              ? {
-                  ...bike,
-                  lat: typeof update.lat === 'number' ? update.lat : bike.lat,
-                  lng: typeof update.lng === 'number' ? update.lng : bike.lng,
-                  bearing: typeof update.bearing === 'number' ? update.bearing : bike.bearing,
-                  speed: typeof update.speed === 'number' ? update.speed : bike.speed,
-                  activeTrackingCode: update.trackingCode || bike.activeTrackingCode,
-                  updatedAt: typeof update.updatedAt === 'number' ? update.updatedAt : Date.now(),
-                }
-              : bike
-          ),
+          fleet: {
+            ...prev.fleet,
+            bikes: prev.fleet.bikes.map((bike: FleetBikeTelemetryItem) =>
+              bike.riderUserId === payload.riderId
+                ? {
+                    ...bike,
+                    lat: nextLat,
+                    lng: nextLng,
+                    speed: payload.speed ?? bike.speed,
+                    bearing: payload.bearing ?? bike.bearing,
+                    updatedAt: Date.now(),
+                  }
+                : bike
+            ),
+          },
         }));
       });
 
@@ -179,406 +394,478 @@ function AdminCommandCenterContent() {
           type: 'success',
           message: `Order ${payload?.trackingCode || 'waybill'} reassigned live across fleet dispatch.`,
         });
-        void fetchFleetOverview();
+        void fetchSnapshot();
       });
     } catch {
       // Ignore socket failures in offline test environments
     }
 
     return () => {
-      if (socket) {
-        socket.disconnect();
-      }
+      if (socket) socket.disconnect();
       setIsSocketLive(false);
     };
-  }, [fetchFleetOverview]);
+  }, [fetchSnapshot]);
 
-  const handleOpenReassign = (orderId: string, trackingCode: string, currentRiderId: string) => {
+  const callAdminPatch = useCallback(
+    async (path: string, body: unknown, successMessage: string) => {
+      setIsSavingAction(true);
+      try {
+        const apiOrigin = resolveApiOrigin();
+        const { token } = getStoredAuth();
+        const res = await fetch(`${apiOrigin}${path}`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify(body),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setNotification({
+            type: 'error',
+            message: data.error || `Request failed with HTTP ${res.status}`,
+          });
+          return false;
+        }
+        setNotification({ type: 'success', message: successMessage });
+        await fetchSnapshot();
+        return true;
+      } catch (err: any) {
+        setNotification({
+          type: 'error',
+          message: err?.message || 'Network error while saving changes.',
+        });
+        return false;
+      } finally {
+        setIsSavingAction(false);
+      }
+    },
+    [fetchSnapshot]
+  );
+
+  const handleSaveServiceAreas = useCallback(
+    async (serviceAreas: AdminDashboardSnapshot['serviceAreas']) => {
+      await callAdminPatch('/api/v1/admin/config', { serviceAreas }, 'Service area configuration saved to database.');
+    },
+    [callAdminPatch]
+  );
+
+  const handleSavePricingAndZones = useCallback(
+    async (
+      pricing: AdminDashboardSnapshot['pricing'],
+      serviceAreas: AdminDashboardSnapshot['serviceAreas']
+    ) => {
+      await callAdminPatch(
+        '/api/v1/admin/config',
+        { pricing, serviceAreas },
+        'Pricing rules, zones, and promotions saved to database.'
+      );
+    },
+    [callAdminPatch]
+  );
+
+  const handleSaveSettings = useCallback(
+    async (settings: AdminDashboardSnapshot['settings']) => {
+      await callAdminPatch('/api/v1/admin/config', { settings }, 'Platform settings saved to database.');
+    },
+    [callAdminPatch]
+  );
+
+  const handleUpdatePayoutStatus = useCallback(
+    async (payoutId: string, status: 'processing' | 'success' | 'failed', failureReason?: string) => {
+      await callAdminPatch(
+        `/api/v1/admin/payouts/${encodeURIComponent(payoutId)}`,
+        { status, failureReason },
+        `Payout ${payoutId} updated to ${status}.`
+      );
+    },
+    [callAdminPatch]
+  );
+
+  const handleResolveDispute = useCallback(
+    async (orderId: string, disputeId: string) => {
+      await callAdminPatch(
+        `/api/v1/admin/disputes/${encodeURIComponent(orderId)}/${encodeURIComponent(disputeId)}`,
+        { status: 'resolved', resolutionNotes: 'Resolved by Admin' },
+        'Dispute marked as resolved.'
+      );
+    },
+    [callAdminPatch]
+  );
+
+  const handleCancelOrder = useCallback(
+    async (orderId: string, reason: string) => {
+      const ok = await callAdminPatch(
+        `/api/v1/admin/orders/${encodeURIComponent(orderId)}/cancel`,
+        { reason },
+        'Order cancelled by Admin.'
+      );
+      if (ok) setSelectedDelivery(null);
+    },
+    [callAdminPatch]
+  );
+
+  const handleToggleRiderStatus = useCallback(
+    async (riderProfileId: string, nextStatus: 'available' | 'offline') => {
+      const ok = await callAdminPatch(
+        `/api/v1/admin/riders/${encodeURIComponent(riderProfileId)}/status`,
+        { currentStatus: nextStatus },
+        `Rider status updated to ${nextStatus}.`
+      );
+      if (ok) setSelectedRider(null);
+    },
+    [callAdminPatch]
+  );
+
+  const handleOpenReassign = useCallback((orderId: string, trackingCode: string, currentRiderId: string) => {
+    setSelectedDelivery(null);
     setReassignModal({
       isOpen: true,
       orderId,
       trackingCode,
       currentRiderId,
     });
-  };
+  }, []);
 
-  const handleReassignSuccess = (updatedOrder: any) => {
-    setNotification({
-      type: 'success',
-      message: `Order ${updatedOrder.trackingCode || 'reassigned'} successfully transferred to replacement dispatch rider!`,
-    });
-    fetchFleetOverview();
-  };
+  const handleSignOut = useCallback(() => {
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem('auth_token');
+      localStorage.removeItem('bayniks_user');
+      localStorage.removeItem('bayniks_refresh_token');
+    }
+    router.replace('/auth/signin');
+  }, [router]);
+
+  const notifications = useMemo<AdminNotificationItem[]>(() => {
+    const items: AdminNotificationItem[] = [];
+    if (sosAlert) {
+      items.push({
+        id: 'sos-active',
+        title: `Emergency SOS: ${sosAlert.riderName}`,
+        subtitle: sosAlert.message,
+        tone: 'danger',
+        targetSection: 'overview',
+      });
+    }
+    if (snapshot.summary.pendingKycCount > 0) {
+      items.push({
+        id: 'kyc-pending',
+        title: `${snapshot.summary.pendingKycCount} Rider KYC waiting review`,
+        subtitle: `Open Riders Management • ${formatWatDateTime(snapshot.generatedAt)}`,
+        tone: 'warning',
+        targetSection: 'riders',
+      });
+    }
+    if (snapshot.summary.openDisputesCount > 0) {
+      items.push({
+        id: 'disputes-open',
+        title: `${snapshot.summary.openDisputesCount} Open support disputes`,
+        subtitle: 'Requires admin review and resolution notes',
+        tone: 'warning',
+        targetSection: 'support',
+      });
+    }
+    if (snapshot.summary.mockLocationFlaggedCount > 0) {
+      items.push({
+        id: 'mock-gps',
+        title: `${snapshot.summary.mockLocationFlaggedCount} Mock GPS flags detected`,
+        subtitle: 'Inspect flagged bikes on Live Radar',
+        tone: 'danger',
+        targetSection: 'overview',
+      });
+    }
+    return items;
+  }, [sosAlert, snapshot]);
+
+  const subTabLabel = useMemo(() => {
+    if (activeSection === 'finance') {
+      return financeTab === 'transactions' ? 'Transactions' : financeTab === 'payouts' ? 'Rider Payouts' : 'Refunds';
+    }
+    if (activeSection === 'support') {
+      return supportTab === 'overview'
+        ? 'All Cases'
+        : supportTab === 'disputes'
+          ? 'Order Disputes'
+          : 'Rider Incidents';
+    }
+    if (activeSection === 'staff') {
+      return staffTab === 'overview'
+        ? 'Overview'
+        : staffTab === 'directory'
+          ? 'Staff Directory'
+          : 'Roles & Permissions';
+    }
+    if (activeSection === 'settings') {
+      return settingsPanel.charAt(0).toUpperCase() + settingsPanel.slice(1);
+    }
+    return undefined;
+  }, [activeSection, financeTab, supportTab, staffTab, settingsPanel]);
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 font-sans selection:bg-bayniks-orange selection:text-white pb-16">
-      {/* Top Header */}
-      <header className="h-16 bg-white/95 backdrop-blur-md border-b border-slate-200 sticky top-0 z-30 px-6 flex items-center justify-between">
-        <div className="flex items-center space-x-3">
-          <Link href="/" className="flex items-center space-x-2 group">
-            <div className="w-9 h-9 rounded-xl bg-bayniks-orange flex items-center justify-center font-bold text-white shadow-bolt-glow">
-              <ShieldCheck className="w-5 h-5 text-white" />
-            </div>
-            <div className="flex flex-col">
-              <span className="font-mono font-bold tracking-wider text-sm text-slate-900 group-hover:text-bayniks-orange transition-colors">
-                BAYNIKS
-              </span>
-              <span className="text-[10px] uppercase font-mono tracking-widest text-bayniks-orange -mt-0.5 font-bold">
-                Command Center
-              </span>
-            </div>
-          </Link>
-
-          <span className="text-slate-400 hidden sm:inline">/</span>
-          <span className="text-xs font-mono text-slate-600 hidden sm:inline font-semibold">
-            Super-Admin &amp; Fleet Radar
-          </span>
-        </div>
-
-        <div className="flex items-center space-x-3">
-          <div className="hidden sm:flex items-center space-x-2 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-[11px] font-mono text-emerald-700">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
-            <span>
-              {isSocketLive ? 'Socket Live (admin:fleet) • ' : ''}Redis 5s Telemetry Engine
-            </span>
-          </div>
-
-          <Link
-            href="/"
-            className="px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:text-slate-900 hover:border-bayniks-orange transition-colors shadow-sm flex items-center gap-1.5"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Live Tracking Console</span>
-          </Link>
-        </div>
-      </header>
-
-      {/* Main Container */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 space-y-6">
-        {/* Emergency SOS Banner */}
-        {sosAlert && (
-          <div
-            data-testid="admin-sos-alert-banner"
-            className="p-4 rounded-2xl border border-rose-300 bg-rose-50 text-rose-900 text-xs flex flex-wrap items-center justify-between gap-3 shadow-sm"
-          >
-            <div className="flex items-center gap-2.5">
-              <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 animate-pulse" />
-              <div>
-                <div className="font-bold text-rose-950">
-                  EMERGENCY SOS • {sosAlert.riderName}
-                  {sosAlert.trackingCode ? ` (${sosAlert.trackingCode})` : ''}
-                </div>
-                <div className="text-[11px] text-rose-800 font-mono">
-                  {sosAlert.message}
-                  {sosAlert.location
-                    ? ` • Coords: ${sosAlert.location.lat.toFixed(4)}, ${sosAlert.location.lng.toFixed(4)}`
-                    : ''}
-                </div>
+    <AdminShell
+      activeSection={activeSection}
+      subTabLabel={subTabLabel}
+      onSelectSection={(sec) => handleNavigateSection(sec)}
+      activeDeliveriesCount={snapshot.summary.activeDeliveries}
+      globalSearch={globalSearch}
+      onGlobalSearchChange={setGlobalSearch}
+      isSocketLive={isSocketLive}
+      notifications={notifications}
+      adminName={adminUser.fullName}
+      adminRoleLabel={adminUser.roleLabel}
+      onSignOut={handleSignOut}
+    >
+      {/* Emergency SOS Banner */}
+      {sosAlert && (
+        <div
+          data-testid="admin-sos-alert-banner"
+          className="mb-4 p-4 rounded-[12px] border border-[#D45B50]/40 bg-[#FBECEB] text-[#7D2219] text-xs flex flex-wrap items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2.5">
+            <AlertTriangle className="w-5 h-5 text-[#D45B50] shrink-0 animate-pulse" />
+            <div>
+              <div className="font-bold">
+                EMERGENCY SOS • {sosAlert.riderName}
+                {sosAlert.trackingCode ? ` (${sosAlert.trackingCode})` : ''}
+              </div>
+              <div className="text-[11px] font-mono">
+                {sosAlert.message}
+                {sosAlert.location
+                  ? ` • Coords: ${sosAlert.location.lat.toFixed(4)}, ${sosAlert.location.lng.toFixed(4)}`
+                  : ''}
               </div>
             </div>
-            <div className="flex items-center gap-2">
-              {sosAlert.orderId && sosAlert.riderUserId && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleOpenReassign(
-                      sosAlert.orderId!,
-                      sosAlert.trackingCode || 'SOS-ORDER',
-                      sosAlert.riderUserId!
-                    )
-                  }
-                  className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs"
-                >
-                  Emergency Reassign
-                </button>
-              )}
+          </div>
+          <div className="flex items-center gap-2">
+            {sosAlert.orderId && sosAlert.riderUserId && (
               <button
                 type="button"
-                aria-label="Dismiss SOS alert"
-                onClick={() => setSosAlert(null)}
-                className="p-1 text-rose-600 hover:text-rose-900"
+                onClick={() =>
+                  handleOpenReassign(
+                    sosAlert.orderId!,
+                    sosAlert.trackingCode || 'SOS-ORDER',
+                    sosAlert.riderUserId!
+                  )
+                }
+                className="px-3 py-1.5 rounded-[8px] bg-[#D45B50] hover:bg-[#B8453B] text-white font-semibold text-xs"
               >
-                <X className="w-4 h-4" />
+                Emergency Reassign
               </button>
-            </div>
-          </div>
-        )}
-
-        {/* API Connectivity / Query Error Alert */}
-        {(fleetError || kycError) && (
-          <div
-            data-testid="admin-api-error-banner"
-            role="alert"
-            className="p-4 rounded-2xl border border-amber-300 bg-amber-50 text-amber-950 text-xs flex flex-wrap items-center justify-between gap-3 shadow-sm"
-          >
-            <div className="flex items-center gap-2.5">
-              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-              <div className="font-semibold">
-                {fleetError || kycError}
-              </div>
-            </div>
+            )}
             <button
               type="button"
-              onClick={() => {
-                void fetchFleetOverview();
-                void fetchKycQueue();
-              }}
-              className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs transition"
+              aria-label="Dismiss SOS alert"
+              onClick={() => setSosAlert(null)}
+              className="p-1 text-[#7D2219] hover:text-black"
             >
-              Retry Connection
+              <X className="w-4 h-4" />
             </button>
           </div>
-        )}
-
-        {/* Toast Feedback */}
-        {notification && (
-          <div
-            className={`p-4 rounded-2xl border text-xs flex items-center justify-between shadow-sm ${
-              notification.type === 'success'
-                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                : 'bg-rose-50 border-rose-200 text-rose-800'
-            }`}
-          >
-            <div className="flex items-center gap-2">
-              {notification.type === 'success' ? (
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-              ) : (
-                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-              )}
-              <span>{notification.message}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setNotification(null)}
-              className="text-slate-500 hover:text-slate-900 ml-4"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
-
-        {/* Enterprise Fleet Metric Cards */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          {/* Online Fleet */}
-          <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-1">
-            <div className="flex items-center justify-between text-xs text-slate-500 font-semibold">
-              <span>Online Couriers</span>
-              <span className="text-emerald-600 font-bold">● Active</span>
-            </div>
-            <div className="text-2xl font-mono font-black text-slate-900">
-              {fleetOverview.onlineCount}
-            </div>
-            <div className="text-[11px] text-slate-500 font-mono">
-              Available or In Transit across Lagos
-            </div>
-          </div>
-
-          {/* Busy / In-Transit */}
-          <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-1">
-            <div className="flex items-center justify-between text-xs text-slate-500 font-semibold">
-              <span>In-Transit Couriers</span>
-              <span className="text-bayniks-orange font-bold flex items-center gap-1">
-                <Zap className="w-3.5 h-3.5" />
-                <span>Active</span>
-              </span>
-            </div>
-            <div className="text-2xl font-mono font-black text-bayniks-orange">
-              {fleetOverview.busyCount}
-            </div>
-            <div className="text-[11px] text-slate-500 font-mono">
-              Currently delivering customer parcels
-            </div>
-          </div>
-
-          {/* Pending KYC Queue */}
-          <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-1">
-            <div className="flex items-center justify-between text-xs text-slate-500 font-semibold">
-              <span>Pending KYC Queue</span>
-              <span className="text-amber-600 font-bold flex items-center gap-1">
-                <UserCheck className="w-3.5 h-3.5" />
-                <span>Verification</span>
-              </span>
-            </div>
-            <div className="text-2xl font-mono font-black text-amber-600">
-              {fleetOverview.pendingKycCount}
-            </div>
-            <div className="text-[11px] text-slate-500 font-mono">
-              Riders awaiting documentation review
-            </div>
-          </div>
-
-          {/* Fake GPS / Spoof Alert */}
-          <div className={`p-4 rounded-2xl border shadow-sm space-y-1 ${
-            fleetOverview.mockLocationFlaggedCount > 0
-              ? 'bg-rose-50 border-rose-200'
-              : 'bg-white border-slate-200'
-          }`}>
-            <div className="flex items-center justify-between text-xs text-slate-500 font-semibold">
-              <span className={fleetOverview.mockLocationFlaggedCount > 0 ? 'text-rose-700 font-bold' : ''}>
-                Mock GPS Spoof Flags
-              </span>
-              <span className="text-rose-600 font-bold flex items-center gap-1">
-                <AlertTriangle className="w-3.5 h-3.5" />
-                <span>Anti-Fraud</span>
-              </span>
-            </div>
-            <div className={`text-2xl font-mono font-black ${
-              fleetOverview.mockLocationFlaggedCount > 0 ? 'text-rose-600 animate-pulse' : 'text-slate-400'
-            }`}>
-              {fleetOverview.mockLocationFlaggedCount}
-            </div>
-            <div className="text-[11px] text-slate-500 font-mono">
-              Bikes reporting mock provider coordinates
-            </div>
-          </div>
         </div>
+      )}
 
-        {/* Tab Navigation */}
-        <div className="flex items-center space-x-2 border-b border-slate-200 pb-3">
+      {/* API Connectivity / Query Error Alert */}
+      {apiError && (
+        <div
+          data-testid="admin-api-error-banner"
+          role="alert"
+          className="mb-4 p-4 rounded-[12px] border border-[#E3A33C]/40 bg-[#FDF6E9] text-[#784F0B] text-xs flex flex-wrap items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-[#E3A33C] shrink-0" />
+            <div className="font-semibold">{apiError}</div>
+          </div>
           <button
             type="button"
-            onClick={() => setActiveTab('radar')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold font-mono tracking-wide transition-all flex items-center gap-2 ${
-              activeTab === 'radar'
-                ? 'bg-bayniks-orange text-white shadow-bolt-glow'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100 bg-white border border-slate-200'
-            }`}
+            onClick={() => void fetchSnapshot()}
+            className="px-3 py-1.5 rounded-[8px] bg-[#C64B16] hover:bg-[#A83E12] text-white font-semibold text-xs transition"
           >
-            <Radio className="w-3.5 h-3.5" />
-            <span>&ldquo;God&apos;s Eye&rdquo; Live Radar ({fleetOverview.bikes.length})</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('kyc')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold font-mono tracking-wide transition-all flex items-center gap-2 ${
-              activeTab === 'kyc'
-                ? 'bg-bayniks-orange text-white shadow-bolt-glow'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100 bg-white border border-slate-200'
-            }`}
-          >
-            <UserCheck className="w-3.5 h-3.5" />
-            <span>Rider KYC Queue ({kycQueue.length})</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('orders')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold font-mono tracking-wide transition-all flex items-center gap-2 ${
-              activeTab === 'orders'
-                ? 'bg-bayniks-orange text-white shadow-bolt-glow'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100 bg-white border border-slate-200'
-            }`}
-          >
-            <Zap className="w-3.5 h-3.5" />
-            <span>Active Interventions</span>
+            Retry Connection
           </button>
         </div>
+      )}
 
-        {/* Tab Content */}
-        {activeTab === 'radar' && (
-          <GodsEyeFleetMap
-            bikes={fleetOverview.bikes}
-            onReassignOrder={handleOpenReassign}
-            onRefresh={fetchFleetOverview}
-            isLoading={isLoadingFleet}
-          />
-        )}
-
-        {activeTab === 'kyc' && (
-          <KycApprovalQueue
-            applicants={kycQueue}
-            onReviewSuccess={() => {
-              fetchKycQueue();
-              fetchFleetOverview();
-            }}
-            isLoading={isLoadingKyc}
-          />
-        )}
-
-        {activeTab === 'orders' && (
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                  <Zap className="w-4 h-4 text-bayniks-orange" />
-                  <span>Active Order Intervention &amp; Breakdown Command</span>
-                </h3>
-                <p className="text-[11px] text-slate-500 font-medium">
-                  Select any active bike on the radar map to initiate mid-trip emergency order transfer
-                </p>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {fleetOverview.bikes
-                .filter((b) => b.status === 'busy' && b.activeOrderId)
-                .map((bike) => (
-                  <div
-                    key={bike.riderUserId}
-                    className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-mono font-bold text-bayniks-orange text-xs">
-                        Waybill: {bike.activeTrackingCode || 'LGS-ACTIVE'}
-                      </span>
-                      <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-amber-50 text-amber-800 border border-amber-200 font-bold">
-                        IN TRANSIT
-                      </span>
-                    </div>
-
-                    <div className="text-xs space-y-1 text-slate-700">
-                      <div>Assigned Courier: <strong className="text-slate-900">{bike.fullName}</strong></div>
-                      <div className="text-[11px] font-mono text-slate-500">
-                        Plate: {bike.plateNumber} • Phone: {bike.phone} • Speed: {bike.speed}km/h
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handleOpenReassign(
-                          bike.activeOrderId!,
-                          bike.activeTrackingCode || 'LGS-ACTIVE',
-                          bike.riderUserId
-                        )
-                      }
-                      className="w-full py-2 px-3 rounded-xl bg-bayniks-orange hover:bg-bayniks-orangeDark text-white font-semibold text-xs shadow-sm transition-colors flex items-center justify-center gap-1.5"
-                    >
-                      <Zap className="w-3.5 h-3.5" />
-                      <span>Reassign Courier (Breakdown)</span>
-                    </button>
-                  </div>
-                ))}
-
-              {fleetOverview.bikes.filter((b) => b.status === 'busy' && b.activeOrderId).length === 0 && (
-                <div className="col-span-2 py-12 text-center text-slate-500 font-mono text-xs">
-                  No busy motorcycle orders currently in-transit across this fleet scope.
-                </div>
-              )}
-            </div>
+      {/* Toast Feedback */}
+      {notification && (
+        <div
+          className={`mb-4 p-3.5 rounded-[12px] border text-xs flex items-center justify-between ${
+            notification.type === 'success'
+              ? 'bg-[#EAF7F1] border-[#269B68]/30 text-[#1E754F]'
+              : 'bg-[#FBECEB] border-[#D45B50]/30 text-[#A8382F]'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {notification.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 text-[#269B68] shrink-0" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 text-[#D45B50] shrink-0" />
+            )}
+            <span className="font-medium">{notification.message}</span>
           </div>
-        )}
+          <button
+            type="button"
+            aria-label="Dismiss notification"
+            onClick={() => setNotification(null)}
+            className="text-[#69756D] hover:text-[#202822] ml-4"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
-        {/* Mid-Trip Reassign Modal */}
-        <OrderReassignModal
-          isOpen={reassignModal.isOpen}
-          orderId={reassignModal.orderId}
-          trackingCode={reassignModal.trackingCode}
-          currentRiderId={reassignModal.currentRiderId}
-          availableBikes={fleetOverview.bikes}
-          onClose={() =>
-            setReassignModal({
-              isOpen: false,
-              orderId: '',
-              trackingCode: '',
-              currentRiderId: '',
-            })
-          }
-          onSuccess={handleReassignSuccess}
+      {/* Active Section */}
+      {activeSection === 'overview' && (
+        <AdminOverviewSection
+          snapshot={snapshot}
+          dateRange={dateRange}
+          customFrom={customFrom}
+          customTo={customTo}
+          onChangeDateRange={(r) => setDateRange(r)}
+          onChangeCustomRange={(from, to) => {
+            setCustomFrom(from);
+            setCustomTo(to);
+          }}
+          onRefresh={() => void fetchSnapshot()}
+          isRefreshing={isLoadingSnapshot}
+          onNavigate={handleNavigateSection}
+          onInspectDelivery={setSelectedDelivery}
+          onOpenReassign={(d) => handleOpenReassign(d.id, d.trackingCode, d.riderId || '')}
+          globalSearch={globalSearch}
         />
-      </main>
-    </div>
+      )}
+
+      {activeSection === 'deliveries' && (
+        <AdminDeliveriesSection
+          snapshot={snapshot}
+          globalSearch={globalSearch}
+          onInspectDelivery={setSelectedDelivery}
+        />
+      )}
+
+      {activeSection === 'riders' && (
+        <AdminRidersSection
+          snapshot={snapshot}
+          pendingKyc={snapshot.pendingKyc}
+          isLoadingKyc={isLoadingSnapshot}
+          onRefreshKyc={() => void fetchSnapshot()}
+          onInspectRider={setSelectedRider}
+          globalSearch={globalSearch}
+        />
+      )}
+
+      {activeSection === 'customers' && (
+        <AdminCustomersSection
+          snapshot={snapshot}
+          globalSearch={globalSearch}
+          onInspectCustomer={setSelectedCustomer}
+        />
+      )}
+
+      {activeSection === 'service-areas' && (
+        <AdminServiceAreasSection
+          snapshot={snapshot}
+          onSaveServiceAreas={handleSaveServiceAreas}
+          isSaving={isSavingAction}
+        />
+      )}
+
+      {activeSection === 'finance' && (
+        <AdminFinanceSection
+          snapshot={snapshot}
+          subTab={financeTab}
+          onChangeSubTab={(tab) => handleNavigateSection('finance', tab)}
+          onUpdatePayoutStatus={handleUpdatePayoutStatus}
+          isSaving={isSavingAction}
+        />
+      )}
+
+      {activeSection === 'pricing' && (
+        <AdminPricingSection
+          snapshot={snapshot}
+          onSavePricingAndZones={handleSavePricingAndZones}
+          isSaving={isSavingAction}
+        />
+      )}
+
+      {activeSection === 'analytics' && <AdminAnalyticsSection snapshot={snapshot} />}
+
+      {activeSection === 'support' && (
+        <AdminSupportSection
+          snapshot={snapshot}
+          subTab={supportTab}
+          onChangeSubTab={(tab) => handleNavigateSection('support', tab)}
+          onResolveDispute={handleResolveDispute}
+          isSaving={isSavingAction}
+        />
+      )}
+
+      {activeSection === 'staff' && (
+        <AdminStaffSection
+          snapshot={snapshot}
+          subTab={staffTab}
+          onChangeSubTab={(tab) => handleNavigateSection('staff', tab)}
+        />
+      )}
+
+      {activeSection === 'settings' && (
+        <AdminSettingsSection
+          snapshot={snapshot}
+          panel={settingsPanel}
+          onChangePanel={(panel) => handleNavigateSection('settings', panel)}
+          onSaveSettings={handleSaveSettings}
+          isSaving={isSavingAction}
+        />
+      )}
+
+      {/* Inspection Drawers */}
+      <DeliveryDetailDrawer
+        delivery={selectedDelivery}
+        onClose={() => setSelectedDelivery(null)}
+        onOpenReassign={(d) => handleOpenReassign(d.id, d.trackingCode, d.riderId || '')}
+        onCancelOrder={(d) => void handleCancelOrder(d.id, 'Cancelled by Admin')}
+        isActionPending={isSavingAction}
+      />
+
+      <RiderProfileDrawer
+        rider={selectedRider}
+        onClose={() => setSelectedRider(null)}
+        onToggleStatus={(rider, action) =>
+          void handleToggleRiderStatus(rider.profileId, action === 'activate' ? 'available' : 'offline')
+        }
+        isActionPending={isSavingAction}
+      />
+
+      <CustomerDetailDrawer
+        customer={selectedCustomer}
+        deliveries={snapshot.deliveries}
+        onClose={() => setSelectedCustomer(null)}
+      />
+
+      {/* Mid-Trip Reassign Modal */}
+      <OrderReassignModal
+        isOpen={reassignModal.isOpen}
+        orderId={reassignModal.orderId}
+        trackingCode={reassignModal.trackingCode}
+        currentRiderId={reassignModal.currentRiderId}
+        availableBikes={snapshot.fleet.bikes}
+        onClose={() =>
+          setReassignModal({
+            isOpen: false,
+            orderId: '',
+            trackingCode: '',
+            currentRiderId: '',
+          })
+        }
+        onSuccess={(updatedOrder: any) => {
+          setNotification({
+            type: 'success',
+            message: `Order ${updatedOrder?.trackingCode || 'reassigned'} successfully transferred to replacement dispatch rider!`,
+          });
+          void fetchSnapshot();
+        }}
+      />
+    </AdminShell>
   );
 }
 

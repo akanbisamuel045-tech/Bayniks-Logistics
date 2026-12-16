@@ -186,3 +186,167 @@ adminRouter.patch(
   }
 );
 
+/**
+ * GET /api/v1/admin/dashboard/snapshot
+ * Protected: Super-Admin & Fleet Owners.
+ * Returns single-source-of-truth live MongoDB + Redis snapshot for all 11 Admin modules.
+ */
+adminRouter.get(
+  '/dashboard/snapshot',
+  requireAuth,
+  requireRoles('admin', 'fleet_owner'),
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const range = typeof req.query.range === 'string' ? req.query.range : 'all';
+      const from = typeof req.query.from === 'string' ? req.query.from : undefined;
+      const to = typeof req.query.to === 'string' ? req.query.to : undefined;
+      const snapshot = await adminService.getAdminDashboardSnapshot({
+        requesterUser: {
+          userId: req.user!.id,
+          role: req.user!.role,
+        },
+        range,
+        from,
+        to,
+      });
+      res.status(200).json(snapshot);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+/**
+ * PATCH /api/v1/admin/config
+ * Protected: Super-Admin only.
+ * Persists Service Areas, Pricing & Promotions, or Settings updates in MongoDB.
+ */
+adminRouter.patch(
+  '/config',
+  requireAuth,
+  requireRoles('admin'),
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const updated = await adminService.updateAdminConfig({
+        serviceAreas: Array.isArray(req.body?.serviceAreas) ? req.body.serviceAreas : undefined,
+        pricing: req.body?.pricing,
+        settings: req.body?.settings,
+      });
+      res.status(200).json({
+        message: 'Platform configuration saved',
+        config: updated,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+/**
+ * PATCH /api/v1/admin/disputes/:orderId/:disputeId
+ * Protected: Super-Admin only.
+ */
+adminRouter.patch(
+  '/disputes/:orderId/:disputeId',
+  requireAuth,
+  requireRoles('admin'),
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const order = await adminService.resolveOrderDispute({
+        orderId: req.params.orderId!,
+        disputeId: req.params.disputeId!,
+        resolutionNote: typeof req.body?.resolutionNote === 'string' ? req.body.resolutionNote : undefined,
+      });
+      res.status(200).json({ message: 'Dispute marked as resolved', order });
+    } catch (err) {
+      if (err instanceof AdminOperationError) {
+        res.status(err.statusCode).json({ error: err.message, code: err.code });
+        return;
+      }
+      next(err);
+    }
+  }
+);
+
+/**
+ * PATCH /api/v1/admin/payouts/:payoutId
+ * Protected: Super-Admin only.
+ */
+adminRouter.patch(
+  '/payouts/:payoutId',
+  requireAuth,
+  requireRoles('admin'),
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const status = req.body?.status;
+      if (!['pending', 'processing', 'success', 'failed'].includes(status)) {
+        res.status(400).json({ error: 'Invalid payout status' });
+        return;
+      }
+      const payout = await adminService.updatePayoutStatus({
+        payoutId: req.params.payoutId!,
+        status,
+        failureReason: typeof req.body?.failureReason === 'string' ? req.body.failureReason : undefined,
+      });
+      res.status(200).json({ message: 'Payout status updated', payout });
+    } catch (err) {
+      if (err instanceof AdminOperationError) {
+        res.status(err.statusCode).json({ error: err.message, code: err.code });
+        return;
+      }
+      next(err);
+    }
+  }
+);
+
+/**
+ * PATCH /api/v1/admin/orders/:orderId/cancel
+ * Protected: Super-Admin only.
+ */
+adminRouter.patch(
+  '/orders/:orderId/cancel',
+  requireAuth,
+  requireRoles('admin'),
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const order = await adminService.cancelOrderByAdmin({
+        orderId: req.params.orderId!,
+        reason: typeof req.body?.reason === 'string' ? req.body.reason : undefined,
+      });
+      res.status(200).json({ message: 'Order cancelled by Admin', order });
+    } catch (err) {
+      if (err instanceof AdminOperationError) {
+        res.status(err.statusCode).json({ error: err.message, code: err.code });
+        return;
+      }
+      next(err);
+    }
+  }
+);
+
+/**
+ * PATCH /api/v1/admin/riders/:riderProfileId/status
+ * Protected: Super-Admin only.
+ */
+adminRouter.patch(
+  '/riders/:riderProfileId/status',
+  requireAuth,
+  requireRoles('admin'),
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const action = req.body?.action === 'suspend' ? 'suspend' : 'activate';
+      const profile = await adminService.updateRiderAccountStatus({
+        riderProfileId: req.params.riderProfileId!,
+        action,
+      });
+      res.status(200).json({ message: `Rider account ${action}d`, profile });
+    } catch (err) {
+      if (err instanceof AdminOperationError) {
+        res.status(err.statusCode).json({ error: err.message, code: err.code });
+        return;
+      }
+      next(err);
+    }
+  }
+);
+

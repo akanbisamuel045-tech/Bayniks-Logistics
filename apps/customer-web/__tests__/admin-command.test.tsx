@@ -300,43 +300,242 @@ describe('Stage 18: Super-Admin & Fleet Owner Command Center UI', () => {
     });
   });
 
-  describe('4. Full AdminCommandCenterPage & Nav Integration', () => {
-    it('renders top metric cards, joins admin:fleet Socket.io room, and handles live tracking + SOS events', async () => {
+  describe('4. Full AdminCommandCenterPage & 11-Module Nav Integration', () => {
+    const buildMockSnapshot = () => ({
+      generatedAt: '2026-12-16T10:00:00.000Z',
+      range: 'all',
+      summary: {
+        totalDeliveries: 14,
+        activeDeliveries: 3,
+        completedDeliveries: 10,
+        cancelledDeliveries: 1,
+        unassignedDeliveries: 1,
+        availableRiders: 5,
+        busyRiders: 3,
+        offlineRiders: 2,
+        totalRiders: 10,
+        pendingKycCount: 1,
+        mockLocationFlaggedCount: 1,
+        totalCustomers: 42,
+        openDisputesCount: 1,
+        grossCollectionsKobo: 4500000,
+        netPlatformRevenueKobo: 900000,
+        pendingPaymentsKobo: 150000,
+        totalRefundsKobo: 50000,
+        riderPayoutsDueKobo: 620000,
+        totalPayoutsPaidKobo: 2980000,
+      },
+      revenueTrend: [
+        { label: 'Mon', grossKobo: 900000, netKobo: 180000, payoutKobo: 720000, count: 3 },
+        { label: 'Tue', grossKobo: 1200000, netKobo: 240000, payoutKobo: 960000, count: 4 },
+      ],
+      fleet: {
+        onlineCount: 8,
+        busyCount: 3,
+        mockLocationFlaggedCount: 1,
+        pendingKycCount: 1,
+        bikes: mockBikes,
+      },
+      deliveries: [
+        {
+          id: 'ord-1',
+          trackingCode: 'LGS-555555',
+          status: 'in_transit',
+          vehicleType: 'bike',
+          paymentMethod: 'paystack',
+          paymentStatus: 'paid',
+          estimatedDistanceKm: 8.4,
+          totalFareKobo: 250000,
+          platformCommissionKobo: 50000,
+          riderEarningKobo: 200000,
+          customerId: 'cust-1',
+          customerName: 'Tunde Bakare',
+          customerPhone: '+2348011112222',
+          riderId: 'rider-1',
+          riderName: 'Chinedu Express',
+          riderPhone: '+2348031112222',
+          riderPlate: 'KJA-101-AD',
+          pickupAddress: 'Ikeja City Mall',
+          pickupLandmark: 'Alausa Gate',
+          dropoffAddress: 'Victoria Island',
+          dropoffLandmark: 'Adeola Odeku',
+          recipientName: 'Seyi',
+          recipientPhone: '+2348099998888',
+          stopsCount: 1,
+          cancelledBy: null,
+          cancellationReason: null,
+          createdAt: '2026-12-16T09:00:00.000Z',
+          deliveredAt: null,
+          disputes: [],
+          incidents: [],
+        },
+      ],
+      riders: [
+        {
+          ...mockBikes[0],
+          profileId: 'prof-1',
+          vehicleType: 'bike',
+          rating: 4.9,
+          completedDeliveries: 54,
+          walletBalanceKobo: 185000,
+          isDebtLocked: false,
+          ridersCardNumber: 'LAG-RC-9021',
+          ridersCardDocumentUrl: 'https://cdn.bayniks.com/rc.jpg',
+          vehiclePhotoUrl: 'https://cdn.bayniks.com/bike.jpg',
+          kycRejectionReason: null,
+          createdAt: '2026-12-01T08:00:00.000Z',
+        },
+      ],
+      pendingKyc: [],
+      customers: [
+        {
+          id: 'cust-1',
+          fullName: 'Tunde Bakare',
+          phone: '+2348011112222',
+          email: 'tunde@example.com',
+          isVerified: true,
+          walletBalanceKobo: 320000,
+          totalOrders: 6,
+          totalSpentKobo: 1450000,
+          savedAddresses: [],
+          createdAt: '2026-11-15T10:00:00.000Z',
+        },
+      ],
+      serviceAreas: [
+        {
+          id: 'ikeja-alausa',
+          name: 'Ikeja & Alausa',
+          city: 'Lagos',
+          zoneType: 'Core Metro',
+          status: 'active',
+          surgeMultiplier: 1.0,
+          baseFareKobo: 120000,
+          operatingHours: '06:00 - 22:00 WAT',
+          center: { lat: 6.6018, lng: 3.3515 },
+          radiusKm: 7,
+          activeRidersCount: 4,
+          totalRidersCount: 5,
+          ordersCount: 6,
+        },
+      ],
+      finance: {
+        transactions: [
+          {
+            id: 'tx-1',
+            reference: 'PSK-1001',
+            type: 'order_payment',
+            amountKobo: 250000,
+            status: 'success',
+            userId: 'cust-1',
+            userName: 'Tunde Bakare',
+            userRole: 'customer',
+            orderId: 'ord-1',
+            createdAt: '2026-12-16T09:05:00.000Z',
+          },
+        ],
+        payouts: [],
+        refunds: [],
+      },
+      pricing: {
+        defaultBaseFareKobo: 120000,
+        perKmRateKobo: 15000,
+        commissionPercent: 20,
+        maxActiveOrdersPerRider: 3,
+        weightSurcharges: [],
+        promotions: [],
+      },
+      disputes: [
+        {
+          id: 'dsp-1',
+          orderId: 'ord-1',
+          trackingCode: 'LGS-555555',
+          orderStatus: 'in_transit',
+          customerName: 'Tunde Bakare',
+          riderName: 'Chinedu Express',
+          topic: 'Delay inquiry',
+          details: 'Traffic on Third Mainland Bridge',
+          status: 'open',
+          kind: 'dispute',
+          createdAt: '2026-12-16T09:30:00.000Z',
+        },
+      ],
+      staff: [
+        {
+          id: 'adm-1',
+          fullName: 'Adaeze Admin',
+          email: 'admin@bayniks.com',
+          phone: '+2348000000001',
+          role: 'admin',
+          isVerified: true,
+          createdAt: '2026-10-01T00:00:00.000Z',
+        },
+      ],
+      settings: {
+        general: {
+          platformName: 'BAYNIKS Logistics',
+          supportEmail: 'support@bayniks.com',
+          supportPhone: '+234 800 229 6457',
+          timezone: 'Africa/Lagos (WAT)',
+        },
+        business: {
+          legalEntityName: 'BAYNIKS Logistics Ltd',
+          currency: 'NGN (₦)',
+          payoutCadence: 'Daily @ 18:00 WAT',
+        },
+        operations: {
+          autoAssignEnabled: true,
+          maxDispatchRadiusKm: 8,
+          requireDeliveryPin: true,
+          requirePodPhoto: true,
+        },
+        notifications: {
+          sosAlertsEnabled: true,
+          kycAlertsEnabled: true,
+          disputeAlertsEnabled: true,
+          emailDigestEnabled: true,
+        },
+        security: {
+          minPasswordLength: 8,
+          require2FAForAdmins: false,
+          sessionTimeoutMinutes: 120,
+        },
+      },
+      integrations: [
+        {
+          id: 'paystack',
+          name: 'Paystack',
+          category: 'Payments',
+          configured: true,
+          details: 'Live webhook configured',
+        },
+      ],
+    });
+
+    it('renders Overview by default, joins admin:fleet Socket.io room, handles live tracking + SOS, and navigates all 11 modules', async () => {
+      window.location.hash = '';
       localStorage.setItem('auth_token', 'admin-jwt-123');
+      localStorage.setItem(
+        'bayniks_user',
+        JSON.stringify({ id: 'adm-1', role: 'admin', fullName: 'Adaeze Admin' })
+      );
+
       global.fetch = vi.fn().mockImplementation((url: string) => {
-        if (url.includes('/api/v1/admin/fleet/live')) {
+        if (url.includes('/api/v1/admin/dashboard/snapshot')) {
           return Promise.resolve({
             ok: true,
-            json: () =>
-              Promise.resolve({
-                onlineCount: 8,
-                busyCount: 3,
-                mockLocationFlaggedCount: 1,
-                pendingKycCount: 2,
-                bikes: mockBikes,
-              }),
+            json: () => Promise.resolve({ success: true, data: buildMockSnapshot() }),
           });
         }
-        if (url.includes('/api/v1/admin/kyc/pending')) {
-          return Promise.resolve({
-            ok: true,
-            json: () => Promise.resolve({ pendingCount: 0, riders: [] }),
-          });
-        }
-        return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ success: true }) });
       });
 
       render(<AdminCommandCenterPage />);
 
-      // Verify top brand & title
-      expect(screen.getByText(/Command Center/i)).toBeInTheDocument();
-      expect(screen.getByText(/Redis 5s Telemetry Engine/i)).toBeInTheDocument();
-
-      // Verify metrics
+      // Overview is the default route
       await waitFor(() => {
-        expect(screen.getByText('Online Couriers')).toBeInTheDocument();
-        expect(screen.getByText('In-Transit Couriers')).toBeInTheDocument();
-        expect(screen.getByText('Mock GPS Spoof Flags')).toBeInTheDocument();
+        expect(screen.getByTestId('admin-overview-section')).toBeInTheDocument();
+        expect(screen.getByText('Active Deliveries')).toBeInTheDocument();
+        expect(screen.getByText('Gross Delivery Revenue')).toBeInTheDocument();
       });
 
       // Emit Socket.io connect -> joins admin:fleet
@@ -347,7 +546,7 @@ describe('Stage 18: Super-Admin & Fleet Owner Command Center UI', () => {
         room: 'admin:fleet',
       });
 
-      // Simulate real-time tracking:update + rider:emergency_sos + admin:order_reassigned
+      // Simulate real-time tracking:update + rider:emergency_sos
       act(() => {
         adminSocketHandlers['tracking:update']?.forEach((cb) =>
           cb({
@@ -356,7 +555,6 @@ describe('Stage 18: Super-Admin & Fleet Owner Command Center UI', () => {
             lng: 3.3502,
             bearing: 45,
             speed: 33,
-            trackingCode: 'LGS-555555',
           })
         );
         adminSocketHandlers['rider:emergency_sos']?.forEach((cb) =>
@@ -379,18 +577,50 @@ describe('Stage 18: Super-Admin & Fleet Owner Command Center UI', () => {
         ).toBe('3.3502,6.6001');
       });
 
-      // Switch to KYC tab
-      const kycTab = screen.getByText(/Rider KYC Queue/i);
-      fireEvent.click(kycTab);
+      // Test Notifications Bell & Profile Popover
+      fireEvent.click(screen.getByTestId('admin-notifications-btn'));
+      expect(screen.getByTestId('admin-notifications-popover')).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('admin-profile-menu-btn'));
+      expect(screen.getByTestId('admin-profile-dropdown')).toBeInTheDocument();
+
+      // Navigate across sidebar modules including Riders KYC & Settings Integrations
+      fireEvent.click(screen.getByTestId('admin-nav-deliveries'));
+      expect(screen.getByTestId('admin-deliveries-section')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByTestId('admin-nav-riders'));
+      expect(screen.getByTestId('admin-riders-section')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: /Pending Verification \(/i }));
       expect(screen.getByText(/Verification queue clean/i)).toBeInTheDocument();
 
-      // Switch to Active Interventions tab
-      const ordersTab = screen.getByText(/Active Interventions/i);
-      fireEvent.click(ordersTab);
-      expect(screen.getByText(/Active Order Intervention & Breakdown Command/i)).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('admin-nav-customers'));
+      expect(screen.getByTestId('admin-customers-section')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByTestId('admin-nav-service-areas'));
+      expect(screen.getByTestId('admin-service-areas-section')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByTestId('admin-nav-finance'));
+      expect(screen.getByTestId('admin-finance-section')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByTestId('admin-nav-pricing'));
+      expect(screen.getByTestId('admin-pricing-section')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByTestId('admin-nav-analytics'));
+      expect(screen.getByTestId('admin-analytics-section')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByTestId('admin-nav-support'));
+      expect(screen.getByTestId('admin-support-section')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByTestId('admin-nav-staff'));
+      expect(screen.getByTestId('admin-staff-section')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByTestId('admin-nav-settings'));
+      expect(screen.getByTestId('admin-settings-section')).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('settings-card-integrations'));
+      expect(screen.getByText('Paystack')).toBeInTheDocument();
     });
 
     it('surfaces explicit retry alert banner instead of hiding 500 API errors', async () => {
+      window.location.hash = '';
       localStorage.setItem('auth_token', 'mock-admin-jwt');
       localStorage.setItem('bayniks_user', JSON.stringify({ id: 'adm-1', role: 'admin', fullName: 'Admin' }));
 
@@ -404,7 +634,7 @@ describe('Stage 18: Super-Admin & Fleet Owner Command Center UI', () => {
 
       await waitFor(() => {
         expect(screen.getByTestId('admin-api-error-banner')).toBeInTheDocument();
-        expect(screen.getByText(/HTTP 500/i)).toBeInTheDocument();
+        expect(screen.getByText(/Internal Server Error/i)).toBeInTheDocument();
         expect(screen.getByRole('button', { name: /Retry Connection/i })).toBeInTheDocument();
       });
     });
