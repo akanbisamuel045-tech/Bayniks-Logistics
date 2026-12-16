@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { StyleSpecification } from 'maplibre-gl';
+import { APIProvider, Map as GoogleMap, useMap } from '@vis.gl/react-google-maps';
 import { Crosshair, MapPin, Layers, Map as MapIcon, Globe, Moon, Compass, Check } from 'lucide-react';
 import { LatLng } from '@logistics/shared-types';
 import {
@@ -258,6 +259,78 @@ function createCustomerBeaconElement(): HTMLDivElement {
   return el;
 }
 
+const GOOGLE_LIGHT_STYLE: Array<Record<string, unknown>> = [
+  { elementType: 'geometry', stylers: [{ color: '#f4f4f5' }] },
+  { elementType: 'labels.icon', stylers: [{ visibility: 'off' }] },
+  { elementType: 'labels.text.fill', stylers: [{ color: '#52525b' }] },
+  { elementType: 'labels.text.stroke', stylers: [{ color: '#ffffff' }] },
+  { featureType: 'poi.park', elementType: 'geometry', stylers: [{ color: '#e4e4e7' }] },
+  { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#ffffff' }] },
+  { featureType: 'road.highway', elementType: 'geometry', stylers: [{ color: '#e4e4e7' }] },
+  { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#d4d4d8' }] },
+];
+
+const GOOGLE_DARK_STYLE: Array<Record<string, unknown>> = [
+  { elementType: 'geometry', stylers: [{ color: '#18181b' }] },
+  { elementType: 'labels.text.fill', stylers: [{ color: '#a1a1aa' }] },
+  { elementType: 'labels.text.stroke', stylers: [{ color: '#18181b' }] },
+  { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#27272a' }] },
+  { featureType: 'road.highway', elementType: 'geometry', stylers: [{ color: '#3f3f46' }] },
+  { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#09090b' }] },
+];
+
+const GoogleCustomerMapOverlay: React.FC<{
+  userCoords: LatLng;
+  isAdjustingPin: boolean;
+  googleMapRef: React.MutableRefObject<google.maps.Map | null>;
+  onPinDragIdle: (coords: LatLng) => void;
+}> = ({ userCoords, isAdjustingPin, googleMapRef, onPinDragIdle }) => {
+  const map = useMap();
+
+  useEffect(() => {
+    googleMapRef.current = map;
+    return () => {
+      if (googleMapRef.current === map) {
+        googleMapRef.current = null;
+      }
+    };
+  }, [map, googleMapRef]);
+
+  useEffect(() => {
+    if (!map || typeof google === 'undefined' || !google.maps || isAdjustingPin) return;
+    const marker = new google.maps.Marker({
+      map,
+      position: userCoords,
+      title: 'Pickup Location',
+      icon: {
+        path: google.maps.SymbolPath.CIRCLE,
+        scale: 9,
+        fillColor: '#FF5722',
+        fillOpacity: 1,
+        strokeColor: '#FFFFFF',
+        strokeWeight: 3,
+      },
+    });
+    return () => {
+      marker.setMap(null);
+    };
+  }, [map, userCoords.lat, userCoords.lng, isAdjustingPin]);
+
+  useEffect(() => {
+    if (!map || !isAdjustingPin || typeof google === 'undefined' || !google.maps) return;
+    const listener = map.addListener('idle', () => {
+      const c = map.getCenter();
+      if (!c) return;
+      onPinDragIdle({ lat: c.lat(), lng: c.lng() });
+    });
+    return () => {
+      listener.remove();
+    };
+  }, [map, isAdjustingPin, onPinDragIdle]);
+
+  return null;
+};
+
 export function MobileCustomerMap({
   center = DEFAULT_IKEJA_CENTER,
   onLocationChange,
@@ -272,6 +345,7 @@ export function MobileCustomerMap({
 }: MobileCustomerMapProps) {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
+  const googleMapRef = useRef<google.maps.Map | null>(null);
   const markerRef = useRef<maplibregl.Marker | null>(null);
   const isAdjustingPinRef = useRef<boolean>(isAdjustingPin);
   const hasSavedPinRef = useRef<boolean>(false);
@@ -283,7 +357,24 @@ export function MobileCustomerMap({
   const [coarseLocationNotice, setCoarseLocationNotice] = useState<string | null>(null);
   const [isLocating, setIsLocating] = useState(false);
   const [webglSupported, setWebglSupported] = useState<boolean>(false);
+  const [clientMounted, setClientMounted] = useState<boolean>(false);
+  const [googleAuthFailed, setGoogleAuthFailed] = useState<boolean>(false);
   const [mapStyle, setMapStyle] = useState<CustomerMapStyleId>(initialMapStyle);
+
+  const googleMapsApiKey = (process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || '').trim();
+  const useGoogleEngine = clientMounted && Boolean(googleMapsApiKey) && !googleAuthFailed;
+
+  const panActiveMap = (coords: LatLng, zoomLevel = 15.4) => {
+    if (googleMapRef.current) {
+      googleMapRef.current.panTo(coords);
+      googleMapRef.current.setZoom(Math.round(zoomLevel));
+    }
+    mapRef.current?.flyTo({
+      center: [coords.lng, coords.lat],
+      zoom: zoomLevel,
+      duration: 500,
+    });
+  };
   const [isSwitcherOpen, setIsSwitcherOpen] = useState(false);
   const activeStyleRef = useRef<CustomerMapStyleId>(initialMapStyle);
   const onLocationChangeRef = useRef(onLocationChange);
@@ -349,9 +440,15 @@ export function MobileCustomerMap({
     onResolvedPinChangeRef.current?.(resolved);
   };
 
-  // Detect WebGL, saved map preference, and saved user pickup pin after mount (keeps SSR markup deterministic)
+  // Detect WebGL, Google Maps readiness, saved map preference, and saved user pickup pin after mount (keeps SSR markup deterministic)
   useEffect(() => {
+    setClientMounted(true);
     setWebglSupported(hasWebGLSupport());
+    const prevAuthFailure = (window as any).gm_authFailure;
+    (window as any).gm_authFailure = () => {
+      setGoogleAuthFailed(true);
+      if (typeof prevAuthFailure === 'function') prevAuthFailure();
+    };
     try {
       const savedStyle = window.localStorage?.getItem(MAP_STYLE_STORAGE_KEY) as CustomerMapStyleId | null;
       if (savedStyle && ['street', 'satellite', 'dark', 'osm'].includes(savedStyle)) {
@@ -408,9 +505,9 @@ export function MobileCustomerMap({
     );
   }, []);
 
-  // Initialize MapLibre vector map when WebGL is available
+  // Initialize MapLibre vector map fallback when WebGL is available and Google Maps is inactive
   useEffect(() => {
-    if (!webglSupported || !mapContainerRef.current) return;
+    if (useGoogleEngine || !webglSupported || !mapContainerRef.current) return;
 
     maplibregl.setWorkerUrl('/maplibre-gl-worker.mjs');
 
@@ -487,10 +584,13 @@ export function MobileCustomerMap({
     };
     // Run once for lifecycle cleanup; subsequent coord changes animate smoothly via flyTo below
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [webglSupported]);
+  }, [webglSupported, useGoogleEngine]);
 
   // Keep marker synced when userCoords updates
   useEffect(() => {
+    if (googleMapRef.current) {
+      googleMapRef.current.panTo(userCoords);
+    }
     if (markerRef.current) {
       markerRef.current.setLngLat([userCoords.lng, userCoords.lat]);
     }
@@ -517,11 +617,7 @@ export function MobileCustomerMap({
             `Approximate browser location (~${approxKm} km off). Search your exact pickup or adjust pin.`
           );
           if (hasSavedPinRef.current) {
-            mapRef.current?.flyTo({
-              center: [userCoords.lng, userCoords.lat],
-              zoom: 15.6,
-              duration: 500,
-            });
+            panActiveMap(userCoords, 15.6);
             setIsLocating(false);
             return;
           }
@@ -535,11 +631,7 @@ export function MobileCustomerMap({
           ? userCoords
           : DEFAULT_LAGOS_COORDS;
         void applyExactPinpoint(raw, true);
-        mapRef.current?.flyTo({
-          center: [safeTarget.lng, safeTarget.lat],
-          zoom: 15.6,
-          duration: 500,
-        });
+        panActiveMap(safeTarget, 15.6);
         setIsLocating(false);
       };
 
@@ -570,11 +662,7 @@ export function MobileCustomerMap({
               if (bestPos) {
                 finishFix(bestPos);
               } else {
-                mapRef.current?.flyTo({
-                  center: [userCoords.lng, userCoords.lat],
-                  zoom: 15.4,
-                  duration: 500,
-                });
+                panActiveMap(userCoords, 15.4);
                 setIsLocating(false);
               }
             }
@@ -595,22 +683,14 @@ export function MobileCustomerMap({
         navigator.geolocation.getCurrentPosition(
           finishFix,
           () => {
-            mapRef.current?.flyTo({
-              center: [userCoords.lng, userCoords.lat],
-              zoom: 15.4,
-              duration: 500,
-            });
+            panActiveMap(userCoords, 15.4);
             setIsLocating(false);
           },
           { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
         );
       }
     } else {
-      mapRef.current?.flyTo({
-        center: [userCoords.lng, userCoords.lat],
-        zoom: 15.4,
-        duration: 500,
-      });
+      panActiveMap(userCoords, 15.4);
       setIsLocating(false);
     }
   };
@@ -692,9 +772,41 @@ export function MobileCustomerMap({
   return (
     <div
       data-map-style={mapStyle}
+      data-map-engine={useGoogleEngine ? 'google' : 'maplibre'}
       className={`relative w-full h-full bg-[#F3F4F6] overflow-hidden select-none ${className}`}
     >
-      {webglSupported ? (
+      {useGoogleEngine ? (
+        <div data-testid="mobile-google-map-canvas" className="w-full h-full">
+          <APIProvider apiKey={googleMapsApiKey} onError={() => setGoogleAuthFailed(true)}>
+            <GoogleMap
+              defaultCenter={userCoords}
+              defaultZoom={15}
+              gestureHandling="greedy"
+              disableDefaultUI={true}
+              mapTypeId={mapStyle === 'satellite' ? 'hybrid' : 'roadmap'}
+              styles={
+                mapStyle === 'satellite' || mapStyle === 'osm'
+                  ? undefined
+                  : mapStyle === 'dark'
+                  ? (GOOGLE_DARK_STYLE as any)
+                  : (GOOGLE_LIGHT_STYLE as any)
+              }
+              className="w-full h-full"
+            >
+              <GoogleCustomerMapOverlay
+                userCoords={userCoords}
+                isAdjustingPin={isAdjustingPin}
+                googleMapRef={googleMapRef}
+                onPinDragIdle={(coords) => {
+                  if (isWithinNigeriaBounds(coords)) {
+                    void applyExactPinpoint(coords, false);
+                  }
+                }}
+              />
+            </GoogleMap>
+          </APIProvider>
+        </div>
+      ) : webglSupported ? (
         <div
           ref={mapContainerRef}
           data-testid="mobile-live-map-canvas"

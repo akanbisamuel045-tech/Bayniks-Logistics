@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { StyleSpecification } from 'maplibre-gl';
+import { APIProvider, Map as GoogleMap, useMap } from '@vis.gl/react-google-maps';
 import { Crosshair } from 'lucide-react';
 import {
   LatLng,
@@ -203,6 +204,171 @@ function isNearlyStraightPolyline(points: LatLng[]): boolean {
   return maxDev < 0.00015;
 }
 
+const TRACKING_GOOGLE_LIGHT_STYLE: Array<Record<string, unknown>> = [
+  { elementType: 'geometry', stylers: [{ color: '#f4f4f5' }] },
+  { elementType: 'labels.icon', stylers: [{ visibility: 'off' }] },
+  { elementType: 'labels.text.fill', stylers: [{ color: '#52525b' }] },
+  { elementType: 'labels.text.stroke', stylers: [{ color: '#ffffff' }] },
+  { featureType: 'poi.park', elementType: 'geometry', stylers: [{ color: '#e4e4e7' }] },
+  { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#ffffff' }] },
+  { featureType: 'road.highway', elementType: 'geometry', stylers: [{ color: '#e4e4e7' }] },
+  { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#d4d4d8' }] },
+];
+
+const GoogleTrackingOverlays: React.FC<{
+  pickupLocation: LatLng;
+  stops: LiveTrackingMapProps['stops'];
+  routePoints: LatLng[];
+  nearbyBikes: NearbyBikeItem[];
+  riderTelemetry?: LiveTelemetryPoint | null;
+  followRider: boolean;
+  googleMapRef: React.MutableRefObject<google.maps.Map | null>;
+}> = ({
+  pickupLocation,
+  stops,
+  routePoints,
+  nearbyBikes,
+  riderTelemetry,
+  followRider,
+  googleMapRef,
+}) => {
+  const map = useMap();
+
+  useEffect(() => {
+    googleMapRef.current = map;
+    return () => {
+      if (googleMapRef.current === map) {
+        googleMapRef.current = null;
+      }
+    };
+  }, [map, googleMapRef]);
+
+  useEffect(() => {
+    if (!map || typeof google === 'undefined' || !google.maps) return;
+    const markers: google.maps.Marker[] = [];
+
+    const radiusCircle = new google.maps.Circle({
+      map,
+      center: pickupLocation,
+      radius: 5000,
+      fillColor: '#FF5722',
+      fillOpacity: 0.06,
+      strokeColor: '#FF5722',
+      strokeWeight: 1.5,
+      strokeOpacity: 0.5,
+    });
+
+    markers.push(
+      new google.maps.Marker({
+        map,
+        position: pickupLocation,
+        title: 'Pickup',
+        icon: {
+          path: google.maps.SymbolPath.CIRCLE,
+          scale: 8,
+          fillColor: '#18181B',
+          fillOpacity: 1,
+          strokeColor: '#FFFFFF',
+          strokeWeight: 2.5,
+        },
+      })
+    );
+
+    const activeStop = stops.find((s) => s.status !== 'delivered') || stops[stops.length - 1];
+    if (activeStop) {
+      markers.push(
+        new google.maps.Marker({
+          map,
+          position: activeStop.dropoffLocation,
+          title: 'Dropoff',
+          icon: {
+            path: google.maps.SymbolPath.CIRCLE,
+            scale: 8,
+            fillColor: '#FF5722',
+            fillOpacity: 1,
+            strokeColor: '#FFFFFF',
+            strokeWeight: 2.5,
+          },
+        })
+      );
+    }
+
+    nearbyBikes.forEach((bike) => {
+      markers.push(
+        new google.maps.Marker({
+          map,
+          position: { lat: bike.lat, lng: bike.lng },
+          title: 'Nearby Courier',
+          icon: {
+            path: google.maps.SymbolPath.CIRCLE,
+            scale: 6,
+            fillColor: '#18181B',
+            fillOpacity: 0.9,
+            strokeColor: '#FF5722',
+            strokeWeight: 2,
+          },
+        })
+      );
+    });
+
+    let riderMarker: google.maps.Marker | null = null;
+    if (riderTelemetry) {
+      riderMarker = new google.maps.Marker({
+        map,
+        position: { lat: riderTelemetry.lat, lng: riderTelemetry.lng },
+        title: 'Assigned Courier',
+        icon: {
+          path: google.maps.SymbolPath.CIRCLE,
+          scale: 9,
+          fillColor: '#18181B',
+          fillOpacity: 1,
+          strokeColor: '#FF5722',
+          strokeWeight: 3,
+        },
+      });
+    }
+
+    let casingLine: google.maps.Polyline | null = null;
+    let routeLine: google.maps.Polyline | null = null;
+    if (routePoints.length >= 2) {
+      casingLine = new google.maps.Polyline({
+        map,
+        path: routePoints,
+        strokeColor: '#18181B',
+        strokeWeight: 7,
+        strokeOpacity: 0.9,
+      });
+      routeLine = new google.maps.Polyline({
+        map,
+        path: routePoints,
+        strokeColor: '#FF5722',
+        strokeWeight: 3.5,
+        strokeOpacity: 1,
+      });
+    }
+
+    if (followRider && riderTelemetry) {
+      map.panTo({ lat: riderTelemetry.lat, lng: riderTelemetry.lng });
+      map.setZoom(15);
+    } else if (routePoints.length >= 2) {
+      const bounds = new google.maps.LatLngBounds();
+      routePoints.forEach((pt) => bounds.extend(pt));
+      if (riderTelemetry) bounds.extend({ lat: riderTelemetry.lat, lng: riderTelemetry.lng });
+      map.fitBounds(bounds, 56);
+    }
+
+    return () => {
+      radiusCircle.setMap(null);
+      markers.forEach((m) => m.setMap(null));
+      riderMarker?.setMap(null);
+      casingLine?.setMap(null);
+      routeLine?.setMap(null);
+    };
+  }, [map, pickupLocation, stops, routePoints, nearbyBikes, riderTelemetry, followRider]);
+
+  return null;
+};
+
 export function LiveTrackingMap({
   pickup,
   stops,
@@ -216,6 +382,7 @@ export function LiveTrackingMap({
 }: LiveTrackingMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
+  const googleMapRef = useRef<google.maps.Map | null>(null);
   const pickupMarkerRef = useRef<maplibregl.Marker | null>(null);
   const dropoffMarkerRef = useRef<maplibregl.Marker | null>(null);
   const riderMarkerRef = useRef<maplibregl.Marker | null>(null);
@@ -225,6 +392,20 @@ export function LiveTrackingMap({
   const [followRider, setFollowRider] = useState(false);
   const [roadRouteCoords, setRoadRouteCoords] = useState<LatLng[]>([]);
   const [webGlAvailable] = useState<boolean>(() => hasWebGLSupport());
+  const [clientMounted, setClientMounted] = useState(false);
+  const [googleAuthFailed, setGoogleAuthFailed] = useState(false);
+
+  const googleMapsApiKey = (process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || '').trim();
+  const useGoogleEngine = clientMounted && Boolean(googleMapsApiKey) && !googleAuthFailed;
+
+  useEffect(() => {
+    setClientMounted(true);
+    const prevAuthFailure = (window as any).gm_authFailure;
+    (window as any).gm_authFailure = () => {
+      setGoogleAuthFailed(true);
+      if (typeof prevAuthFailure === 'function') prevAuthFailure();
+    };
+  }, []);
 
   // 1. Decode backend polyline if rich & road-following, else fall back to pickup -> stops
   const baseRoutePoints = useMemo(() => {
@@ -317,9 +498,9 @@ export function LiveTrackingMap({
     animStartRef.current = performance.now();
   }, [riderTelemetry?.lat, riderTelemetry?.lng, riderTelemetry?.bearing]);
 
-  // 4. Initialize real MapLibre GL JS street map
+  // 4. Initialize real MapLibre GL JS street map fallback when Google Maps is inactive
   useEffect(() => {
-    if (!webGlAvailable || !containerRef.current || mapRef.current) return;
+    if (useGoogleEngine || !webGlAvailable || !containerRef.current || mapRef.current) return;
 
     maplibregl.setWorkerUrl('/maplibre-gl-worker.mjs');
 
@@ -444,7 +625,7 @@ export function LiveTrackingMap({
       mapRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [webGlAvailable]);
+  }, [webGlAvailable, useGoogleEngine]);
 
   // Helper to fit route + pickup + stops cleanly in view
   const fitMapToBounds = (mapInstance?: maplibregl.Map | null) => {
@@ -605,9 +786,33 @@ export function LiveTrackingMap({
   return (
     <div
       data-testid="live-tracking-map"
+      data-map-engine={useGoogleEngine ? 'google' : 'maplibre'}
       className={`relative w-full h-full bg-[#EEF2F5] overflow-hidden select-none ${className}`}
     >
-      {webGlAvailable ? (
+      {useGoogleEngine ? (
+        <div data-testid="live-tracking-google-canvas" className="w-full h-full">
+          <APIProvider apiKey={googleMapsApiKey} onError={() => setGoogleAuthFailed(true)}>
+            <GoogleMap
+              defaultCenter={pickup.location}
+              defaultZoom={13}
+              gestureHandling="greedy"
+              disableDefaultUI={true}
+              styles={TRACKING_GOOGLE_LIGHT_STYLE as any}
+              className="w-full h-full"
+            >
+              <GoogleTrackingOverlays
+                pickupLocation={pickup.location}
+                stops={stops}
+                routePoints={activeRoutePoints}
+                nearbyBikes={nearbyBikes}
+                riderTelemetry={riderTelemetry}
+                followRider={followRider}
+                googleMapRef={googleMapRef}
+              />
+            </GoogleMap>
+          </APIProvider>
+        </div>
+      ) : webGlAvailable ? (
         <div ref={containerRef} className="w-full h-full" />
       ) : (
         <div
@@ -643,13 +848,20 @@ export function LiveTrackingMap({
           if (riderTelemetry) {
             const nextFollow = !followRider;
             setFollowRider(nextFollow);
-            if (!nextFollow) fitMapToBounds();
-            else if (mapRef.current) {
-              mapRef.current.flyTo({
-                center: [riderTelemetry.lng, riderTelemetry.lat],
-                zoom: 15,
-                duration: 500,
-              });
+            if (!nextFollow) {
+              fitMapToBounds();
+            } else {
+              if (googleMapRef.current) {
+                googleMapRef.current.panTo({ lat: riderTelemetry.lat, lng: riderTelemetry.lng });
+                googleMapRef.current.setZoom(15);
+              }
+              if (mapRef.current) {
+                mapRef.current.flyTo({
+                  center: [riderTelemetry.lng, riderTelemetry.lat],
+                  zoom: 15,
+                  duration: 500,
+                });
+              }
             }
           } else {
             fitMapToBounds();
