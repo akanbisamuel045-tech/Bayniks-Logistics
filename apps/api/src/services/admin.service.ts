@@ -498,13 +498,11 @@ export class AdminService {
       allDeliveredCounts,
     ] = await Promise.all([
       Order.find(orderFilter)
-        .populate('senderId', 'fullName phone email')
-        .populate('riderId', 'fullName phone email')
         .sort({ createdAt: -1 })
         .limit(250)
         .lean(),
       this.getPendingKycQueue(),
-      User.find({ role: 'customer' }).sort({ createdAt: -1 }).limit(200).lean(),
+      User.find({ role: { $in: ['customer', 'vendor'] } }).sort({ createdAt: -1 }).limit(300).lean(),
       User.find({ role: { $in: ['admin', 'fleet_owner'] } }).sort({ createdAt: -1 }).limit(100).lean(),
       Wallet.find({}).lean(),
       WalletTransaction.find(
@@ -537,13 +535,41 @@ export class AdminService {
     const deliveredCountByRider = new Map<string, number>();
     allDeliveredCounts.forEach((d: any) => deliveredCountByRider.set(String(d._id), Number(d.count || 0)));
 
+    const orderUserIds = Array.from(
+      new Set(
+        orders
+          .flatMap((o: any) => [o.senderId, o.riderId])
+          .filter(Boolean)
+          .map((id: any) => String(id))
+      )
+    );
+    const referencedUsers =
+      orderUserIds.length > 0
+        ? await User.find({ _id: { $in: orderUserIds } })
+            .select('fullName phone email role isVerified savedAddresses createdAt')
+            .lean()
+        : [];
+    const userById = new Map<string, any>();
+    referencedUsers.forEach((u: any) => userById.set(String(u._id), u));
+    customerUsers.forEach((u: any) => userById.set(String(u._id), u));
+    staffUsers.forEach((u: any) => userById.set(String(u._id), u));
+
     const activeStatuses = new Set(['searching_rider', 'rider_assigned', 'arrived_pickup', 'in_transit', 'arrived_dropoff']);
 
     const mappedDeliveries = orders.map((o: any) => {
-      const sender = (o.senderId as any) || {};
-      const rider = (o.riderId as any) || null;
-      const riderProfile = rider?._id ? profileByUserId.get(String(rider._id)) : null;
+      const rawSenderId = o.senderId ? String(o.senderId) : '';
+      const rawRiderId = o.riderId ? String(o.riderId) : null;
+      const sender = (rawSenderId ? userById.get(rawSenderId) : null) || {};
+      const rider = rawRiderId ? userById.get(rawRiderId) || null : null;
+      const riderProfile = rawRiderId ? profileByUserId.get(rawRiderId) : null;
       const firstStop = Array.isArray(o.stops) && o.stops.length > 0 ? o.stops[0] : null;
+      const resolvedRiderName = rider?.fullName
+        ? rider.fullName
+        : riderProfile?.plateNumber
+          ? `Former Courier (${riderProfile.plateNumber})`
+          : rawRiderId
+            ? `Archived Courier (#${rawRiderId.slice(-4).toUpperCase()})`
+            : null;
       return {
         id: String(o._id),
         trackingCode: o.trackingCode,
@@ -555,11 +581,11 @@ export class AdminService {
         totalFareKobo: Number(o.totalFareKobo || 0),
         platformCommissionKobo: Number(o.platformCommissionKobo || 0),
         riderEarningKobo: Number(o.riderEarningKobo || 0),
-        customerId: sender._id ? String(sender._id) : '',
+        customerId: rawSenderId,
         customerName: sender.fullName || o.pickup?.contactName || 'Customer',
         customerPhone: sender.phone || o.pickup?.contactPhone || '',
-        riderId: rider?._id ? String(rider._id) : null,
-        riderName: rider?.fullName || null,
+        riderId: rawRiderId,
+        riderName: resolvedRiderName,
         riderPhone: rider?.phone || null,
         riderPlate: riderProfile?.plateNumber || null,
         pickupAddress: o.pickup?.address || '',
@@ -690,7 +716,17 @@ export class AdminService {
       ordersByCustomer.set(d.customerId, arr);
     });
 
-    const customersList = customerUsers.map((u: any) => {
+    const combinedCustomersMap = new Map<string, any>();
+    customerUsers.forEach((u: any) => combinedCustomersMap.set(String(u._id), u));
+    mappedDeliveries.forEach((d) => {
+      if (!d.customerId || combinedCustomersMap.has(d.customerId)) return;
+      const referenced = userById.get(d.customerId);
+      if (referenced && referenced.role !== 'admin' && referenced.role !== 'fleet_owner') {
+        combinedCustomersMap.set(d.customerId, referenced);
+      }
+    });
+
+    const customersList = Array.from(combinedCustomersMap.values()).map((u: any) => {
       const uid = String(u._id);
       const wal = walletByUserId.get(uid);
       const userOrders = ordersByCustomer.get(uid) || [];
@@ -702,6 +738,7 @@ export class AdminService {
         fullName: u.fullName || 'Customer',
         phone: u.phone || '',
         email: u.email || '',
+        role: u.role || 'customer',
         isVerified: Boolean(u.isVerified),
         walletBalanceKobo: Number(wal?.balanceKobo || 0),
         totalOrders: userOrders.length,

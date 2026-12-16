@@ -213,6 +213,11 @@ export function AdminOverviewSection({
                 onChange={(e) => onChangeCustomRange(customFrom, e.target.value)}
                 className="h-9 px-2.5 rounded-lg border border-[#E5EAE6] bg-white text-xs text-[#202822]"
               />
+              {(!customFrom || !customTo) && (
+                <span className="text-[11px] font-medium text-[#B87A14] whitespace-nowrap">
+                  Select both dates
+                </span>
+              )}
             </div>
           )}
 
@@ -324,13 +329,19 @@ export function AdminOverviewSection({
                   <p className="font-semibold text-[#202822]">Pending Rider Verifications</p>
                   <p className="text-[#69756D]">{summary.pendingKycCount} awaiting KYC review</p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('riders')}
-                  className="px-2.5 py-1.5 rounded-md bg-white border border-[#E5EAE6] hover:border-[#C64B16] font-semibold text-[#C64B16] cursor-pointer shrink-0"
-                >
-                  Review Rider
-                </button>
+                {summary.pendingKycCount > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('riders')}
+                    className="px-2.5 py-1.5 rounded-md bg-white border border-[#E5EAE6] hover:border-[#C64B16] font-semibold text-[#C64B16] cursor-pointer shrink-0"
+                  >
+                    Review Rider
+                  </button>
+                ) : (
+                  <span className="px-2.5 py-1 rounded-md bg-[#EAF7F1] text-[#269B68] font-semibold shrink-0">
+                    All Clear
+                  </span>
+                )}
               </div>
 
               <div className="p-3 rounded-lg border border-[#E5EAE6] bg-[#F8FAF8] flex items-center justify-between gap-2">
@@ -338,13 +349,19 @@ export function AdminOverviewSection({
                   <p className="font-semibold text-[#202822]">Unassigned Deliveries</p>
                   <p className="text-[#69756D]">{summary.unassignedDeliveries} searching for rider</p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('deliveries')}
-                  className="px-2.5 py-1.5 rounded-md bg-white border border-[#E5EAE6] hover:border-[#C64B16] font-semibold text-[#202822] cursor-pointer shrink-0"
-                >
-                  View Queue
-                </button>
+                {summary.unassignedDeliveries > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('deliveries')}
+                    className="px-2.5 py-1.5 rounded-md bg-white border border-[#E5EAE6] hover:border-[#C64B16] font-semibold text-[#202822] cursor-pointer shrink-0"
+                  >
+                    View Queue
+                  </button>
+                ) : (
+                  <span className="px-2.5 py-1 rounded-md bg-[#EAF7F1] text-[#269B68] font-semibold shrink-0">
+                    All Clear
+                  </span>
+                )}
               </div>
 
               <div className="p-3 rounded-lg border border-[#E5EAE6] bg-[#F8FAF8] flex items-center justify-between gap-2">
@@ -352,13 +369,19 @@ export function AdminOverviewSection({
                   <p className="font-semibold text-[#202822]">Open Support &amp; Disputes</p>
                   <p className="text-[#69756D]">{summary.openDisputesCount} active cases</p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('support')}
-                  className="px-2.5 py-1.5 rounded-md bg-white border border-[#E5EAE6] hover:border-[#C64B16] font-semibold text-[#202822] cursor-pointer shrink-0"
-                >
-                  Resolve Issue
-                </button>
+                {summary.openDisputesCount > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('support')}
+                    className="px-2.5 py-1.5 rounded-md bg-white border border-[#E5EAE6] hover:border-[#C64B16] font-semibold text-[#202822] cursor-pointer shrink-0"
+                  >
+                    Resolve Issue
+                  </button>
+                ) : (
+                  <span className="px-2.5 py-1 rounded-md bg-[#EAF7F1] text-[#269B68] font-semibold shrink-0">
+                    All Clear
+                  </span>
+                )}
               </div>
 
               {summary.mockLocationFlaggedCount > 0 && (
@@ -413,7 +436,8 @@ export function AdminOverviewSection({
               </div>
             </div>
             <p className="text-[11px] text-[#69756D] pt-1 border-t border-[#E5EAE6]">
-              Dispatch Policy: Max {snapshot.pricing.maxActiveOrdersPerRider} active delivery per rider.
+              Dispatch Policy: Max {snapshot.pricing.maxActiveOrdersPerRider} active{' '}
+              {snapshot.pricing.maxActiveOrdersPerRider === 1 ? 'delivery' : 'deliveries'} per rider.
             </p>
           </div>
         </div>
@@ -695,6 +719,7 @@ export function AdminDeliveriesSection({
                 <th className="py-2.5 px-3 font-semibold">Customer</th>
                 <th className="py-2.5 px-3 font-semibold">Rider</th>
                 <th className="py-2.5 px-3 font-semibold">Status</th>
+                <th className="py-2.5 px-3 font-semibold">Payment</th>
                 <th className="py-2.5 px-3 font-semibold">Fare</th>
                 <th className="py-2.5 px-3 font-semibold">Created</th>
                 <th className="py-2.5 px-3 font-semibold text-right">Action</th>
@@ -703,7 +728,7 @@ export function AdminDeliveriesSection({
             <tbody className="divide-y divide-[#E5EAE6]">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-8 text-center text-[#69756D]">
+                  <td colSpan={9} className="py-8 text-center text-[#69756D]">
                     No deliveries found.
                   </td>
                 </tr>
@@ -723,6 +748,15 @@ export function AdminDeliveriesSection({
                         )}`}
                       >
                         {d.status.replace(/_/g, ' ')}
+                      </span>
+                    </td>
+                    <td className="py-3 px-3">
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border uppercase whitespace-nowrap ${statusBadgeStyle(
+                          d.paymentStatus
+                        )}`}
+                      >
+                        {d.paymentStatus}
                       </span>
                     </td>
                     <td className="py-3 px-3 font-semibold tabular-nums whitespace-nowrap">
@@ -1077,7 +1111,14 @@ export function AdminCustomersSection({
                 filtered.map((c) => (
                   <tr key={c.id} className="hover:bg-[#F8FAF8]">
                     <td className="py-3 px-3">
-                      <p className="font-semibold text-[#202822]">{c.fullName}</p>
+                      <div className="flex items-center gap-1.5">
+                        <p className="font-semibold text-[#202822]">{c.fullName}</p>
+                        {c.role === 'vendor' && (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase bg-[#FDF0EA] text-[#C64B16]">
+                            Vendor
+                          </span>
+                        )}
+                      </div>
                       <p className="text-[11px] text-[#69756D]">{c.phone}</p>
                     </td>
                     <td className="py-3 px-3">

@@ -67,6 +67,7 @@ export interface AdminCustomerItem {
   fullName: string;
   phone: string;
   email: string;
+  role?: string;
   isVerified: boolean;
   walletBalanceKobo: number;
   totalOrders: number;

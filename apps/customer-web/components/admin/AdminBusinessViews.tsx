@@ -1152,14 +1152,21 @@ export function AdminSettingsSection({
   onChangePanel: (
     p: 'overview' | 'general' | 'business' | 'operations' | 'notifications' | 'security' | 'integrations'
   ) => void;
-  onSaveSettings: (settings: AdminDashboardSnapshot['settings']) => Promise<void>;
+  onSaveSettings: (
+    settings: AdminDashboardSnapshot['settings'],
+    maxActiveOrdersPerRider?: number
+  ) => Promise<void>;
   isSaving: boolean;
 }) {
   const [draft, setDraft] = useState(snapshot.settings);
+  const [maxActiveOrdersDraft, setMaxActiveOrdersDraft] = useState(
+    snapshot.pricing.maxActiveOrdersPerRider || 3
+  );
 
   useEffect(() => {
     setDraft(snapshot.settings);
-  }, [snapshot.settings]);
+    setMaxActiveOrdersDraft(snapshot.pricing.maxActiveOrdersPerRider || 3);
+  }, [snapshot.settings, snapshot.pricing.maxActiveOrdersPerRider]);
 
   const cards = [
     { id: 'general' as const, title: 'General', desc: 'Platform name, support contacts & timezone', icon: Settings },
@@ -1172,7 +1179,10 @@ export function AdminSettingsSection({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    await onSaveSettings(draft);
+    await onSaveSettings(
+      draft,
+      Math.max(1, Math.min(10, Math.round(Number(maxActiveOrdersDraft) || 3)))
+    );
   };
 
   return (
@@ -1297,6 +1307,49 @@ export function AdminSettingsSection({
                   className="w-full h-10 px-3 rounded-lg border border-[#E5EAE6] text-xs"
                 />
               </div>
+              <div>
+                <label htmlFor="cfg-support-phone" className="block text-xs font-semibold text-[#202822] mb-1">
+                  Support Phone
+                </label>
+                <input
+                  id="cfg-support-phone"
+                  type="tel"
+                  value={draft.general.supportPhone}
+                  onChange={(e) =>
+                    setDraft({ ...draft, general: { ...draft.general, supportPhone: e.target.value } })
+                  }
+                  className="w-full h-10 px-3 rounded-lg border border-[#E5EAE6] text-xs"
+                />
+              </div>
+              <div>
+                <label htmlFor="cfg-timezone" className="block text-xs font-semibold text-[#202822] mb-1">
+                  Timezone
+                </label>
+                <select
+                  id="cfg-timezone"
+                  value={draft.general.timezone}
+                  onChange={(e) =>
+                    setDraft({ ...draft, general: { ...draft.general, timezone: e.target.value } })
+                  }
+                  className="w-full h-10 px-3 rounded-lg border border-[#E5EAE6] bg-white text-xs"
+                >
+                  {Array.from(
+                    new Set([
+                      draft.general.timezone,
+                      'Africa/Lagos (WAT)',
+                      'UTC',
+                      'Africa/Accra (GMT)',
+                      'Africa/Nairobi (EAT)',
+                    ])
+                  )
+                    .filter(Boolean)
+                    .map((tz) => (
+                      <option key={tz} value={tz}>
+                        {tz}
+                      </option>
+                    ))}
+                </select>
+              </div>
             </div>
           )}
 
@@ -1317,60 +1370,145 @@ export function AdminSettingsSection({
                 />
               </div>
               <div>
+                <label htmlFor="cfg-currency" className="block text-xs font-semibold text-[#202822] mb-1">
+                  Settlement Currency
+                </label>
+                <select
+                  id="cfg-currency"
+                  value={draft.business.currency}
+                  onChange={(e) =>
+                    setDraft({ ...draft, business: { ...draft.business, currency: e.target.value } })
+                  }
+                  className="w-full h-10 px-3 rounded-lg border border-[#E5EAE6] bg-white text-xs"
+                >
+                  {Array.from(new Set([draft.business.currency, 'NGN (₦)', 'USD ($)', 'GBP (£)']))
+                    .filter(Boolean)
+                    .map((curr) => (
+                      <option key={curr} value={curr}>
+                        {curr}
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <div className="md:col-span-2">
                 <label htmlFor="cfg-payout-cadence" className="block text-xs font-semibold text-[#202822] mb-1">
                   Payout Cadence
                 </label>
-                <input
+                <select
                   id="cfg-payout-cadence"
-                  type="text"
                   value={draft.business.payoutCadence}
                   onChange={(e) =>
                     setDraft({ ...draft, business: { ...draft.business, payoutCadence: e.target.value } })
                   }
-                  className="w-full h-10 px-3 rounded-lg border border-[#E5EAE6] text-xs"
-                />
+                  className="w-full h-10 px-3 rounded-lg border border-[#E5EAE6] bg-white text-xs"
+                >
+                  {Array.from(
+                    new Set([
+                      draft.business.payoutCadence,
+                      'Instant & Weekly Monday Settlement',
+                      'Daily @ 18:00 WAT',
+                      'Instant (Paystack Transfer)',
+                      'Weekly (Fridays)',
+                      'Manual Admin Approval',
+                    ])
+                  )
+                    .filter(Boolean)
+                    .map((cadence) => (
+                      <option key={cadence} value={cadence}>
+                        {cadence}
+                      </option>
+                    ))}
+                </select>
               </div>
             </div>
           )}
 
           {panel === 'operations' && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-              <div>
-                <label htmlFor="cfg-dispatch-radius" className="block font-semibold text-[#202822] mb-1">
-                  Max Dispatch Radius (KM)
-                </label>
-                <input
-                  id="cfg-dispatch-radius"
-                  type="number"
-                  value={draft.operations.maxDispatchRadiusKm}
-                  onChange={(e) =>
-                    setDraft({
-                      ...draft,
-                      operations: { ...draft.operations, maxDispatchRadiusKm: Number(e.target.value) },
-                    })
-                  }
-                  className="w-full h-10 px-3 rounded-lg border border-[#E5EAE6]"
-                />
+            <div className="space-y-4 text-xs">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label htmlFor="cfg-dispatch-radius" className="block font-semibold text-[#202822] mb-1">
+                    Max Dispatch Radius (KM)
+                  </label>
+                  <input
+                    id="cfg-dispatch-radius"
+                    type="number"
+                    min={1}
+                    max={50}
+                    value={draft.operations.maxDispatchRadiusKm}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        operations: { ...draft.operations, maxDispatchRadiusKm: Number(e.target.value) },
+                      })
+                    }
+                    className="w-full h-10 px-3 rounded-lg border border-[#E5EAE6]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="cfg-max-active-orders" className="block font-semibold text-[#202822] mb-1">
+                    Max Active Deliveries per Rider
+                  </label>
+                  <input
+                    id="cfg-max-active-orders"
+                    type="number"
+                    min={1}
+                    max={10}
+                    value={maxActiveOrdersDraft}
+                    onChange={(e) => setMaxActiveOrdersDraft(Number(e.target.value))}
+                    className="w-full h-10 px-3 rounded-lg border border-[#E5EAE6]"
+                  />
+                </div>
               </div>
-              <label className="flex items-center gap-2 pt-6 font-medium text-[#202822]">
-                <input
-                  id="cfg-require-pin"
-                  type="checkbox"
-                  checked={draft.operations.requireDeliveryPin}
-                  onChange={(e) =>
-                    setDraft({
-                      ...draft,
-                      operations: { ...draft.operations, requireDeliveryPin: e.target.checked },
-                    })
-                  }
-                />
-                <span>Require 4-digit Receiver Delivery PIN</span>
-              </label>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
+                <label className="flex items-center gap-2 font-medium text-[#202822]">
+                  <input
+                    id="cfg-auto-assign"
+                    type="checkbox"
+                    checked={draft.operations.autoAssignEnabled}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        operations: { ...draft.operations, autoAssignEnabled: e.target.checked },
+                      })
+                    }
+                  />
+                  <span>Auto-Assign Nearest Courier</span>
+                </label>
+                <label className="flex items-center gap-2 font-medium text-[#202822]">
+                  <input
+                    id="cfg-require-pin"
+                    type="checkbox"
+                    checked={draft.operations.requireDeliveryPin}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        operations: { ...draft.operations, requireDeliveryPin: e.target.checked },
+                      })
+                    }
+                  />
+                  <span>Require 4-digit Delivery PIN</span>
+                </label>
+                <label className="flex items-center gap-2 font-medium text-[#202822]">
+                  <input
+                    id="cfg-require-pod"
+                    type="checkbox"
+                    checked={draft.operations.requirePodPhoto}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        operations: { ...draft.operations, requirePodPhoto: e.target.checked },
+                      })
+                    }
+                  />
+                  <span>Require Proof-of-Delivery Photo</span>
+                </label>
+              </div>
             </div>
           )}
 
           {panel === 'notifications' && (
-            <div className="space-y-3 text-xs">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
               <label className="flex items-center gap-2 font-medium text-[#202822]">
                 <input
                   id="cfg-sos-alerts"
@@ -1399,11 +1537,58 @@ export function AdminSettingsSection({
                 />
                 <span>Pending KYC Verification Alerts</span>
               </label>
+              <label className="flex items-center gap-2 font-medium text-[#202822]">
+                <input
+                  id="cfg-dispute-alerts"
+                  type="checkbox"
+                  checked={draft.notifications.disputeAlertsEnabled}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      notifications: { ...draft.notifications, disputeAlertsEnabled: e.target.checked },
+                    })
+                  }
+                />
+                <span>Order Dispute &amp; Incident Alerts</span>
+              </label>
+              <label className="flex items-center gap-2 font-medium text-[#202822]">
+                <input
+                  id="cfg-email-digest"
+                  type="checkbox"
+                  checked={draft.notifications.emailDigestEnabled}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      notifications: { ...draft.notifications, emailDigestEnabled: e.target.checked },
+                    })
+                  }
+                />
+                <span>Daily Operations Email Digest</span>
+              </label>
             </div>
           )}
 
           {panel === 'security' && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+              <div>
+                <label htmlFor="cfg-min-password-length" className="block font-semibold text-[#202822] mb-1">
+                  Minimum Password Length
+                </label>
+                <input
+                  id="cfg-min-password-length"
+                  type="number"
+                  min={6}
+                  max={32}
+                  value={draft.security.minPasswordLength}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      security: { ...draft.security, minPasswordLength: Number(e.target.value) },
+                    })
+                  }
+                  className="w-full h-10 px-3 rounded-lg border border-[#E5EAE6]"
+                />
+              </div>
               <div>
                 <label htmlFor="cfg-session-timeout" className="block font-semibold text-[#202822] mb-1">
                   Session Timeout (Minutes)
@@ -1411,6 +1596,8 @@ export function AdminSettingsSection({
                 <input
                   id="cfg-session-timeout"
                   type="number"
+                  min={15}
+                  max={1440}
                   value={draft.security.sessionTimeoutMinutes}
                   onChange={(e) =>
                     setDraft({

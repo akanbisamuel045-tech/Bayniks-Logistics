@@ -3,7 +3,8 @@ import request from 'supertest';
 import { createApp } from '../app';
 import { connectMongo, disconnectMongo } from '../config/db';
 import { getRedisClient, closeRedis } from '../config/redis';
-import { User, Order, RiderProfile } from '../models';
+import { User, Order, RiderProfile, AdminConfig } from '../models';
+import mongoose from 'mongoose';
 import { authService } from '../services/auth.service';
 import { toGeoJsonPoint } from '@logistics/shared-types';
 
@@ -23,9 +24,11 @@ describe('Stage 18: Super-Admin & Fleet Command Center ("God\'s Eye" Radar & Rea
   let riderBProfileId: string;
   let pendingRiderProfileId: string;
   let pendingRiderUserId: string;
+  let savedAdminConfig: any = null;
 
   beforeAll(async () => {
     await connectMongo();
+    savedAdminConfig = await AdminConfig.findOne({ key: 'platform_default' }).lean();
     await User.deleteMany({ phone: { $regex: /^\+234812/ } });
     await Order.deleteMany({ trackingCode: { $regex: /^LGS-ADM/ } });
     await RiderProfile.deleteMany({
@@ -189,8 +192,19 @@ describe('Stage 18: Super-Admin & Fleet Command Center ("God\'s Eye" Radar & Rea
 
   afterAll(async () => {
     await User.deleteMany({ phone: { $regex: /^\+234812/ } });
-    await RiderProfile.deleteMany({ plateNumber: { $in: ['KJA-101-AD', 'KJA-102-BF', 'IKJ-999-SP', 'APP-777-YY'] } });
+    await RiderProfile.deleteMany({ plateNumber: { $in: ['KJA-101-AD', 'KJA-202-BF', 'IKJ-999-SP', 'APP-777-YY'] } });
     await Order.deleteMany({ trackingCode: { $regex: /^LGS-ADM/ } });
+    if (savedAdminConfig) {
+      await AdminConfig.findOneAndUpdate(
+        { key: 'platform_default' },
+        {
+          serviceAreas: savedAdminConfig.serviceAreas,
+          pricing: savedAdminConfig.pricing,
+          settings: savedAdminConfig.settings,
+        },
+        { upsert: true }
+      );
+    }
 
     const redis = getRedisClient();
     await redis.del(`rider:telemetry:${riderAId}`);
@@ -594,6 +608,68 @@ describe('Stage 18: Super-Admin & Fleet Command Center ("God\'s Eye" Radar & Rea
       const paystackInteg = snapRes.body.integrations.find((i: any) => i.id === 'paystack');
       expect(paystackInteg).toBeDefined();
       expect(paystackInteg.details).not.toBe('Sandbox/Local Mode');
+    });
+
+    it('snapshot preserves Archived Courier fallback on deleted riderId and includes vendor senders in customers', async () => {
+      const archivedRiderOid = new mongoose.Types.ObjectId();
+      const vendorSender = await User.create({
+        fullName: 'Kemi Vendor Hub Test',
+        phone: '+2348129998877',
+        email: 'vendor-admtest@bayniks.com',
+        role: 'vendor',
+        isVerified: true,
+        passwordHash: 'hashedpassword',
+      });
+
+      await Order.create({
+        trackingCode: 'LGS-ADMARCH01',
+        senderId: vendorSender._id,
+        riderId: archivedRiderOid,
+        vehicleType: 'bike',
+        paymentMethod: 'wallet',
+        paymentStatus: 'paid',
+        status: 'delivered',
+        estimatedDistanceKm: 3.1,
+        totalFareKobo: 150000,
+        platformCommissionKobo: 30000,
+        riderEarningKobo: 120000,
+        pickup: {
+          address: 'Balogun Market',
+          landmark: 'Marina Gate',
+          location: { type: 'Point', coordinates: [3.3895, 6.453] },
+          contactName: 'Kemi',
+          contactPhone: '+2348129998877',
+          pickupPin: '1122',
+        },
+        stops: [
+          {
+            sequenceNumber: 1,
+            recipientName: 'Ngozi',
+            recipientPhone: '+2348120001122',
+            dropoffAddress: 'Ikoyi Bridge',
+            dropoffLandmark: 'Roundabout',
+            dropoffLocation: { type: 'Point', coordinates: [3.434, 6.4549] },
+            packageDescription: 'Box',
+            deliveryPin: '9988',
+            status: 'delivered',
+          },
+        ],
+      });
+
+      const snapRes = await request(app)
+        .get('/api/v1/admin/dashboard/snapshot?range=all')
+        .set('Authorization', `Bearer ${adminToken}`);
+
+      expect(snapRes.status).toBe(200);
+      const delItem = snapRes.body.deliveries.find((d: any) => d.trackingCode === 'LGS-ADMARCH01');
+      expect(delItem).toBeDefined();
+      expect(delItem.riderId).toBe(archivedRiderOid.toString());
+      expect(delItem.riderName).toMatch(/^Archived Courier \(#/);
+
+      const vendorCustomer = snapRes.body.customers.find((c: any) => c.id === vendorSender._id.toString());
+      expect(vendorCustomer).toBeDefined();
+      expect(vendorCustomer.role).toBe('vendor');
+      expect(vendorCustomer.totalOrders).toBe(1);
     });
   });
 });

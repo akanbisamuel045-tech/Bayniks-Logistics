@@ -13,7 +13,10 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  title: 'Bayniks Express Logistics — Sub-Second Real-Time Fleet & Deliveries',
+  title:
+    process.env.NEXT_PUBLIC_PORTAL_MODE === 'admin'
+      ? 'BAYNIKS Admin — Command Center'
+      : 'Bayniks Express Logistics — Sub-Second Real-Time Fleet & Deliveries',
   description:
     'Enterprise motorcycle dispatch, parcel routing, live telemetry, and anti-fraud PIN escrow across Lagos State.',
   manifest: '/manifest.json',

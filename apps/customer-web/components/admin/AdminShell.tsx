@@ -24,7 +24,13 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { ADMIN_SECTION_LABELS, AdminSectionId } from './adminTypes';
+import {
+  ADMIN_SECTION_LABELS,
+  AdminCustomerItem,
+  AdminDeliveryItem,
+  AdminRiderItem,
+  AdminSectionId,
+} from './adminTypes';
 
 export interface AdminNotificationItem {
   id: string;
@@ -41,6 +47,14 @@ export interface AdminShellProps {
   activeDeliveriesCount: number;
   globalSearch: string;
   onGlobalSearchChange: (val: string) => void;
+  searchResults?: {
+    deliveries: AdminDeliveryItem[];
+    riders: AdminRiderItem[];
+    customers: AdminCustomerItem[];
+  };
+  onSelectSearchDelivery?: (d: AdminDeliveryItem) => void;
+  onSelectSearchRider?: (r: AdminRiderItem) => void;
+  onSelectSearchCustomer?: (c: AdminCustomerItem) => void;
   isSocketLive: boolean;
   hasApiError?: boolean;
   notifications: AdminNotificationItem[];
@@ -67,6 +81,10 @@ export function AdminShell({
   activeDeliveriesCount,
   globalSearch,
   onGlobalSearchChange,
+  searchResults,
+  onSelectSearchDelivery,
+  onSelectSearchRider,
+  onSelectSearchCustomer,
   isSocketLive,
   hasApiError = false,
   notifications,
@@ -79,8 +97,10 @@ export function AdminShell({
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [searchDropdownOpen, setSearchDropdownOpen] = useState(false);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const searchBoxRef = useRef<HTMLDivElement>(null);
   const notifRef = useRef<HTMLDivElement>(null);
   const profileRef = useRef<HTMLDivElement>(null);
 
@@ -88,7 +108,14 @@ export function AdminShell({
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
+        setProfileMenuOpen(false);
+        setNotificationsOpen(false);
+        setSearchDropdownOpen(true);
         searchInputRef.current?.focus();
+      } else if (e.key === 'Escape') {
+        setSearchDropdownOpen(false);
+        setProfileMenuOpen(false);
+        setNotificationsOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -102,6 +129,9 @@ export function AdminShell({
       }
       if (profileRef.current && !profileRef.current.contains(e.target as Node)) {
         setProfileMenuOpen(false);
+      }
+      if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) {
+        setSearchDropdownOpen(false);
       }
     };
     document.addEventListener('mousedown', onDocClick);
@@ -164,9 +194,10 @@ export function AdminShell({
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
-            onClick={() => setSidebarCollapsed((c) => !c)}
-            aria-label={isCompact ? 'Expand sidebar' : 'Collapse sidebar'}
-            title={isCompact ? 'Expand sidebar' : 'Collapse sidebar'}
+            data-testid="admin-brand-home-btn"
+            onClick={() => (isCompact ? setSidebarCollapsed(false) : handleNavClick('overview'))}
+            aria-label={isCompact ? 'Expand sidebar' : 'BAYNIKS Admin Home'}
+            title={isCompact ? 'Expand sidebar' : 'Go to Overview'}
             className="w-9 h-9 rounded-lg bg-[#C64B16] hover:bg-[#A83E12] text-white flex items-center justify-center shrink-0 transition cursor-pointer"
           >
             {isCompact ? <PanelLeftOpen className="w-4 h-4" /> : <Truck className="w-4 h-4" />}
@@ -348,15 +379,28 @@ export function AdminShell({
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
-            {/* Global Search */}
-            <div className="relative hidden md:flex items-center w-64 lg:w-80">
+            {/* Global Cross-Module Search & Command Palette */}
+            <div className="relative hidden md:flex items-center w-64 lg:w-80" ref={searchBoxRef}>
               <Search className="w-3.5 h-3.5 text-[#69756D] absolute left-3 pointer-events-none" />
               <input
                 ref={searchInputRef}
                 id="admin-global-search"
                 type="text"
                 value={globalSearch}
-                onChange={(e) => onGlobalSearchChange(e.target.value)}
+                onFocus={() => {
+                  setProfileMenuOpen(false);
+                  setNotificationsOpen(false);
+                  setSearchDropdownOpen(true);
+                }}
+                onClick={() => {
+                  setProfileMenuOpen(false);
+                  setNotificationsOpen(false);
+                  setSearchDropdownOpen(true);
+                }}
+                onChange={(e) => {
+                  onGlobalSearchChange(e.target.value);
+                  setSearchDropdownOpen(true);
+                }}
                 placeholder="Search ID, rider, customer..."
                 aria-label="Global admin search"
                 data-testid="admin-global-search-input"
@@ -365,7 +409,10 @@ export function AdminShell({
               {globalSearch ? (
                 <button
                   type="button"
-                  onClick={() => onGlobalSearchChange('')}
+                  onClick={() => {
+                    onGlobalSearchChange('');
+                    setSearchDropdownOpen(false);
+                  }}
                   aria-label="Clear search"
                   data-testid="admin-global-search-clear"
                   className="absolute right-2 p-1 rounded text-[#69756D] hover:text-[#202822] cursor-pointer"
@@ -376,6 +423,104 @@ export function AdminShell({
                 <kbd className="absolute right-2.5 px-1.5 py-0.5 rounded bg-white border border-[#E5EAE6] text-[10px] font-medium text-[#69756D] pointer-events-none">
                   ⌘K
                 </kbd>
+              )}
+
+              {searchDropdownOpen && globalSearch.trim().length > 0 && searchResults && (
+                <div
+                  data-testid="admin-global-search-results"
+                  className="absolute top-11 left-0 right-0 max-h-96 overflow-y-auto rounded-xl bg-white border border-[#E5EAE6] shadow-xl p-2 z-50 space-y-2"
+                >
+                  {searchResults.deliveries.length === 0 &&
+                  searchResults.riders.length === 0 &&
+                  searchResults.customers.length === 0 ? (
+                    <p className="text-xs text-[#69756D] py-4 text-center">
+                      No matching deliveries, riders, or customers.
+                    </p>
+                  ) : (
+                    <>
+                      {searchResults.deliveries.length > 0 && (
+                        <div>
+                          <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#89938C]">
+                            Deliveries ({searchResults.deliveries.length})
+                          </p>
+                          {searchResults.deliveries.slice(0, 4).map((d) => (
+                            <button
+                              key={d.id}
+                              type="button"
+                              onClick={() => {
+                                setSearchDropdownOpen(false);
+                                onSelectSearchDelivery?.(d);
+                              }}
+                              className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-[#F5F7F5] flex items-center justify-between gap-2 text-xs cursor-pointer"
+                            >
+                              <span className="font-mono font-semibold text-[#C64B16]">
+                                {d.trackingCode}
+                              </span>
+                              <span className="truncate text-[#69756D] flex-1">
+                                {d.customerName}
+                              </span>
+                              <span className="text-[10px] uppercase font-semibold text-[#202822]">
+                                {d.status.replace(/_/g, ' ')}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      {searchResults.riders.length > 0 && (
+                        <div>
+                          <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#89938C]">
+                            Riders ({searchResults.riders.length})
+                          </p>
+                          {searchResults.riders.slice(0, 4).map((r) => (
+                            <button
+                              key={r.riderUserId}
+                              type="button"
+                              onClick={() => {
+                                setSearchDropdownOpen(false);
+                                onSelectSearchRider?.(r);
+                              }}
+                              className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-[#F5F7F5] flex items-center justify-between gap-2 text-xs cursor-pointer"
+                            >
+                              <span className="font-semibold text-[#202822] truncate">
+                                {r.fullName}
+                              </span>
+                              <span className="font-mono text-[11px] text-[#69756D]">
+                                {r.plateNumber}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      {searchResults.customers.length > 0 && (
+                        <div>
+                          <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#89938C]">
+                            Customers ({searchResults.customers.length})
+                          </p>
+                          {searchResults.customers.slice(0, 4).map((c) => (
+                            <button
+                              key={c.id}
+                              type="button"
+                              onClick={() => {
+                                setSearchDropdownOpen(false);
+                                onSelectSearchCustomer?.(c);
+                              }}
+                              className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-[#F5F7F5] flex items-center justify-between gap-2 text-xs cursor-pointer"
+                            >
+                              <span className="font-semibold text-[#202822] truncate">
+                                {c.fullName}
+                              </span>
+                              <span className="text-[11px] text-[#69756D] truncate">
+                                {c.phone || c.email}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
               )}
             </div>
 

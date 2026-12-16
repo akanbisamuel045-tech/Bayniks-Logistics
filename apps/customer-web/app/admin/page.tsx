@@ -195,6 +195,9 @@ function AdminCommandCenterContent() {
   });
 
   useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.title = 'BAYNIKS Admin — Command Center';
+    }
     const { user } = getStoredAuth();
     if (user) {
       setAdminUser({
@@ -300,6 +303,9 @@ function AdminCommandCenterContent() {
   );
 
   const fetchSnapshot = useCallback(async () => {
+    if (dateRange === 'custom' && (!customFrom || !customTo)) {
+      return;
+    }
     setIsLoadingSnapshot(true);
     setApiError(null);
     try {
@@ -342,8 +348,11 @@ function AdminCommandCenterContent() {
   }, [fetchSnapshot]);
 
   useEffect(() => {
+    if (dateRange === 'custom' && (!customFrom || !customTo)) {
+      return;
+    }
     void fetchSnapshot();
-  }, [fetchSnapshot]);
+  }, [fetchSnapshot, dateRange, customFrom, customTo]);
 
   useEffect(() => {
     let socket: Socket | null = null;
@@ -489,10 +498,20 @@ function AdminCommandCenterContent() {
   );
 
   const handleSaveSettings = useCallback(
-    async (settings: AdminDashboardSnapshot['settings']) => {
-      await callAdminPatch('/api/v1/admin/config', { settings }, 'Platform settings saved to database.');
+    async (
+      settings: AdminDashboardSnapshot['settings'],
+      maxActiveOrdersPerRider?: number
+    ) => {
+      const payload: Record<string, unknown> = { settings };
+      if (typeof maxActiveOrdersPerRider === 'number') {
+        payload.pricing = {
+          ...snapshot.pricing,
+          maxActiveOrdersPerRider,
+        };
+      }
+      await callAdminPatch('/api/v1/admin/config', payload, 'Platform settings saved to database.');
     },
-    [callAdminPatch]
+    [callAdminPatch, snapshot.pricing]
   );
 
   const handleUpdatePayoutStatus = useCallback(
@@ -631,6 +650,35 @@ function AdminCommandCenterContent() {
     return undefined;
   }, [activeSection, financeTab, supportTab, staffTab, settingsPanel]);
 
+  const globalSearchResults = useMemo(() => {
+    const q = globalSearch.trim().toLowerCase();
+    if (!q) {
+      return { deliveries: [], riders: [], customers: [] };
+    }
+    return {
+      deliveries: snapshot.deliveries.filter(
+        (d) =>
+          d.trackingCode.toLowerCase().includes(q) ||
+          d.customerName.toLowerCase().includes(q) ||
+          (d.riderName || '').toLowerCase().includes(q) ||
+          d.pickupAddress.toLowerCase().includes(q) ||
+          d.dropoffAddress.toLowerCase().includes(q)
+      ),
+      riders: snapshot.riders.filter(
+        (r) =>
+          r.fullName.toLowerCase().includes(q) ||
+          r.plateNumber.toLowerCase().includes(q) ||
+          r.phone.toLowerCase().includes(q)
+      ),
+      customers: snapshot.customers.filter(
+        (c) =>
+          c.fullName.toLowerCase().includes(q) ||
+          c.phone.toLowerCase().includes(q) ||
+          c.email.toLowerCase().includes(q)
+      ),
+    };
+  }, [globalSearch, snapshot.deliveries, snapshot.riders, snapshot.customers]);
+
   return (
     <AdminShell
       activeSection={activeSection}
@@ -639,6 +687,10 @@ function AdminCommandCenterContent() {
       activeDeliveriesCount={snapshot.summary.activeDeliveries}
       globalSearch={globalSearch}
       onGlobalSearchChange={setGlobalSearch}
+      searchResults={globalSearchResults}
+      onSelectSearchDelivery={(d) => setSelectedDelivery(d)}
+      onSelectSearchRider={(r) => setSelectedRider(r)}
+      onSelectSearchCustomer={(c) => setSelectedCustomer(c)}
       isSocketLive={isSocketLive}
       hasApiError={Boolean(apiError)}
       notifications={notifications}

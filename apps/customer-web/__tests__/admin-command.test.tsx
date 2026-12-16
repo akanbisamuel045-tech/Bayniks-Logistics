@@ -26,7 +26,8 @@ import { GodsEyeFleetMap } from '../components/admin/GodsEyeFleetMap';
 import { OrderReassignModal } from '../components/admin/OrderReassignModal';
 import { KycApprovalQueue } from '../components/admin/KycApprovalQueue';
 import { DeliveryDetailDrawer, RiderProfileDrawer } from '../components/admin/AdminDrawers';
-import { AdminPricingSection, AdminAnalyticsSection, AdminStaffSection } from '../components/admin/AdminBusinessViews';
+import { AdminDeliveriesSection, AdminOverviewSection } from '../components/admin/AdminOperationsViews';
+import { AdminPricingSection, AdminAnalyticsSection, AdminStaffSection, AdminSettingsSection } from '../components/admin/AdminBusinessViews';
 import AdminCommandCenterPage from '../app/admin/page';
 import { FleetBikeTelemetryItem } from '@logistics/shared-types';
 
@@ -302,8 +303,7 @@ describe('Stage 18: Super-Admin & Fleet Owner Command Center UI', () => {
     });
   });
 
-  describe('4. Full AdminCommandCenterPage & 11-Module Nav Integration', () => {
-    const buildMockSnapshot = () => ({
+  const buildMockSnapshot = () => ({
       generatedAt: '2026-12-16T10:00:00.000Z',
       range: 'all',
       summary: {
@@ -513,6 +513,7 @@ describe('Stage 18: Super-Admin & Fleet Owner Command Center UI', () => {
       ],
     });
 
+  describe('4. Full AdminCommandCenterPage & 11-Module Nav Integration', () => {
     it('renders Overview by default, joins admin:fleet Socket.io room, handles live tracking + SOS, and navigates all 11 modules', async () => {
       window.location.hash = '';
       localStorage.setItem('auth_token', 'admin-jwt-123');
@@ -788,6 +789,165 @@ describe('Stage 18: Super-Admin & Fleet Owner Command Center UI', () => {
       expect(screen.getByText('16%')).toBeInTheDocument();
       expect(screen.getByText('84%')).toBeInTheDocument();
       expect(screen.getByTestId('staff-overview-panel')).toBeInTheDocument();
+    });
+
+    it('fixes Deliveries Payment column, pluralized policy copy, 0-dispute All Clear pill, and complete Settings fields', () => {
+      const snap: any = {
+        ...buildMockSnapshot(),
+        summary: {
+          ...buildMockSnapshot().summary,
+          openDisputesCount: 0,
+        },
+        pricing: {
+          ...buildMockSnapshot().pricing,
+          maxActiveOrdersPerRider: 3,
+        },
+      };
+
+      const { rerender } = render(
+        <>
+          <AdminOverviewSection
+            snapshot={snap}
+            dateRange="all"
+            customFrom=""
+            customTo=""
+            onChangeDateRange={vi.fn()}
+            onChangeCustomRange={vi.fn()}
+            onRefresh={vi.fn()}
+            isRefreshing={false}
+            onNavigate={vi.fn()}
+            onInspectDelivery={vi.fn()}
+            onOpenReassign={vi.fn()}
+            globalSearch=""
+          />
+          <AdminDeliveriesSection
+            snapshot={snap}
+            globalSearch=""
+            onInspectDelivery={vi.fn()}
+          />
+          <AdminSettingsSection
+            snapshot={snap}
+            panel="general"
+            onChangePanel={vi.fn()}
+            onSaveSettings={vi.fn()}
+            isSaving={false}
+          />
+        </>
+      );
+
+      expect(screen.getByText(/Max 3 active deliveries per rider\./i)).toBeInTheDocument();
+      expect(screen.getByText('All Clear')).toBeInTheDocument();
+      expect(screen.queryByText('Resolve Issue')).toBeNull();
+
+      expect(screen.getByRole('columnheader', { name: 'Payment' })).toBeInTheDocument();
+      expect(screen.getByText('paid')).toBeInTheDocument();
+
+      // Settings General panel has Support Phone & Timezone
+      expect(screen.getByLabelText('Support Phone')).toBeInTheDocument();
+      expect(screen.getByLabelText('Timezone')).toBeInTheDocument();
+
+      // Business panel has Settlement Currency & Payout Cadence <select>
+      rerender(
+        <AdminSettingsSection
+          snapshot={snap}
+          panel="business"
+          onChangePanel={vi.fn()}
+          onSaveSettings={vi.fn()}
+          isSaving={false}
+        />
+      );
+      expect(screen.getByLabelText('Settlement Currency')).toBeInTheDocument();
+      expect(screen.getByLabelText('Payout Cadence').tagName).toBe('SELECT');
+
+      // Operations panel has Max Active Deliveries & Require POD Photo
+      rerender(
+        <AdminSettingsSection
+          snapshot={snap}
+          panel="operations"
+          onChangePanel={vi.fn()}
+          onSaveSettings={vi.fn()}
+          isSaving={false}
+        />
+      );
+      expect(screen.getByLabelText('Max Active Deliveries per Rider')).toBeInTheDocument();
+      expect(screen.getByLabelText('Require Proof-of-Delivery Photo')).toBeInTheDocument();
+
+      // Notifications panel has Dispute Alerts toggle
+      rerender(
+        <AdminSettingsSection
+          snapshot={snap}
+          panel="notifications"
+          onChangePanel={vi.fn()}
+          onSaveSettings={vi.fn()}
+          isSaving={false}
+        />
+      );
+      expect(screen.getByLabelText(/Order Dispute & Incident Alerts/i)).toBeInTheDocument();
+
+      // Security panel has Minimum Password Length input
+      rerender(
+        <AdminSettingsSection
+          snapshot={snap}
+          panel="security"
+          onChangePanel={vi.fn()}
+          onSaveSettings={vi.fn()}
+          isSaving={false}
+        />
+      );
+      expect(screen.getByLabelText('Minimum Password Length')).toBeInTheDocument();
+    });
+
+    it('defers empty Custom Range fetch, dismisses Profile menu on Search focus, shows cross-module Search Palette, and keeps BAYNIKS badge on Overview', async () => {
+      window.location.hash = '';
+      localStorage.setItem('auth_token', 'admin-jwt-123');
+      localStorage.setItem(
+        'bayniks_user',
+        JSON.stringify({ id: 'adm-1', role: 'admin', fullName: 'Adaeze Admin' })
+      );
+
+      const fetchSpy = vi.fn().mockImplementation((url: string) => {
+        if (url.includes('/api/v1/admin/dashboard/snapshot')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve(buildMockSnapshot()),
+          });
+        }
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+      });
+      global.fetch = fetchSpy as any;
+
+      render(<AdminCommandCenterPage />);
+
+      await waitFor(() => {
+        expect(screen.getByTestId('admin-overview-section')).toBeInTheDocument();
+      });
+      expect(document.title).toBe('BAYNIKS Admin — Command Center');
+
+      const initialCalls = fetchSpy.mock.calls.length;
+      fireEvent.change(screen.getByLabelText('Filter overview by date range'), {
+        target: { value: 'custom' },
+      });
+      expect(screen.getByText('Select both dates')).toBeInTheDocument();
+      // Must NOT fire empty range=custom API query before dates are set
+      expect(fetchSpy.mock.calls.length).toBe(initialCalls);
+
+      // Open Profile Menu, then focus Global Search -> Profile menu closes immediately
+      fireEvent.click(screen.getByTestId('admin-profile-menu-btn'));
+      expect(screen.getByTestId('admin-profile-dropdown')).toBeInTheDocument();
+
+      const searchInput = screen.getByTestId('admin-global-search-input');
+      fireEvent.focus(searchInput);
+      expect(screen.queryByTestId('admin-profile-dropdown')).toBeNull();
+
+      // Cross-module search dropdown matches delivery + customer for "Tunde"
+      fireEvent.change(searchInput, { target: { value: 'Tunde' } });
+      expect(screen.getByTestId('admin-global-search-results')).toBeInTheDocument();
+
+      // Navigate to Deliveries, then click BAYNIKS brand icon -> returns to Overview (does not collapse sidebar)
+      fireEvent.click(screen.getByTestId('admin-nav-deliveries'));
+      expect(screen.getByTestId('admin-deliveries-section')).toBeInTheDocument();
+      fireEvent.click(screen.getAllByTestId('admin-brand-home-btn')[0]!);
+      expect(screen.getByTestId('admin-overview-section')).toBeInTheDocument();
     });
   });
 });
