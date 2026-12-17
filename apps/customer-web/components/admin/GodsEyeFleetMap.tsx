@@ -4,8 +4,9 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { StyleSpecification } from 'maplibre-gl';
+import { APIProvider, Map as GoogleMap, useMap } from '@vis.gl/react-google-maps';
 import { FleetBikeTelemetryItem, toGeoJsonPoint } from '@logistics/shared-types';
-import { Radio, AlertTriangle, RefreshCw, Bike, Zap, X } from 'lucide-react';
+import { Radio, AlertTriangle, RefreshCw, Bike, Zap, X, Layers, LocateFixed } from 'lucide-react';
 
 export interface GodsEyeFleetMapProps {
   bikes: FleetBikeTelemetryItem[];
@@ -109,6 +110,129 @@ function hasWebGLSupport(): boolean {
   }
 }
 
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+export function buildGoogleBikeMarkerSvgDataUrl(
+  bike: FleetBikeTelemetryItem,
+  isSelected: boolean
+): string {
+  const bgColor = bike.isMockLocation
+    ? '#E11D48'
+    : bike.status === 'available'
+    ? '#10B981'
+    : bike.status === 'busy'
+    ? '#FF5722'
+    : '#475569';
+  const strokeColor = isSelected ? '#0F172A' : '#FFFFFF';
+  const strokeWidth = isSelected ? 2.5 : 2;
+  const bearing = Number.isFinite(bike.bearing) ? bike.bearing : 0;
+  const label = escapeXml(`${bike.plateNumber} (${bike.speed}km/h)`);
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="128" height="56" viewBox="0 0 128 56">
+    <rect x="49" y="4" width="30" height="30" rx="10" fill="${bgColor}" stroke="${strokeColor}" stroke-width="${strokeWidth}"/>
+    <g transform="translate(64 19) rotate(${bearing})">
+      <path d="M0 -7 L5 5 L0 2.5 L-5 5 Z" fill="#FFFFFF"/>
+    </g>
+    <rect x="8" y="37" width="112" height="16" rx="5" fill="#FFFFFF" fill-opacity="0.96" stroke="#CBD5E1" stroke-width="1"/>
+    <text x="64" y="48" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9" font-weight="700" fill="#0F172A">${label}</text>
+  </svg>`;
+
+  return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;
+}
+
+export function computeGoogleSpiderfiedLatLng(
+  bike: FleetBikeTelemetryItem,
+  offset: SpiderfyOffset
+): { lat: number; lng: number } {
+  if (offset.clusterSize <= 1) {
+    return { lat: bike.lat, lng: bike.lng };
+  }
+  return {
+    lat: bike.lat - offset.offsetY * 0.000018,
+    lng: bike.lng + offset.offsetX * 0.000018,
+  };
+}
+
+interface GoogleFleetOverlaysProps {
+  bikes: FleetBikeTelemetryItem[];
+  spiderOffsets: Map<string, SpiderfyOffset>;
+  selectedBike: FleetBikeTelemetryItem | null;
+  onBikeClick: (bike: FleetBikeTelemetryItem) => void;
+  googleMapRef: React.MutableRefObject<google.maps.Map | null>;
+}
+
+const GoogleFleetOverlays: React.FC<GoogleFleetOverlaysProps> = ({
+  bikes,
+  spiderOffsets,
+  selectedBike,
+  onBikeClick,
+  googleMapRef,
+}) => {
+  const map = useMap();
+
+  useEffect(() => {
+    googleMapRef.current = map;
+    return () => {
+      if (googleMapRef.current === map) {
+        googleMapRef.current = null;
+      }
+    };
+  }, [map, googleMapRef]);
+
+  useEffect(() => {
+    if (!map || typeof google === 'undefined' || !google.maps) return;
+
+    const markers: google.maps.Marker[] = [];
+
+    bikes.forEach((bike) => {
+      const offset = spiderOffsets.get(bike.riderUserId) || {
+        offsetX: 0,
+        offsetY: 0,
+        clusterSize: 1,
+        clusterIndex: 0,
+      };
+      const isSelected = selectedBike?.riderUserId === bike.riderUserId;
+      const position = computeGoogleSpiderfiedLatLng(bike, offset);
+
+      const marker = new google.maps.Marker({
+        map,
+        position,
+        title: `${bike.fullName} • ${bike.plateNumber} (${bike.speed} km/h)`,
+        zIndex: isSelected ? 50 : bike.isMockLocation ? 40 : 20,
+        icon: {
+          url: buildGoogleBikeMarkerSvgDataUrl(bike, isSelected),
+          scaledSize: new google.maps.Size(128, 56),
+          anchor: new google.maps.Point(64, 22),
+        },
+      });
+
+      marker.addListener('click', () => onBikeClick(bike));
+      markers.push(marker);
+    });
+
+    return () => {
+      markers.forEach((m) => {
+        google.maps.event?.clearInstanceListeners?.(m);
+        m.setMap(null);
+      });
+    };
+  }, [map, bikes, spiderOffsets, selectedBike, onBikeClick]);
+
+  useEffect(() => {
+    if (!map || !selectedBike) return;
+    map.panTo({ lat: selectedBike.lat, lng: selectedBike.lng });
+  }, [map, selectedBike]);
+
+  return null;
+};
+
 function buildFleetGeoJson(bikes: FleetBikeTelemetryItem[]): GeoJSON.FeatureCollection {
   return {
     type: 'FeatureCollection',
@@ -144,13 +268,35 @@ export function GodsEyeFleetMap({
   const [selectedBike, setSelectedBike] = useState<FleetBikeTelemetryItem | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [webglSupported, setWebglSupported] = useState(false);
+  const [clientMounted, setClientMounted] = useState(false);
+  const [googleAuthFailed, setGoogleAuthFailed] = useState(false);
+  const [googleMapType, setGoogleMapType] = useState<'roadmap' | 'hybrid'>('roadmap');
 
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markersRef = useRef<maplibregl.Marker[]>([]);
+  const googleMapRef = useRef<google.maps.Map | null>(null);
+
+  const googleMapsApiKey = (process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || '').trim();
+  const useGoogleEngine = clientMounted && Boolean(googleMapsApiKey) && !googleAuthFailed;
 
   useEffect(() => {
+    setClientMounted(true);
     setWebglSupported(hasWebGLSupport());
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const prevAuthFailure = (window as unknown as { gm_authFailure?: () => void }).gm_authFailure;
+    (window as unknown as { gm_authFailure?: () => void }).gm_authFailure = () => {
+      setGoogleAuthFailed(true);
+      if (typeof prevAuthFailure === 'function') {
+        prevAuthFailure();
+      }
+    };
+    return () => {
+      (window as unknown as { gm_authFailure?: () => void }).gm_authFailure = prevAuthFailure;
+    };
   }, []);
 
   const filteredBikes = bikes.filter((bike) => {
@@ -188,9 +334,9 @@ export function GodsEyeFleetMap({
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [selectedBike]);
 
-  // Initialize MapLibre GL JS with GeoJSON Clustering Source
+  // Initialize MapLibre GL JS with GeoJSON Clustering Source (fallback when Google Maps is unavailable)
   useEffect(() => {
-    if (!webglSupported || !mapContainerRef.current || mapRef.current) return;
+    if (useGoogleEngine || !webglSupported || !mapContainerRef.current || mapRef.current) return;
 
     maplibregl.setWorkerUrl('/maplibre-gl-worker.mjs');
 
@@ -266,12 +412,12 @@ export function GodsEyeFleetMap({
       map.remove();
       mapRef.current = null;
     };
-  }, [webglSupported]);
+  }, [useGoogleEngine, webglSupported]);
 
   // Synchronize GeoJSON cluster source and individual bike DOM markers in strictly [lng, lat] order
   useEffect(() => {
     const map = mapRef.current;
-    if (!webglSupported || !map) return;
+    if (useGoogleEngine || !webglSupported || !map) return;
 
     const src = map.getSource(CLUSTER_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
     if (src) {
@@ -341,11 +487,30 @@ export function GodsEyeFleetMap({
         .addTo(map);
       markersRef.current.push(marker);
     });
-  }, [webglSupported, filteredBikes, spiderOffsets]);
+  }, [useGoogleEngine, webglSupported, filteredBikes, spiderOffsets]);
+
+  const handleFitGoogleFleet = () => {
+    const map = googleMapRef.current;
+    if (!map) return;
+    if (filteredBikes.length === 0 || typeof google === 'undefined' || !google.maps) {
+      map.panTo(LAGOS_CENTER);
+      map.setZoom(11.5);
+      return;
+    }
+    if (filteredBikes.length === 1) {
+      map.panTo({ lat: filteredBikes[0]!.lat, lng: filteredBikes[0]!.lng });
+      map.setZoom(14);
+      return;
+    }
+    const bounds = new google.maps.LatLngBounds();
+    filteredBikes.forEach((b) => bounds.extend({ lat: b.lat, lng: b.lng }));
+    map.fitBounds(bounds, 60);
+  };
 
   return (
     <div
       data-testid="gods-eye-fleet-map"
+      data-map-engine={useGoogleEngine ? 'google' : webglSupported ? 'maplibre' : 'radar'}
       className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm flex flex-col h-[600px] relative"
     >
       {/* Map Control Header */}
@@ -360,8 +525,8 @@ export function GodsEyeFleetMap({
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
             </h3>
             <p className="text-[11px] text-slate-500 font-mono">
-              Live Redis GPS Telemetry • {bikes.length} Total Registered Bike
-              {bikes.length === 1 ? '' : 's'}
+              {useGoogleEngine ? 'Google Maps • ' : ''}Live Redis GPS Telemetry • {bikes.length} Total
+              Registered Bike{bikes.length === 1 ? '' : 's'}
             </p>
           </div>
         </div>
@@ -450,9 +615,65 @@ export function GodsEyeFleetMap({
         </div>
       </div>
 
-      {/* Clustered MapLibre GL Canvas (WebGL) OR Calibrated Radar Fallback (jsdom / Non-WebGL) */}
+      {/* Google Maps Canvas OR Clustered MapLibre GL Canvas (WebGL) OR Calibrated Radar Fallback */}
       <div className="relative flex-1 bg-slate-100 overflow-hidden flex items-center justify-center select-none">
-        {webglSupported ? (
+        {useGoogleEngine ? (
+          <div data-testid="gods-eye-google-map-canvas" className="w-full h-full relative">
+            <APIProvider apiKey={googleMapsApiKey} onError={() => setGoogleAuthFailed(true)}>
+              <GoogleMap
+                defaultCenter={LAGOS_CENTER}
+                defaultZoom={11.5}
+                gestureHandling="greedy"
+                mapTypeId={googleMapType}
+                streetViewControl={false}
+                mapTypeControl={false}
+                fullscreenControl={false}
+                className="w-full h-full"
+              >
+                <GoogleFleetOverlays
+                  bikes={filteredBikes}
+                  spiderOffsets={spiderOffsets}
+                  selectedBike={selectedBike}
+                  onBikeClick={handleBikeClick}
+                  googleMapRef={googleMapRef}
+                />
+              </GoogleMap>
+            </APIProvider>
+
+            <div className="absolute top-3 right-3 z-20 flex items-center gap-1.5 bg-white/95 backdrop-blur-md border border-slate-200 rounded-xl p-1 shadow-md">
+              <button
+                type="button"
+                aria-label="Toggle satellite view"
+                data-testid="gods-eye-map-type-toggle"
+                onClick={() =>
+                  setGoogleMapType((prev) => (prev === 'roadmap' ? 'hybrid' : 'roadmap'))
+                }
+                className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-slate-700 hover:bg-slate-100 flex items-center gap-1.5 cursor-pointer"
+              >
+                <Layers className="w-3.5 h-3.5 text-bayniks-orange" />
+                <span>{googleMapType === 'roadmap' ? 'Satellite' : 'Roadmap'}</span>
+              </button>
+              <button
+                type="button"
+                aria-label="Fit all bikes on map"
+                data-testid="gods-eye-fit-fleet-btn"
+                onClick={handleFitGoogleFleet}
+                className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-slate-700 hover:bg-slate-100 flex items-center gap-1.5 cursor-pointer"
+              >
+                <LocateFixed className="w-3.5 h-3.5 text-slate-700" />
+                <span>Fit Fleet</span>
+              </button>
+            </div>
+
+            {filteredBikes.length === 0 && (
+              <div className="absolute inset-0 pointer-events-none flex items-center justify-center z-20">
+                <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-sm text-center text-xs text-slate-500 font-mono">
+                  No bikes match the current filter criteria.
+                </div>
+              </div>
+            )}
+          </div>
+        ) : webglSupported ? (
           <div
             ref={mapContainerRef}
             className="w-full h-full"

@@ -730,12 +730,14 @@ function AdminCommandCenterContent() {
   }, []);
 
   const handleSignOut = useCallback(() => {
+    const isSecureAdminPath =
+      typeof window !== 'undefined' && window.location.pathname.startsWith('/secure/admin');
     if (typeof window !== 'undefined') {
       localStorage.removeItem('auth_token');
       localStorage.removeItem('bayniks_user');
       localStorage.removeItem('bayniks_refresh_token');
     }
-    router.replace('/auth/signin');
+    router.replace(isSecureAdminPath ? '/secure/admin/signin' : '/auth/signin');
   }, [router]);
 
   const notifications = useMemo<AdminNotificationItem[]>(() => {

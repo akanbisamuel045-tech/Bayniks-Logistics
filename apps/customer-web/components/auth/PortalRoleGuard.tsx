@@ -9,6 +9,7 @@ export interface PortalRoleGuardProps {
   portalName: string;
   allowedRoles: string[];
   requiredHint: string;
+  signInHref?: string;
   forceEnforce?: boolean;
   children: React.ReactNode;
 }
@@ -17,13 +18,25 @@ export function PortalRoleGuard({
   portalName,
   allowedRoles,
   requiredHint,
+  signInHref,
   forceEnforce = false,
   children,
 }: PortalRoleGuardProps) {
   const isTest = isUnitTestEnv();
+  const [resolvedSignInHref, setResolvedSignInHref] = useState(signInHref || '/auth/signin');
   const [authState, setAuthState] = useState<'checking' | 'authorized' | 'unauthorized'>(() =>
     isTest && !forceEnforce ? 'authorized' : 'checking'
   );
+
+  useEffect(() => {
+    if (
+      !signInHref &&
+      typeof window !== 'undefined' &&
+      window.location.pathname.startsWith('/secure/admin')
+    ) {
+      setResolvedSignInHref('/secure/admin/signin');
+    }
+  }, [signInHref]);
 
   useEffect(() => {
     if (isTest && !forceEnforce) {
@@ -71,7 +84,7 @@ export function PortalRoleGuard({
 
           <div className="flex flex-col gap-2.5 pt-1">
             <Link
-              href="/auth/signin"
+              href={resolvedSignInHref}
               className="w-full py-3.5 px-5 rounded-2xl bg-[#18181B] hover:bg-black text-white font-bold text-xs flex items-center justify-center gap-2 transition"
             >
               <span>Sign In with Authorized Account</span>

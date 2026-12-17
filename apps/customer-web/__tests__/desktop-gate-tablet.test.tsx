@@ -48,11 +48,29 @@ describe('Customer Desktop Removal & Tablet-Shows-Mobile Parity', () => {
     expect(container.querySelector('[data-testid="app-child"]')).not.toBeNull();
   });
 
-  it('2. CustomerDesktopGate bypasses desktop restriction for /admin and /vendor portals', () => {
+  it('2. CustomerDesktopGate bypasses desktop restriction for /admin, /secure/admin, /secure/admin/signin, and /vendor portals', () => {
     mockPathname = '/admin';
     const { rerender } = render(
       <CustomerDesktopGate>
         <div data-testid="portal-child">Admin Console</div>
+      </CustomerDesktopGate>
+    );
+    expect(screen.queryByTestId('customer-desktop-gate')).toBeNull();
+    expect(screen.getByTestId('portal-child')).toBeInTheDocument();
+
+    mockPathname = '/secure/admin';
+    rerender(
+      <CustomerDesktopGate>
+        <div data-testid="portal-child">Secure Admin Console</div>
+      </CustomerDesktopGate>
+    );
+    expect(screen.queryByTestId('customer-desktop-gate')).toBeNull();
+    expect(screen.getByTestId('portal-child')).toBeInTheDocument();
+
+    mockPathname = '/secure/admin/signin';
+    rerender(
+      <CustomerDesktopGate>
+        <div data-testid="portal-child">Secure Admin Sign In</div>
       </CustomerDesktopGate>
     );
     expect(screen.queryByTestId('customer-desktop-gate')).toBeNull();
@@ -66,6 +84,11 @@ describe('Customer Desktop Removal & Tablet-Shows-Mobile Parity', () => {
     );
     expect(screen.queryByTestId('customer-desktop-gate')).toBeNull();
     expect(screen.getByTestId('portal-child')).toBeInTheDocument();
+
+    const webRoot = path.resolve(__dirname, '..');
+    expect(fs.existsSync(path.join(webRoot, 'app/secure/admin/layout.tsx'))).toBe(true);
+    expect(fs.existsSync(path.join(webRoot, 'app/secure/admin/page.tsx'))).toBe(true);
+    expect(fs.existsSync(path.join(webRoot, 'app/secure/admin/signin/page.tsx'))).toBe(true);
   });
 
   it('3. Deleted customer desktop files no longer exist and app/page.tsx uses mobile/tablet views only', () => {

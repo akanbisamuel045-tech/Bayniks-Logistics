@@ -13,15 +13,28 @@ export interface SignInViewProps {
   onSuccess?: () => void;
   onRegisterClick?: () => void;
   onBackClick?: () => void;
+  defaultMethod?: 'phone' | 'email';
+  redirectTo?: string;
+  portalVariant?: 'customer' | 'admin';
 }
 
-export function SignInView({ onSuccess, onRegisterClick, onBackClick }: SignInViewProps) {
+export function SignInView({
+  onSuccess,
+  onRegisterClick,
+  onBackClick,
+  defaultMethod,
+  redirectTo,
+  portalVariant = 'customer',
+}: SignInViewProps) {
   const router = useRouter();
   const { isDark } = useTheme();
   const isTest = isUnitTestEnv();
 
   const isAdminPortalMode = process.env.NEXT_PUBLIC_PORTAL_MODE === 'admin';
-  const [method, setMethod] = useState<'phone' | 'email'>(isAdminPortalMode ? 'email' : 'phone');
+  const isAdminVariant = portalVariant === 'admin';
+  const [method, setMethod] = useState<'phone' | 'email'>(
+    defaultMethod || (isAdminPortalMode || isAdminVariant ? 'email' : 'phone')
+  );
   const [phoneNumber, setPhoneNumber] = useState(isTest ? '812 345 6789' : '');
   const [email, setEmail] = useState(isTest ? 'kainul.merchant@bayniks.com' : '');
   const [password, setPassword] = useState(isTest ? 'LagosExpress2026!' : '');
@@ -88,12 +101,21 @@ export function SignInView({ onSuccess, onRegisterClick, onBackClick }: SignInVi
       saveStoredAuth(data.accessToken, data.user, data.refreshToken);
 
       setLoading(false);
+      const isAdminRole = [
+        'admin',
+        'fleet_owner',
+        'dispatcher',
+        'finance_officer',
+        'support_agent',
+      ].includes(data.user?.role || '');
       if (onSuccess) {
         onSuccess();
+      } else if (redirectTo) {
+        router.push(redirectTo);
       } else if (isAdminPortalMode) {
         router.push('/');
-      } else if (data.user?.role === 'admin' || data.user?.role === 'fleet_owner') {
-        router.push('/admin');
+      } else if (isAdminRole) {
+        router.push('/secure/admin');
       } else {
         router.push('/');
       }
@@ -162,17 +184,19 @@ export function SignInView({ onSuccess, onRegisterClick, onBackClick }: SignInVi
         </button>
 
         <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-slate-500">
-          Account Access
+          {isAdminVariant ? 'Admin Access' : 'Account Access'}
         </span>
 
         <div className="flex items-center space-x-2">
-          <button
-            type="button"
-            onClick={handleRegister}
-            className="text-xs font-bold text-bayniks-orange hover:underline px-1"
-          >
-            Register
-          </button>
+          {!isAdminVariant && (
+            <button
+              type="button"
+              onClick={handleRegister}
+              className="text-xs font-bold text-bayniks-orange hover:underline px-1"
+            >
+              Register
+            </button>
+          )}
         </div>
       </header>
 
@@ -181,11 +205,15 @@ export function SignInView({ onSuccess, onRegisterClick, onBackClick }: SignInVi
         <div className="space-y-6">
           <div>
             <div className="inline-flex items-center space-x-2 px-2.5 py-1 rounded-full bg-orange-50 border border-orange-200 text-bayniks-orange text-[10px] font-mono font-bold uppercase mb-2">
-              <span>● Dispatcher Portal</span>
+              <span>{isAdminVariant ? '● Command Center Auth' : '● Dispatcher Portal'}</span>
             </div>
-            <h1 className="text-3xl font-extrabold tracking-tight text-slate-900">Welcome back</h1>
+            <h1 className="text-3xl font-extrabold tracking-tight text-slate-900">
+              {isAdminVariant ? 'Admin Command Center' : 'Welcome back'}
+            </h1>
             <p className="text-xs text-slate-500 font-medium mt-1">
-              Sign in to manage active parcels and monitor bike fleets.
+              {isAdminVariant
+                ? 'Sign in with your authorized BAYNIKS staff credentials.'
+                : 'Sign in to manage active parcels and monitor bike fleets.'}
             </p>
           </div>
 
@@ -328,18 +356,20 @@ export function SignInView({ onSuccess, onRegisterClick, onBackClick }: SignInVi
           </form>
 
           {/* Social / Direct WhatsApp Login Fallback */}
-          <div className="pt-2 text-center">
-            <p className="text-[11px] text-slate-500 font-medium">
-              Enterprise customer or fleet owner?{' '}
-              <button
-                type="button"
-                onClick={() => router.push('/admin')}
-                className="text-bayniks-orange font-bold hover:underline"
-              >
-                Super-Admin Portal →
-              </button>
-            </p>
-          </div>
+          {!isAdminVariant && (
+            <div className="pt-2 text-center">
+              <p className="text-[11px] text-slate-500 font-medium">
+                Enterprise customer or fleet owner?{' '}
+                <button
+                  type="button"
+                  onClick={() => router.push('/secure/admin')}
+                  className="text-bayniks-orange font-bold hover:underline"
+                >
+                  Super-Admin Portal →
+                </button>
+              </p>
+            </div>
+          )}
         </div>
       </main>
 

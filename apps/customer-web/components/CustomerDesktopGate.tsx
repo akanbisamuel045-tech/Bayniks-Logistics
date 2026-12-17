@@ -19,6 +19,7 @@ export function CustomerDesktopGate({ children }: CustomerDesktopGateProps) {
   const isEnterprisePortal =
     isAdminPortalMode ||
     Boolean(pathname?.startsWith('/admin')) ||
+    Boolean(pathname?.startsWith('/secure/admin')) ||
     Boolean(pathname?.startsWith('/vendor'));
 
   if (isEnterprisePortal) {
