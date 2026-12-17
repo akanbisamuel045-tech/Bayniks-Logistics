@@ -57,25 +57,8 @@ function KpiCard({
       ? 'bg-[#FBECEB] text-[#D45B50]'
       : 'bg-[#F1F4F2] text-[#69756D]';
 
-  return (
-    <div
-      onClick={onClick}
-      role={onClick ? 'button' : undefined}
-      tabIndex={onClick ? 0 : undefined}
-      onKeyDown={
-        onClick
-          ? (e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                onClick();
-              }
-            }
-          : undefined
-      }
-      className={`bg-white border border-[#E5EAE6] rounded-xl p-5 flex flex-col justify-between transition ${
-        onClick ? 'cursor-pointer hover:border-[#C64B16]/50' : ''
-      }`}
-    >
+  const content = (
+    <>
       <div className="flex items-start justify-between gap-2">
         <span className="text-xs font-medium text-[#69756D]">{label}</span>
         <span className="w-9 h-9 rounded-lg bg-[#FDF0EA] text-[#C64B16] flex items-center justify-center shrink-0">
@@ -93,6 +76,24 @@ function KpiCard({
         )}
       </div>
       <p className="text-[11px] text-[#69756D] mt-2">{subtext}</p>
+    </>
+  );
+
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        className="w-full text-left bg-white border border-[#E5EAE6] rounded-xl p-5 flex flex-col justify-between transition cursor-pointer hover:border-[#C64B16]/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C64B16]"
+      >
+        {content}
+      </button>
+    );
+  }
+
+  return (
+    <div className="bg-white border border-[#E5EAE6] rounded-xl p-5 flex flex-col justify-between transition">
+      {content}
     </div>
   );
 }
@@ -167,8 +168,8 @@ export function AdminOverviewSection({
   return (
     <div className="space-y-6" data-testid="admin-overview-section">
       {/* Page Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="min-w-0 flex-1">
           <h1 className="text-[26px] sm:text-[28px] font-semibold tracking-tight text-[#202822]">
             Operations Overview
           </h1>
@@ -178,13 +179,19 @@ export function AdminOverviewSection({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div
+          data-testid="overview-header-controls"
+          className={`flex items-center gap-2 shrink-0 ${
+            dateRange === 'custom' ? 'flex-wrap' : 'flex-nowrap'
+          }`}
+        >
           <select
             id="overview-date-range"
+            name="overviewDateRange"
             aria-label="Filter overview by date range"
             value={dateRange}
             onChange={(e) => onChangeDateRange(e.target.value as DateRangePreset)}
-            className="h-9 px-3 rounded-lg border border-[#E5EAE6] bg-white text-xs font-medium text-[#202822]"
+            className="h-9 px-3 shrink-0 whitespace-nowrap rounded-lg border border-[#E5EAE6] bg-white text-xs font-medium text-[#202822]"
           >
             <option value="all">All Time</option>
             <option value="today">Today</option>
@@ -198,6 +205,7 @@ export function AdminOverviewSection({
             <div className="flex items-center gap-1.5" data-testid="overview-custom-date-inputs">
               <input
                 id="overview-custom-from"
+                name="overviewCustomFrom"
                 type="date"
                 aria-label="Custom start date"
                 value={customFrom}
@@ -207,6 +215,7 @@ export function AdminOverviewSection({
               <span className="text-xs text-[#69756D]">to</span>
               <input
                 id="overview-custom-to"
+                name="overviewCustomTo"
                 type="date"
                 aria-label="Custom end date"
                 value={customTo}
@@ -225,7 +234,7 @@ export function AdminOverviewSection({
             type="button"
             onClick={onRefresh}
             disabled={isRefreshing}
-            className="h-9 px-3.5 rounded-lg border border-[#E5EAE6] bg-white hover:bg-[#F5F7F5] text-xs font-medium text-[#202822] flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+            className="h-9 px-3.5 shrink-0 whitespace-nowrap rounded-lg border border-[#E5EAE6] bg-white hover:bg-[#F5F7F5] text-xs font-medium text-[#202822] flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
@@ -688,6 +697,7 @@ export function AdminDeliveriesSection({
           <div className="flex flex-wrap items-center gap-2">
             <input
               id="deliveries-search-input"
+              name="deliveriesSearch"
               type="text"
               value={localSearch}
               onChange={(e) => setLocalSearch(e.target.value)}
@@ -697,6 +707,7 @@ export function AdminDeliveriesSection({
             />
             <select
               id="deliveries-payment-filter"
+              name="deliveriesPaymentFilter"
               aria-label="Filter by payment status"
               value={paymentFilter}
               onChange={(e) => setPaymentFilter(e.target.value)}
@@ -711,18 +722,18 @@ export function AdminDeliveriesSection({
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
+          <table data-testid="deliveries-ledger-table" className="w-full text-left text-xs">
             <thead className="bg-[#F8FAF8] text-[11px] uppercase tracking-wider text-[#556159]">
               <tr>
-                <th className="py-2.5 px-3 font-semibold">Order ID</th>
-                <th className="py-2.5 px-3 font-semibold">Route</th>
-                <th className="py-2.5 px-3 font-semibold">Customer</th>
-                <th className="py-2.5 px-3 font-semibold">Rider</th>
-                <th className="py-2.5 px-3 font-semibold">Status</th>
-                <th className="py-2.5 px-3 font-semibold">Payment</th>
-                <th className="py-2.5 px-3 font-semibold">Fare</th>
-                <th className="py-2.5 px-3 font-semibold">Created</th>
-                <th className="py-2.5 px-3 font-semibold text-right">Action</th>
+                <th className="py-2.5 px-2.5 font-semibold">Order ID</th>
+                <th className="py-2.5 px-2.5 font-semibold">Route</th>
+                <th className="py-2.5 px-2.5 font-semibold">Customer</th>
+                <th className="py-2.5 px-2.5 font-semibold">Rider</th>
+                <th className="py-2.5 px-2 font-semibold">Status</th>
+                <th className="py-2.5 px-2 font-semibold">Payment</th>
+                <th className="py-2.5 px-2.5 font-semibold">Fare</th>
+                <th className="py-2.5 px-2.5 font-semibold">Created</th>
+                <th className="py-2.5 px-2.5 font-semibold text-right">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E5EAE6]">
@@ -735,37 +746,47 @@ export function AdminDeliveriesSection({
               ) : (
                 filtered.map((d) => (
                   <tr key={d.id} className="hover:bg-[#F8FAF8]">
-                    <td className="py-3 px-3 font-semibold text-[#202822] whitespace-nowrap">{d.trackingCode}</td>
-                    <td className="py-3 px-3 max-w-[220px] truncate text-[#354139]">
+                    <td className="py-2.5 px-2.5 font-semibold text-[#202822] whitespace-nowrap">{d.trackingCode}</td>
+                    <td
+                      className="py-2.5 px-2.5 max-w-[165px] truncate text-[#354139]"
+                      title={`${d.pickupAddress} → ${d.dropoffAddress}`}
+                    >
                       {d.pickupAddress} → {d.dropoffAddress}
                     </td>
-                    <td className="py-3 px-3 whitespace-nowrap">{d.customerName}</td>
-                    <td className="py-3 px-3 whitespace-nowrap">{d.riderName || 'Unassigned'}</td>
-                    <td className="py-3 px-3">
+                    <td className="py-2.5 px-2.5 max-w-[130px] truncate" title={d.customerName}>
+                      {d.customerName}
+                    </td>
+                    <td className="py-2.5 px-2.5 max-w-[130px] truncate" title={d.riderName || 'Unassigned'}>
+                      {d.riderName || 'Unassigned'}
+                    </td>
+                    <td className="py-2.5 px-2">
                       <span
-                        className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border uppercase whitespace-nowrap ${statusBadgeStyle(
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border uppercase whitespace-nowrap ${statusBadgeStyle(
                           d.status
                         )}`}
                       >
                         {d.status.replace(/_/g, ' ')}
                       </span>
                     </td>
-                    <td className="py-3 px-3">
+                    <td className="py-2.5 px-2">
                       <span
-                        className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border uppercase whitespace-nowrap ${statusBadgeStyle(
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border uppercase whitespace-nowrap ${statusBadgeStyle(
                           d.paymentStatus
                         )}`}
                       >
                         {d.paymentStatus}
                       </span>
                     </td>
-                    <td className="py-3 px-3 font-semibold tabular-nums whitespace-nowrap">
+                    <td className="py-2.5 px-2.5 font-semibold tabular-nums whitespace-nowrap">
                       {formatNairaFromKobo(d.totalFareKobo)}
                     </td>
-                    <td className="py-3 px-3 text-[#69756D] whitespace-nowrap">
+                    <td
+                      className="py-2.5 px-2.5 text-[11px] text-[#69756D] max-w-[115px] truncate"
+                      title={formatWatDateTime(d.createdAt)}
+                    >
                       {formatWatDateTime(d.createdAt)}
                     </td>
-                    <td className="py-3 px-3 text-right">
+                    <td className="py-2.5 px-2.5 text-right whitespace-nowrap">
                       <button
                         type="button"
                         onClick={() => onInspectDelivery(d)}
@@ -902,6 +923,7 @@ export function AdminRidersSection({
           {tab !== 'pending_kyc' && (
             <input
               id="riders-search-input"
+              name="ridersSearch"
               type="text"
               value={localSearch}
               onChange={(e) => setLocalSearch(e.target.value)}
@@ -1078,6 +1100,7 @@ export function AdminCustomersSection({
           <h2 className="text-base font-semibold text-[#202822]">Customer Directory</h2>
           <input
             id="customers-search-input"
+            name="customersSearch"
             type="text"
             value={localSearch}
             onChange={(e) => setLocalSearch(e.target.value)}
@@ -1243,6 +1266,7 @@ export function AdminServiceAreasSection({
           </label>
           <input
             id="new-zone-name"
+            name="newZoneName"
             type="text"
             value={newZoneName}
             onChange={(e) => setNewZoneName(e.target.value)}

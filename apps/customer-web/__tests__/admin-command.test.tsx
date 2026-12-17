@@ -25,7 +25,7 @@ vi.mock('socket.io-client', () => ({
 import { GodsEyeFleetMap } from '../components/admin/GodsEyeFleetMap';
 import { OrderReassignModal } from '../components/admin/OrderReassignModal';
 import { KycApprovalQueue } from '../components/admin/KycApprovalQueue';
-import { DeliveryDetailDrawer, RiderProfileDrawer } from '../components/admin/AdminDrawers';
+import { DeliveryDetailDrawer, RiderProfileDrawer, CustomerDetailDrawer } from '../components/admin/AdminDrawers';
 import { AdminDeliveriesSection, AdminOverviewSection } from '../components/admin/AdminOperationsViews';
 import { AdminPricingSection, AdminAnalyticsSection, AdminStaffSection, AdminSettingsSection } from '../components/admin/AdminBusinessViews';
 import AdminCommandCenterPage from '../app/admin/page';
@@ -948,6 +948,185 @@ describe('Stage 18: Super-Admin & Fleet Owner Command Center UI', () => {
       expect(screen.getByTestId('admin-deliveries-section')).toBeInTheDocument();
       fireEvent.click(screen.getAllByTestId('admin-brand-home-btn')[0]!);
       expect(screen.getByTestId('admin-overview-section')).toBeInTheDocument();
+    });
+  });
+
+  describe('6. Responsive Layout & Accessibility Fixes', () => {
+    it('spreads stacked stationary markers, renders keyboard-accessible buttons, and closes telemetry on Escape', () => {
+      const stackedBikes: FleetBikeTelemetryItem[] = Array.from({ length: 6 }, (_, i) => ({
+        ...mockBikes[0]!,
+        riderUserId: `stack-${i}`,
+        fullName: `Stacked Rider ${i}`,
+        plateNumber: `STK-00${i}-LG`,
+        lat: 6.5244,
+        lng: 3.3792,
+        speed: 0,
+      }));
+
+      render(<GodsEyeFleetMap bikes={stackedBikes} />);
+
+      const offsets = new Set<string>();
+      stackedBikes.forEach((bike) => {
+        const marker = screen.getByTestId(`godseye-bike-marker-${bike.plateNumber}`);
+        expect(marker.tagName).toBe('BUTTON');
+        expect(marker.getAttribute('aria-label')).toContain(bike.plateNumber);
+        expect(marker.getAttribute('data-lnglat')).toBe('3.3792,6.5244');
+        offsets.add(marker.getAttribute('data-spiderfy-offset') || '');
+      });
+      expect(offsets.size).toBe(6);
+
+      fireEvent.click(screen.getByTestId('godseye-bike-marker-STK-002-LG'));
+      const closeBtn = screen.getByTestId('radar-close-telemetry-btn');
+      expect(closeBtn).toHaveAttribute('aria-label', 'Close bike telemetry');
+      expect(screen.getByRole('region', { name: 'Selected bike telemetry' })).toBeInTheDocument();
+
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(screen.queryByTestId('radar-close-telemetry-btn')).toBeNull();
+    });
+
+    it('gives OrderReassignModal dialog semantics, associated labels, radio cards, focus, and Escape-to-close', () => {
+      const onClose = vi.fn();
+      render(
+        <OrderReassignModal
+          orderId="order-123"
+          trackingCode="LGS-847291"
+          currentRiderId="rider-2"
+          availableBikes={mockBikes}
+          isOpen={true}
+          onClose={onClose}
+          onSuccess={vi.fn()}
+        />
+      );
+
+      const dialog = screen.getByRole('dialog');
+      expect(dialog).toHaveAttribute('aria-modal', 'true');
+      expect(dialog.contains(document.activeElement)).toBe(true);
+      expect(screen.getByTestId('reassign-modal-close-btn')).toHaveAttribute(
+        'aria-label',
+        'Close reassignment modal'
+      );
+
+      const reasonInput = screen.getByLabelText('Incident / Reassignment Reason');
+      expect(reasonInput).toHaveAttribute('id', 'reassign-reason-input');
+      expect(reasonInput).toHaveAttribute('name', 'reassignmentReason');
+
+      const radios = screen.getAllByRole('radio');
+      expect(radios).toHaveLength(1);
+      fireEvent.click(radios[0]!);
+      expect(radios[0]).toBeChecked();
+
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('gives Delivery, Rider, and Customer drawers dialog semantics, initial focus, and Escape-to-close', () => {
+      const snap: any = buildMockSnapshot();
+      const onCloseDelivery = vi.fn();
+      const onCloseRider = vi.fn();
+      const onCloseCustomer = vi.fn();
+
+      const { unmount: unmountDelivery } = render(
+        <DeliveryDetailDrawer
+          delivery={snap.deliveries[0]}
+          onClose={onCloseDelivery}
+          onOpenReassign={vi.fn()}
+          onCancelOrder={vi.fn()}
+          isActionPending={false}
+        />
+      );
+      let dialog = screen.getByRole('dialog', { name: /LGS-555555/ });
+      expect(dialog).toHaveAttribute('aria-modal', 'true');
+      expect(dialog.contains(document.activeElement)).toBe(true);
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(onCloseDelivery).toHaveBeenCalledTimes(1);
+      unmountDelivery();
+
+      const { unmount: unmountRider } = render(
+        <RiderProfileDrawer
+          rider={snap.riders[0]}
+          onClose={onCloseRider}
+          onToggleStatus={vi.fn()}
+          isActionPending={false}
+        />
+      );
+      dialog = screen.getByRole('dialog', { name: /Tariq Danladi/ });
+      expect(dialog).toHaveAttribute('aria-modal', 'true');
+      expect(dialog.contains(document.activeElement)).toBe(true);
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(onCloseRider).toHaveBeenCalledTimes(1);
+      unmountRider();
+
+      render(
+        <CustomerDetailDrawer
+          customer={snap.customers[0]}
+          deliveries={snap.deliveries}
+          onClose={onCloseCustomer}
+        />
+      );
+      dialog = screen.getByRole('dialog', { name: /Tunde Bakare/ });
+      expect(dialog).toHaveAttribute('aria-modal', 'true');
+      expect(dialog.contains(document.activeElement)).toBe(true);
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(onCloseCustomer).toHaveBeenCalledTimes(1);
+    });
+
+    it('names each Settings hub button and Pricing surge input distinctly', () => {
+      const snap: any = buildMockSnapshot();
+      const { unmount } = render(
+        <AdminSettingsSection
+          snapshot={snap}
+          panel="overview"
+          onChangePanel={vi.fn()}
+          onSaveSettings={vi.fn()}
+          isSaving={false}
+        />
+      );
+
+      [
+        'Review General \u2192',
+        'Review Business Profile \u2192',
+        'Review Operations \u2192',
+        'Review Notifications \u2192',
+        'Review Security \u2192',
+        'Review Integrations \u2192',
+      ].forEach((name) => {
+        expect(screen.getByRole('button', { name })).toBeInTheDocument();
+      });
+      expect(screen.queryByText('Review area \u2192')).toBeNull();
+      unmount();
+
+      render(<AdminPricingSection snapshot={snap} onSavePricingAndZones={vi.fn()} isSaving={false} />);
+      expect(
+        screen.getByRole('spinbutton', { name: 'Surge Multiplier (Ikeja & Alausa)' })
+      ).toHaveAttribute('name', 'surgeMultiplier-ikeja-alausa');
+    });
+
+    it('keeps Overview header controls on one row and truncates Deliveries ledger columns', () => {
+      const snap: any = buildMockSnapshot();
+      const overviewProps = {
+        snapshot: snap,
+        customFrom: '',
+        customTo: '',
+        onChangeDateRange: vi.fn(),
+        onChangeCustomRange: vi.fn(),
+        onRefresh: vi.fn(),
+        isRefreshing: false,
+        onNavigate: vi.fn(),
+        onInspectDelivery: vi.fn(),
+        onOpenReassign: vi.fn(),
+        globalSearch: '',
+      };
+
+      const { rerender } = render(<AdminOverviewSection {...overviewProps} dateRange="all" />);
+      expect(screen.getByTestId('overview-header-controls').className).toContain('flex-nowrap');
+      rerender(<AdminOverviewSection {...overviewProps} dateRange="custom" />);
+      expect(screen.getByTestId('overview-header-controls').className).toContain('flex-wrap');
+      cleanup();
+
+      render(<AdminDeliveriesSection snapshot={snap} globalSearch="" onInspectDelivery={vi.fn()} />);
+      expect(screen.getByTestId('deliveries-ledger-table')).toBeInTheDocument();
+      const routeCell = screen.getByTitle('Ikeja City Mall \u2192 Victoria Island');
+      expect(routeCell.className).toContain('truncate');
     });
   });
 });

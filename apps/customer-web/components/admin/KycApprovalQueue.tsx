@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
+import { useDialogAccessibility } from './useDialogAccessibility';
 import { ShieldCheck, CheckCircle2, X, FileText, Check, AlertTriangle } from 'lucide-react';
 
 export interface PendingKycApplicant {
@@ -42,6 +43,9 @@ export function KycApprovalQueue({
   const [rejectTarget, setRejectTarget] = useState<PendingKycApplicant | null>(null);
   const [rejectionReason, setRejectionReason] = useState<string>(PRESET_REJECTION_REASONS[0]);
   const [modalError, setModalError] = useState<string | null>(null);
+  const rejectDialogRef = useRef<HTMLDivElement>(null);
+
+  useDialogAccessibility(Boolean(rejectTarget), () => setRejectTarget(null), rejectDialogRef);
 
   const submitDecision = async (
     applicantId: string,
@@ -137,6 +141,7 @@ export function KycApprovalQueue({
           <span>{feedback.message}</span>
           <button
             type="button"
+            aria-label="Dismiss KYC feedback"
             onClick={() => setFeedback(null)}
             className="text-slate-500 hover:text-slate-900"
           >
@@ -253,7 +258,12 @@ export function KycApprovalQueue({
           aria-modal="true"
           aria-labelledby="kyc-reject-modal-title"
           data-testid="kyc-rejection-modal"
+          ref={rejectDialogRef}
+          tabIndex={-1}
           className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setRejectTarget(null);
+          }}
         >
           <form
             onSubmit={handleConfirmReject}
@@ -316,6 +326,7 @@ export function KycApprovalQueue({
               </label>
               <textarea
                 id="kyc-rejection-reason-input"
+                name="kycRejectionReason"
                 data-testid="kyc-rejection-reason-input"
                 rows={3}
                 value={rejectionReason}

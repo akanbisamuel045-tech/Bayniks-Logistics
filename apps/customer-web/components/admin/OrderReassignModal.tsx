@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { useDialogAccessibility } from './useDialogAccessibility';
 import { FleetBikeTelemetryItem } from '@logistics/shared-types';
 import { Zap, X, AlertTriangle, Bike, Info } from 'lucide-react';
 
@@ -46,6 +47,9 @@ export function OrderReassignModal({
       );
     }
   }, [isOpen, isManualAssign, orderId]);
+
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogAccessibility(isOpen, onClose, dialogRef);
 
   if (!isOpen) return null;
 
@@ -96,18 +100,25 @@ export function OrderReassignModal({
 
   return (
     <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={isManualAssign ? 'Manual Rider Assignment' : 'Emergency Mid-Trip Reassignment'}
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div className="bg-white border border-slate-200 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-5 animate-in fade-in zoom-in-95 duration-150">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="order-reassign-modal-title"
+        tabIndex={-1}
+        className="bg-white border border-slate-200 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-5 animate-in fade-in zoom-in-95 duration-150"
+      >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-200 pb-3">
           <div className="flex items-center gap-2">
             <Zap className="w-5 h-5 text-bayniks-orange" />
             <div>
-              <h3 className="text-sm font-bold text-slate-900">
+              <h3 id="order-reassign-modal-title" className="text-sm font-bold text-slate-900">
                 {isManualAssign ? 'Manual Rider Assignment' : 'Emergency Mid-Trip Reassignment'}
               </h3>
               <p className="text-[11px] font-mono text-bayniks-orange font-bold">
@@ -118,6 +129,7 @@ export function OrderReassignModal({
           <button
             type="button"
             aria-label="Close reassignment modal"
+            data-testid="reassign-modal-close-btn"
             onClick={onClose}
             className="text-slate-400 hover:text-slate-700 p-1 rounded-lg cursor-pointer"
           >
@@ -135,8 +147,12 @@ export function OrderReassignModal({
         <form onSubmit={handleConfirmReassignment} className="space-y-4 text-xs">
           {/* Reason Input */}
           <div className="space-y-1">
-            <label className="text-slate-700 font-bold">Incident / Reassignment Reason</label>
+            <label htmlFor="reassign-reason-input" className="block text-slate-700 font-bold">
+              Incident / Reassignment Reason
+            </label>
             <input
+              id="reassign-reason-input"
+              name="reassignmentReason"
               type="text"
               value={reason}
               onChange={(e) => setReason(e.target.value)}
@@ -147,13 +163,13 @@ export function OrderReassignModal({
           </div>
 
           {/* Replacement Rider Selector */}
-          <div className="space-y-1.5">
-            <label className="text-slate-700 font-bold flex items-center justify-between">
+          <fieldset className="space-y-1.5 border-0 p-0 m-0 min-w-0">
+            <legend className="w-full text-slate-700 font-bold flex items-center justify-between">
               <span>Select Verified Replacement Rider</span>
               <span className="text-[11px] font-mono text-emerald-700 font-bold">
                 {candidateBikes.length} Available Couriers
               </span>
-            </label>
+            </legend>
 
             {candidateBikes.length === 0 ? (
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-slate-500 text-center font-mono text-[11px]">
@@ -164,16 +180,25 @@ export function OrderReassignModal({
                 {candidateBikes.map((bike) => {
                   const isSelected = selectedRiderId === bike.riderUserId;
                   return (
-                    <div
+                    <label
                       key={bike.riderUserId}
-                      onClick={() => setSelectedRiderId(bike.riderUserId)}
-                      className={`p-3 rounded-xl border cursor-pointer transition-all flex items-center justify-between ${
+                      htmlFor={`replacement-rider-${bike.riderUserId}`}
+                      className={`p-3 rounded-xl border cursor-pointer transition-all flex items-center justify-between focus-within:ring-2 focus-within:ring-bayniks-orange ${
                         isSelected
                           ? 'bg-orange-50 border-bayniks-orange text-slate-900 ring-1 ring-bayniks-orange shadow-sm'
                           : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-slate-100'
                       }`}
                     >
                       <div className="flex items-center gap-2.5">
+                        <input
+                          id={`replacement-rider-${bike.riderUserId}`}
+                          type="radio"
+                          name="replacementRiderId"
+                          value={bike.riderUserId}
+                          checked={isSelected}
+                          onChange={() => setSelectedRiderId(bike.riderUserId)}
+                          className="w-4 h-4 accent-bayniks-orange shrink-0"
+                        />
                         <Bike className="w-4 h-4 text-bayniks-orange shrink-0" />
                         <div>
                           <div className="font-bold text-slate-900">{bike.fullName}</div>
@@ -188,12 +213,12 @@ export function OrderReassignModal({
                           AVAILABLE
                         </span>
                       </div>
-                    </div>
+                    </label>
                   );
                 })}
               </div>
             )}
-          </div>
+          </fieldset>
 
           <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600 leading-relaxed font-mono flex items-start gap-1.5">
             <Info className="w-4 h-4 text-sky-600 flex-shrink-0 mt-0.5" />

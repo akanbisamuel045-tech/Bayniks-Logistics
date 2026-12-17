@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { useDialogAccessibility } from './useDialogAccessibility';
 import {
   CheckCircle2,
   ExternalLink,
@@ -38,6 +39,8 @@ export function DeliveryDetailDrawer({
   onCancelOrder: (d: AdminDeliveryItem) => void;
   isActionPending: boolean;
 }) {
+  const drawerRef = useRef<HTMLDivElement>(null);
+  useDialogAccessibility(Boolean(delivery), onClose, drawerRef);
   if (!delivery) return null;
   const canIntervene = ['searching_rider', 'rider_assigned', 'arrived_pickup', 'in_transit', 'arrived_dropoff'].includes(
     delivery.status
@@ -46,11 +49,20 @@ export function DeliveryDetailDrawer({
   return (
     <div className="fixed inset-0 z-50 flex justify-end" data-testid="delivery-detail-drawer">
       <div className="fixed inset-0 bg-black/40" onClick={onClose} aria-hidden="true" />
-      <div className="relative w-full max-w-lg bg-white h-full border-l border-[#E5EAE6] shadow-2xl flex flex-col z-10 overflow-hidden">
+      <div
+        ref={drawerRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="delivery-drawer-title"
+        tabIndex={-1}
+        className="relative w-full max-w-lg bg-white h-full border-l border-[#E5EAE6] shadow-2xl flex flex-col z-10 overflow-hidden"
+      >
         <div className="px-6 py-5 border-b border-[#E5EAE6] flex items-center justify-between">
           <div>
             <div className="flex items-center gap-2">
-              <h2 className="text-lg font-semibold text-[#202822]">{delivery.trackingCode}</h2>
+              <h2 id="delivery-drawer-title" className="text-lg font-semibold text-[#202822]">
+                {delivery.trackingCode}
+              </h2>
               <span
                 className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border uppercase ${statusBadgeStyle(
                   delivery.status
@@ -311,15 +323,26 @@ export function RiderProfileDrawer({
   onToggleStatus: (rider: AdminRiderItem, action: 'activate' | 'suspend') => void;
   isActionPending: boolean;
 }) {
+  const drawerRef = useRef<HTMLDivElement>(null);
+  useDialogAccessibility(Boolean(rider), onClose, drawerRef);
   if (!rider) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end" data-testid="rider-profile-drawer">
       <div className="fixed inset-0 bg-black/40" onClick={onClose} aria-hidden="true" />
-      <div className="relative w-full max-w-lg bg-white h-full border-l border-[#E5EAE6] shadow-2xl flex flex-col z-10 overflow-hidden">
+      <div
+        ref={drawerRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="rider-drawer-title"
+        tabIndex={-1}
+        className="relative w-full max-w-lg bg-white h-full border-l border-[#E5EAE6] shadow-2xl flex flex-col z-10 overflow-hidden"
+      >
         <div className="px-6 py-5 border-b border-[#E5EAE6] flex items-center justify-between">
           <div>
-            <h2 className="text-lg font-semibold text-[#202822]">{rider.fullName}</h2>
+            <h2 id="rider-drawer-title" className="text-lg font-semibold text-[#202822]">
+              {rider.fullName}
+            </h2>
             <p className="text-xs text-[#69756D]">
               {rider.plateNumber} • {rider.phone}
             </p>
@@ -431,16 +454,27 @@ export function CustomerDetailDrawer({
   deliveries: AdminDeliveryItem[];
   onClose: () => void;
 }) {
+  const drawerRef = useRef<HTMLDivElement>(null);
+  useDialogAccessibility(Boolean(customer), onClose, drawerRef);
   if (!customer) return null;
   const customerOrders = deliveries.filter((d) => d.customerId === customer.id);
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end" data-testid="customer-detail-drawer">
       <div className="fixed inset-0 bg-black/40" onClick={onClose} aria-hidden="true" />
-      <div className="relative w-full max-w-lg bg-white h-full border-l border-[#E5EAE6] shadow-2xl flex flex-col z-10 overflow-hidden">
+      <div
+        ref={drawerRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="customer-drawer-title"
+        tabIndex={-1}
+        className="relative w-full max-w-lg bg-white h-full border-l border-[#E5EAE6] shadow-2xl flex flex-col z-10 overflow-hidden"
+      >
         <div className="px-6 py-5 border-b border-[#E5EAE6] flex items-center justify-between">
           <div>
-            <h2 className="text-lg font-semibold text-[#202822]">{customer.fullName}</h2>
+            <h2 id="customer-drawer-title" className="text-lg font-semibold text-[#202822]">
+              {customer.fullName}
+            </h2>
             <p className="text-xs text-[#69756D]">
               {customer.phone} {customer.email ? `• ${customer.email}` : ''}
             </p>

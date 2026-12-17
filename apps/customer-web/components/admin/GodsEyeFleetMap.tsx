@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { StyleSpecification } from 'maplibre-gl';
@@ -44,6 +44,57 @@ const GODS_EYE_MAP_STYLE: StyleSpecification = {
     },
   ],
 };
+
+export interface SpiderfyOffset {
+  offsetX: number;
+  offsetY: number;
+  clusterSize: number;
+  clusterIndex: number;
+}
+
+/**
+ * Spreads bikes that share identical coordinates (e.g. stationary riders at the same hub)
+ * onto a deterministic elliptical ring so every marker stays visible and clickable.
+ */
+export function computeSpiderfiedOffsets(
+  bikes: FleetBikeTelemetryItem[]
+): Map<string, SpiderfyOffset> {
+  const buckets = new Map<string, FleetBikeTelemetryItem[]>();
+  bikes.forEach((bike) => {
+    const key = `${bike.lat.toFixed(4)}:${bike.lng.toFixed(4)}`;
+    const arr = buckets.get(key) || [];
+    arr.push(bike);
+    buckets.set(key, arr);
+  });
+
+  const result = new Map<string, SpiderfyOffset>();
+  buckets.forEach((group) => {
+    if (group.length === 1) {
+      result.set(group[0]!.riderUserId, {
+        offsetX: 0,
+        offsetY: 0,
+        clusterSize: 1,
+        clusterIndex: 0,
+      });
+      return;
+    }
+    group.forEach((bike, idx) => {
+      const ring = Math.floor(idx / 8);
+      const ringSize = Math.min(8, group.length - ring * 8);
+      const idxInRing = idx % 8;
+      const angle = (2 * Math.PI * idxInRing) / ringSize - Math.PI / 2;
+      const radiusX = (group.length === 2 ? 56 : 70) + ring * 44;
+      const radiusY = (group.length === 2 ? 26 : 48) + ring * 34;
+      result.set(bike.riderUserId, {
+        offsetX: Math.round(Math.cos(angle) * radiusX),
+        offsetY: Math.round(Math.sin(angle) * radiusY),
+        clusterSize: group.length,
+        clusterIndex: idx,
+      });
+    });
+  });
+  return result;
+}
 
 function hasWebGLSupport(): boolean {
   if (typeof window === 'undefined' || typeof document === 'undefined') return false;
@@ -123,6 +174,19 @@ export function GodsEyeFleetMap({
       onSelectBike(bike);
     }
   };
+
+  const spiderOffsets = useMemo(() => computeSpiderfiedOffsets(filteredBikes), [filteredBikes]);
+
+  useEffect(() => {
+    if (!selectedBike) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSelectedBike(null);
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [selectedBike]);
 
   // Initialize MapLibre GL JS with GeoJSON Clustering Source
   useEffect(() => {
@@ -218,9 +282,24 @@ export function GodsEyeFleetMap({
     markersRef.current = [];
 
     filteredBikes.forEach((bike) => {
-      const el = document.createElement('div');
-      el.className = 'flex flex-col items-center cursor-pointer group';
+      const offset = spiderOffsets.get(bike.riderUserId) || {
+        offsetX: 0,
+        offsetY: 0,
+        clusterSize: 1,
+        clusterIndex: 0,
+      };
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.className =
+        'flex flex-col items-center cursor-pointer group rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C64B16]';
+      el.style.background = 'transparent';
+      el.style.border = '0';
+      el.style.padding = '0';
       el.setAttribute('data-testid', `godseye-bike-marker-${bike.plateNumber}`);
+      el.setAttribute(
+        'aria-label',
+        `${bike.fullName}, plate ${bike.plateNumber}, ${bike.status}, ${bike.speed} km/h`
+      );
 
       const bgColor = bike.isMockLocation
         ? '#E11D48'
@@ -240,13 +319,29 @@ export function GodsEyeFleetMap({
       `;
 
       el.addEventListener('click', () => handleBikeClick(bike));
+      el.addEventListener('mouseenter', () => {
+        el.style.zIndex = '40';
+      });
+      el.addEventListener('focus', () => {
+        el.style.zIndex = '40';
+      });
+      el.addEventListener('mouseleave', () => {
+        el.style.zIndex = '';
+      });
+      el.addEventListener('blur', () => {
+        el.style.zIndex = '';
+      });
 
-      const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
+      const marker = new maplibregl.Marker({
+        element: el,
+        anchor: 'center',
+        offset: [offset.offsetX, offset.offsetY],
+      })
         .setLngLat(toGeoJsonPoint({ lat: bike.lat, lng: bike.lng }).coordinates)
         .addTo(map);
       markersRef.current.push(marker);
     });
-  }, [webglSupported, filteredBikes]);
+  }, [webglSupported, filteredBikes, spiderOffsets]);
 
   return (
     <div
@@ -328,6 +423,7 @@ export function GodsEyeFleetMap({
               onClick={onRefresh}
               disabled={isLoading}
               title="Refresh radar"
+              aria-label="Refresh fleet radar"
               className="p-1.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-white shadow-sm transition-colors text-xs"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
@@ -340,6 +436,8 @@ export function GodsEyeFleetMap({
       <div className="px-4 py-2 bg-slate-50/80 border-b border-slate-200 flex items-center justify-between gap-3 text-xs font-mono z-20">
         <input
           type="search"
+          id="godseye-fleet-search"
+          aria-label="Filter fleet map by plate, rider name, or tracking code"
           name="fleet-search-filter"
           autoComplete="off"
           value={searchQuery}
@@ -387,8 +485,14 @@ export function GodsEyeFleetMap({
             {filteredBikes.map((bike) => {
               const deltaLat = (bike.lat - LAGOS_CENTER.lat) * 2600;
               const deltaLng = (bike.lng - LAGOS_CENTER.lng) * 2600;
-              const clampedX = Math.max(-320, Math.min(320, deltaLng));
-              const clampedY = Math.max(-200, Math.min(200, -deltaLat));
+              const offset = spiderOffsets.get(bike.riderUserId) || {
+                offsetX: 0,
+                offsetY: 0,
+                clusterSize: 1,
+                clusterIndex: 0,
+              };
+              const clampedX = Math.max(-320, Math.min(320, deltaLng + offset.offsetX));
+              const clampedY = Math.max(-200, Math.min(200, -deltaLat + offset.offsetY));
 
               const isSelected = selectedBike?.riderUserId === bike.riderUserId;
 
@@ -402,15 +506,18 @@ export function GodsEyeFleetMap({
               }
 
               return (
-                <div
+                <button
+                  type="button"
                   key={bike.riderUserId}
                   data-testid={`godseye-bike-marker-${bike.plateNumber}`}
                   data-lnglat={`${bike.lng.toFixed(4)},${bike.lat.toFixed(4)}`}
+                  data-spiderfy-offset={`${offset.offsetX},${offset.offsetY}`}
+                  aria-label={`${bike.fullName}, plate ${bike.plateNumber}, ${bike.status}, ${bike.speed} km/h`}
                   style={{
                     transform: `translate(${clampedX}px, ${clampedY}px)`,
                   }}
                   onClick={() => handleBikeClick(bike)}
-                  className="absolute z-20 flex flex-col items-center cursor-pointer group transition-transform duration-300"
+                  className="absolute z-20 hover:z-30 focus-visible:z-30 flex flex-col items-center cursor-pointer group transition-transform duration-300 bg-transparent border-0 p-0 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C64B16]"
                 >
                   <div className="relative">
                     <div
@@ -437,7 +544,7 @@ export function GodsEyeFleetMap({
                     <span className="font-bold text-slate-900">{bike.plateNumber}</span>
                     <span className="text-slate-500">({bike.speed}km/h)</span>
                   </div>
-                </div>
+                </button>
               );
             })}
 
@@ -452,7 +559,11 @@ export function GodsEyeFleetMap({
 
       {/* Selected Bike Quick Inspector Drawer */}
       {selectedBike && (
-        <div className="p-4 bg-white border-t border-slate-200 flex flex-wrap items-center justify-between gap-4 z-30 shadow-md">
+        <div
+          role="region"
+          aria-label="Selected bike telemetry"
+          className="p-4 bg-white border-t border-slate-200 flex flex-wrap items-center justify-between gap-4 z-30 shadow-md"
+        >
           <div className="flex items-center gap-3">
             <div
               className={`w-10 h-10 rounded-xl flex items-center justify-center text-base font-bold ${
@@ -550,6 +661,7 @@ export function GodsEyeFleetMap({
             <button
               type="button"
               aria-label="Close bike telemetry"
+              data-testid="radar-close-telemetry-btn"
               onClick={() => setSelectedBike(null)}
               className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 text-xs cursor-pointer"
             >

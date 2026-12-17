@@ -467,6 +467,7 @@ export function AdminPricingSection({
           </label>
           <input
             id="pricing-base-fare"
+            name="defaultBaseFareNaira"
             type="number"
             min={100}
             max={50000}
@@ -481,6 +482,7 @@ export function AdminPricingSection({
           </label>
           <input
             id="pricing-per-km"
+            name="perKmRateNaira"
             type="number"
             min={50}
             max={10000}
@@ -495,6 +497,7 @@ export function AdminPricingSection({
           </label>
           <input
             id="pricing-commission"
+            name="commissionPercent"
             type="number"
             min={5}
             max={50}
@@ -521,7 +524,8 @@ export function AdminPricingSection({
               </label>
               <input
                 id={`surge-${z.id}`}
-                aria-label={`Surge multiplier for ${z.name}`}
+                name={`surgeMultiplier-${z.id}`}
+                aria-label={`Surge Multiplier (${z.name})`}
                 type="number"
                 step="0.1"
                 min="1"
@@ -564,6 +568,7 @@ export function AdminPricingSection({
             </label>
             <input
               id="promo-code-input"
+              name="promoCode"
               type="text"
               placeholder="e.g. LAGOS20"
               value={newPromoCode}
@@ -577,6 +582,7 @@ export function AdminPricingSection({
             </label>
             <input
               id="promo-desc-input"
+              name="promoDescription"
               type="text"
               placeholder="Weekend express promo"
               value={newPromoDesc}
@@ -590,6 +596,7 @@ export function AdminPricingSection({
             </label>
             <input
               id="promo-discount-input"
+              name="promoDiscountPercent"
               type="number"
               min={1}
               max={90}
@@ -604,6 +611,7 @@ export function AdminPricingSection({
             </label>
             <input
               id="promo-maxcap-input"
+              name="promoMaxCapNaira"
               type="number"
               min={0}
               max={100000}
@@ -1230,7 +1238,7 @@ export function AdminSettingsSection({
                   onClick={() => onChangePanel(c.id)}
                   className="text-xs font-semibold text-[#C64B16] hover:underline text-left cursor-pointer"
                 >
-                  Review area →
+                  Review {c.title} →
                 </button>
               </div>
             );
@@ -1285,6 +1293,7 @@ export function AdminSettingsSection({
                 </label>
                 <input
                   id="cfg-platform-name"
+                  name="platformName"
                   type="text"
                   value={draft.general.platformName}
                   onChange={(e) =>
@@ -1299,6 +1308,7 @@ export function AdminSettingsSection({
                 </label>
                 <input
                   id="cfg-support-email"
+                  name="supportEmail"
                   type="email"
                   value={draft.general.supportEmail}
                   onChange={(e) =>
@@ -1313,6 +1323,7 @@ export function AdminSettingsSection({
                 </label>
                 <input
                   id="cfg-support-phone"
+                  name="supportPhone"
                   type="tel"
                   value={draft.general.supportPhone}
                   onChange={(e) =>
@@ -1327,6 +1338,7 @@ export function AdminSettingsSection({
                 </label>
                 <select
                   id="cfg-timezone"
+                  name="timezone"
                   value={draft.general.timezone}
                   onChange={(e) =>
                     setDraft({ ...draft, general: { ...draft.general, timezone: e.target.value } })
@@ -1361,6 +1373,7 @@ export function AdminSettingsSection({
                 </label>
                 <input
                   id="cfg-entity-name"
+                  name="legalEntityName"
                   type="text"
                   value={draft.business.legalEntityName}
                   onChange={(e) =>
@@ -1375,6 +1388,7 @@ export function AdminSettingsSection({
                 </label>
                 <select
                   id="cfg-currency"
+                  name="settlementCurrency"
                   value={draft.business.currency}
                   onChange={(e) =>
                     setDraft({ ...draft, business: { ...draft.business, currency: e.target.value } })
@@ -1396,6 +1410,7 @@ export function AdminSettingsSection({
                 </label>
                 <select
                   id="cfg-payout-cadence"
+                  name="payoutCadence"
                   value={draft.business.payoutCadence}
                   onChange={(e) =>
                     setDraft({ ...draft, business: { ...draft.business, payoutCadence: e.target.value } })
@@ -1432,6 +1447,7 @@ export function AdminSettingsSection({
                   </label>
                   <input
                     id="cfg-dispatch-radius"
+                    name="maxDispatchRadiusKm"
                     type="number"
                     min={1}
                     max={50}
@@ -1451,6 +1467,7 @@ export function AdminSettingsSection({
                   </label>
                   <input
                     id="cfg-max-active-orders"
+                    name="maxActiveOrdersPerRider"
                     type="number"
                     min={1}
                     max={10}
@@ -1461,9 +1478,10 @@ export function AdminSettingsSection({
                 </div>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
-                <label className="flex items-center gap-2 font-medium text-[#202822]">
+                <label htmlFor="cfg-auto-assign" className="flex items-center gap-2 font-medium text-[#202822]">
                   <input
                     id="cfg-auto-assign"
+                    name="autoAssignEnabled"
                     type="checkbox"
                     checked={draft.operations.autoAssignEnabled}
                     onChange={(e) =>
@@ -1475,9 +1493,10 @@ export function AdminSettingsSection({
                   />
                   <span>Auto-Assign Nearest Courier</span>
                 </label>
-                <label className="flex items-center gap-2 font-medium text-[#202822]">
+                <label htmlFor="cfg-require-pin" className="flex items-center gap-2 font-medium text-[#202822]">
                   <input
                     id="cfg-require-pin"
+                    name="requireDeliveryPin"
                     type="checkbox"
                     checked={draft.operations.requireDeliveryPin}
                     onChange={(e) =>
@@ -1489,9 +1508,10 @@ export function AdminSettingsSection({
                   />
                   <span>Require 4-digit Delivery PIN</span>
                 </label>
-                <label className="flex items-center gap-2 font-medium text-[#202822]">
+                <label htmlFor="cfg-require-pod" className="flex items-center gap-2 font-medium text-[#202822]">
                   <input
                     id="cfg-require-pod"
+                    name="requirePodPhoto"
                     type="checkbox"
                     checked={draft.operations.requirePodPhoto}
                     onChange={(e) =>
@@ -1509,9 +1529,10 @@ export function AdminSettingsSection({
 
           {panel === 'notifications' && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-              <label className="flex items-center gap-2 font-medium text-[#202822]">
+              <label htmlFor="cfg-sos-alerts" className="flex items-center gap-2 font-medium text-[#202822]">
                 <input
                   id="cfg-sos-alerts"
+                  name="sosAlertsEnabled"
                   type="checkbox"
                   checked={draft.notifications.sosAlertsEnabled}
                   onChange={(e) =>
@@ -1523,9 +1544,10 @@ export function AdminSettingsSection({
                 />
                 <span>Real-time Rider SOS Alert Banner</span>
               </label>
-              <label className="flex items-center gap-2 font-medium text-[#202822]">
+              <label htmlFor="cfg-kyc-alerts" className="flex items-center gap-2 font-medium text-[#202822]">
                 <input
                   id="cfg-kyc-alerts"
+                  name="kycAlertsEnabled"
                   type="checkbox"
                   checked={draft.notifications.kycAlertsEnabled}
                   onChange={(e) =>
@@ -1537,9 +1559,10 @@ export function AdminSettingsSection({
                 />
                 <span>Pending KYC Verification Alerts</span>
               </label>
-              <label className="flex items-center gap-2 font-medium text-[#202822]">
+              <label htmlFor="cfg-dispute-alerts" className="flex items-center gap-2 font-medium text-[#202822]">
                 <input
                   id="cfg-dispute-alerts"
+                  name="disputeAlertsEnabled"
                   type="checkbox"
                   checked={draft.notifications.disputeAlertsEnabled}
                   onChange={(e) =>
@@ -1551,9 +1574,10 @@ export function AdminSettingsSection({
                 />
                 <span>Order Dispute &amp; Incident Alerts</span>
               </label>
-              <label className="flex items-center gap-2 font-medium text-[#202822]">
+              <label htmlFor="cfg-email-digest" className="flex items-center gap-2 font-medium text-[#202822]">
                 <input
                   id="cfg-email-digest"
+                  name="emailDigestEnabled"
                   type="checkbox"
                   checked={draft.notifications.emailDigestEnabled}
                   onChange={(e) =>
@@ -1576,6 +1600,7 @@ export function AdminSettingsSection({
                 </label>
                 <input
                   id="cfg-min-password-length"
+                  name="minPasswordLength"
                   type="number"
                   min={6}
                   max={32}
@@ -1595,6 +1620,7 @@ export function AdminSettingsSection({
                 </label>
                 <input
                   id="cfg-session-timeout"
+                  name="sessionTimeoutMinutes"
                   type="number"
                   min={15}
                   max={1440}
@@ -1608,9 +1634,10 @@ export function AdminSettingsSection({
                   className="w-full h-10 px-3 rounded-lg border border-[#E5EAE6]"
                 />
               </div>
-              <label className="flex items-center gap-2 pt-6 font-medium text-[#202822]">
+              <label htmlFor="cfg-require-2fa" className="flex items-center gap-2 pt-6 font-medium text-[#202822]">
                 <input
                   id="cfg-require-2fa"
+                  name="require2FAForAdmins"
                   type="checkbox"
                   checked={draft.security.require2FAForAdmins}
                   onChange={(e) =>
