@@ -20,7 +20,7 @@ export function resolveApiBaseUrl(override?: string): string {
   if (override) return override.replace(/\/+$/, '');
   const envUrl = (import.meta as any).env?.VITE_API_BASE_URL || '';
   if (typeof envUrl === 'string' && envUrl.trim()) return envUrl.replace(/\/+$/, '');
-  return (import.meta as any).env?.MODE === 'test' ? '' : 'http://localhost:4000';
+  return (import.meta as any).env?.MODE === 'test' ? '' : 'https://bayniks-logistics.onrender.com';
 }
 
 export function resolveWsUrl(override?: string): string {
