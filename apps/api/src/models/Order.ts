@@ -39,11 +39,21 @@ export interface IOrderMessage {
   createdAt: Date;
 }
 
+export interface IOrderCaseNote {
+  _id?: Types.ObjectId;
+  authorName: string;
+  text: string;
+  createdAt: Date;
+}
+
 export interface IOrderIncident {
   _id?: Types.ObjectId;
   riderId: Types.ObjectId;
   incidentType: 'breakdown' | 'severe_weather' | 'customer_unreachable' | 'traffic_gridlock' | 'other';
   description: string;
+  status?: 'open' | 'resolved';
+  resolutionNote?: string;
+  notes?: IOrderCaseNote[];
   loggedAt: Date;
 }
 
@@ -53,6 +63,7 @@ export interface IOrderDispute {
   topic: string;
   details?: string;
   status: 'open' | 'resolved';
+  notes?: IOrderCaseNote[];
   createdAt: Date;
 }
 
@@ -373,6 +384,21 @@ export const OrderSchema = new Schema<IOrder>(
               required: true,
             },
             description: { type: String, required: true, trim: true },
+            status: { type: String, enum: ['open', 'resolved'], default: 'open' },
+            resolutionNote: { type: String, trim: true, maxlength: 1000 },
+            notes: {
+              type: [
+                new Schema<IOrderCaseNote>(
+                  {
+                    authorName: { type: String, required: true, trim: true },
+                    text: { type: String, required: true, trim: true, maxlength: 1000 },
+                    createdAt: { type: Date, default: Date.now },
+                  },
+                  { _id: true }
+                ),
+              ],
+              default: [],
+            },
             loggedAt: { type: Date, default: Date.now },
           },
           { _id: true }
@@ -388,6 +414,19 @@ export const OrderSchema = new Schema<IOrder>(
             topic: { type: String, required: true, trim: true, maxlength: 200 },
             details: { type: String, trim: true, maxlength: 1000 },
             status: { type: String, enum: ['open', 'resolved'], default: 'open' },
+            notes: {
+              type: [
+                new Schema<IOrderCaseNote>(
+                  {
+                    authorName: { type: String, required: true, trim: true },
+                    text: { type: String, required: true, trim: true, maxlength: 1000 },
+                    createdAt: { type: Date, default: Date.now },
+                  },
+                  { _id: true }
+                ),
+              ],
+              default: [],
+            },
             createdAt: { type: Date, default: Date.now },
           },
           { _id: true }

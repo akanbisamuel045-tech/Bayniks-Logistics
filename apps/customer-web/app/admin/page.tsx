@@ -33,11 +33,16 @@ import {
   CustomerDetailDrawer,
 } from '../../components/admin/AdminDrawers';
 import {
+  CreateManualOrderModal,
+  OnboardRiderModal,
+} from '../../components/admin/AdminActionModals';
+import {
   AdminCustomerItem,
   AdminDashboardSnapshot,
   AdminDeliveryItem,
   AdminRiderItem,
   AdminSectionId,
+  AdminStaffItem,
   DateRangePreset,
   formatWatDateTime,
 } from '../../components/admin/adminTypes';
@@ -147,10 +152,12 @@ function AdminCommandCenterContent() {
   const [activeSection, setActiveSection] = useState<AdminSectionId>('overview');
   const [financeTab, setFinanceTab] = useState<'overview' | 'transactions' | 'payouts' | 'refunds'>('overview');
   const [supportTab, setSupportTab] = useState<'overview' | 'disputes' | 'incidents'>('overview');
-  const [staffTab, setStaffTab] = useState<'overview' | 'directory' | 'roles'>('overview');
+  const [staffTab, setStaffTab] = useState<'overview' | 'directory' | 'roles' | 'audit-logs'>('overview');
   const [settingsPanel, setSettingsPanel] = useState<
     'overview' | 'general' | 'business' | 'operations' | 'notifications' | 'integrations' | 'security'
   >('overview');
+  const [manualOrderModalOpen, setManualOrderModalOpen] = useState(false);
+  const [addRiderModalOpen, setAddRiderModalOpen] = useState(false);
 
   const [dateRange, setDateRange] = useState<DateRangePreset>('all');
   const [customFrom, setCustomFrom] = useState<string>('');
@@ -239,7 +246,10 @@ function AdminCommandCenterContent() {
     if (matched === 'support' && (rawSub === 'overview' || rawSub === 'disputes' || rawSub === 'incidents')) {
       setSupportTab(rawSub);
     }
-    if (matched === 'staff' && (rawSub === 'overview' || rawSub === 'directory' || rawSub === 'roles')) {
+    if (
+      matched === 'staff' &&
+      (rawSub === 'overview' || rawSub === 'directory' || rawSub === 'roles' || rawSub === 'audit-logs')
+    ) {
       setStaffTab(rawSub);
     }
     if (
@@ -272,7 +282,10 @@ function AdminCommandCenterContent() {
         setFinanceTab(sub);
       } else if (section === 'support' && (sub === 'overview' || sub === 'disputes' || sub === 'incidents')) {
         setSupportTab(sub);
-      } else if (section === 'staff' && (sub === 'overview' || sub === 'directory' || sub === 'roles')) {
+      } else if (
+        section === 'staff' &&
+        (sub === 'overview' || sub === 'directory' || sub === 'roles' || sub === 'audit-logs')
+      ) {
         setStaffTab(sub);
       } else if (
         section === 'settings' &&
@@ -438,14 +451,14 @@ function AdminCommandCenterContent() {
     };
   }, []);
 
-  const callAdminPatch = useCallback(
-    async (path: string, body: unknown, successMessage: string) => {
+  const callAdminRequest = useCallback(
+    async (method: 'POST' | 'PATCH', path: string, body: unknown, successMessage: string) => {
       setIsSavingAction(true);
       try {
         const apiOrigin = resolveApiOrigin();
         const { token } = getStoredAuth();
         const res = await fetch(`${apiOrigin}${path}`, {
-          method: 'PATCH',
+          method,
           headers: {
             'Content-Type': 'application/json',
             ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -474,6 +487,12 @@ function AdminCommandCenterContent() {
       }
     },
     [fetchSnapshot]
+  );
+
+  const callAdminPatch = useCallback(
+    (path: string, body: unknown, successMessage: string) =>
+      callAdminRequest('PATCH', path, body, successMessage),
+    [callAdminRequest]
   );
 
   const handleSaveServiceAreas = useCallback(
@@ -526,11 +545,11 @@ function AdminCommandCenterContent() {
   );
 
   const handleResolveDispute = useCallback(
-    async (orderId: string, disputeId: string) => {
+    async (orderId: string, disputeId: string, kind?: 'dispute' | 'incident') => {
       await callAdminPatch(
         `/api/v1/admin/disputes/${encodeURIComponent(orderId)}/${encodeURIComponent(disputeId)}`,
-        { status: 'resolved', resolutionNotes: 'Resolved by Admin' },
-        'Dispute marked as resolved.'
+        { status: 'resolved', resolutionNote: 'Resolved by Admin', kind },
+        'Case marked as resolved.'
       );
     },
     [callAdminPatch]
@@ -549,13 +568,153 @@ function AdminCommandCenterContent() {
   );
 
   const handleToggleRiderStatus = useCallback(
-    async (riderProfileId: string, nextStatus: 'available' | 'offline') => {
+    async (riderProfileId: string, action: 'activate' | 'suspend' | 'force_offline') => {
       const ok = await callAdminPatch(
         `/api/v1/admin/riders/${encodeURIComponent(riderProfileId)}/status`,
-        { currentStatus: nextStatus },
-        `Rider status updated to ${nextStatus}.`
+        { action },
+        `Rider ${action.replace('_', ' ')} completed.`
       );
       if (ok) setSelectedRider(null);
+    },
+    [callAdminPatch]
+  );
+
+  const handleCreateManualOrder = useCallback(
+    async (payload: any) => {
+      const ok = await callAdminRequest(
+        'POST',
+        '/api/v1/admin/orders/manual',
+        payload,
+        'Manual dispatch order created.'
+      );
+      if (ok) setManualOrderModalOpen(false);
+    },
+    [callAdminRequest]
+  );
+
+  const handleRefundOrder = useCallback(
+    async (orderId: string, reason: string) => {
+      const ok = await callAdminRequest(
+        'POST',
+        `/api/v1/admin/orders/${encodeURIComponent(orderId)}/refund`,
+        { reason },
+        'Order refunded to customer wallet.'
+      );
+      if (ok) setSelectedDelivery(null);
+    },
+    [callAdminRequest]
+  );
+
+  const handleOnboardRider = useCallback(
+    async (payload: any) => {
+      const ok = await callAdminRequest(
+        'POST',
+        '/api/v1/admin/riders',
+        payload,
+        'New rider onboarded successfully.'
+      );
+      if (ok) setAddRiderModalOpen(false);
+    },
+    [callAdminRequest]
+  );
+
+  const handleToggleRiderDebtLock = useCallback(
+    async (riderProfileId: string, isDebtLocked: boolean) => {
+      const ok = await callAdminPatch(
+        `/api/v1/admin/riders/${encodeURIComponent(riderProfileId)}/debt-lock`,
+        { isDebtLocked },
+        isDebtLocked ? 'Rider debt lock enabled.' : 'Rider debt lock cleared.'
+      );
+      if (ok) setSelectedRider(null);
+    },
+    [callAdminPatch]
+  );
+
+  const handleAdjustWallet = useCallback(
+    async (userId: string, direction: 'credit' | 'debit', amountKobo: number, reason: string) => {
+      await callAdminRequest(
+        'POST',
+        `/api/v1/admin/wallets/${encodeURIComponent(userId)}/adjust`,
+        { direction, amountKobo, reason },
+        `Wallet ${direction} adjustment applied.`
+      );
+    },
+    [callAdminRequest]
+  );
+
+  const handleUpdateCustomerStatus = useCallback(
+    async (userId: string, patch: { isVerified?: boolean; isSuspended?: boolean }) => {
+      const ok = await callAdminPatch(
+        `/api/v1/admin/customers/${encodeURIComponent(userId)}/status`,
+        patch,
+        'Customer account updated.'
+      );
+      if (ok) setSelectedCustomer(null);
+    },
+    [callAdminPatch]
+  );
+
+  const handleInitiatePayout = useCallback(
+    async (payload: { riderUserId: string; amountKobo: number }) => {
+      await callAdminRequest(
+        'POST',
+        '/api/v1/admin/payouts/initiate',
+        payload,
+        'Rider payout initiated.'
+      );
+    },
+    [callAdminRequest]
+  );
+
+  const handleCreateSupportTicket = useCallback(
+    async (payload: { orderId: string; kind: 'dispute' | 'incident'; topic: string; details: string }) => {
+      await callAdminRequest(
+        'POST',
+        '/api/v1/admin/support/tickets',
+        payload,
+        'Support case logged.'
+      );
+    },
+    [callAdminRequest]
+  );
+
+  const handleReplySupportCase = useCallback(
+    async (orderId: string, caseId: string, text: string, resolve: boolean) => {
+      await callAdminRequest(
+        'POST',
+        `/api/v1/admin/disputes/${encodeURIComponent(orderId)}/${encodeURIComponent(caseId)}/reply`,
+        { text, resolve },
+        resolve ? 'Case resolved with note.' : 'Case note added.'
+      );
+    },
+    [callAdminRequest]
+  );
+
+  const handleInviteStaff = useCallback(
+    async (payload: {
+      fullName: string;
+      email: string;
+      phone: string;
+      role: AdminStaffItem['role'];
+      password: string;
+    }) => {
+      await callAdminRequest(
+        'POST',
+        '/api/v1/admin/staff',
+        payload,
+        'Staff operator account created.'
+      );
+    },
+    [callAdminRequest]
+  );
+
+  const handleUpdateStaff = useCallback(
+    async (userId: string, patch: { role?: AdminStaffItem['role']; isSuspended?: boolean }) => {
+      await callAdminPatch(
+        `/api/v1/admin/staff/${encodeURIComponent(userId)}`,
+        patch,
+        'Staff permissions updated.'
+      );
     },
     [callAdminPatch]
   );
@@ -642,7 +801,9 @@ function AdminCommandCenterContent() {
         ? 'Overview'
         : staffTab === 'directory'
           ? 'Staff Directory'
-          : 'Roles & Permissions';
+          : staffTab === 'audit-logs'
+            ? 'Audit Logs'
+            : 'Roles & Permissions';
     }
     if (activeSection === 'settings') {
       return settingsPanel.charAt(0).toUpperCase() + settingsPanel.slice(1);
@@ -824,6 +985,7 @@ function AdminCommandCenterContent() {
           snapshot={snapshot}
           globalSearch={globalSearch}
           onInspectDelivery={setSelectedDelivery}
+          onOpenManualOrder={() => setManualOrderModalOpen(true)}
         />
       )}
 
@@ -834,6 +996,7 @@ function AdminCommandCenterContent() {
           isLoadingKyc={isLoadingSnapshot}
           onRefreshKyc={() => void fetchSnapshot()}
           onInspectRider={setSelectedRider}
+          onOpenAddRider={() => setAddRiderModalOpen(true)}
           globalSearch={globalSearch}
         />
       )}
@@ -860,6 +1023,8 @@ function AdminCommandCenterContent() {
           subTab={financeTab}
           onChangeSubTab={(tab) => handleNavigateSection('finance', tab)}
           onUpdatePayoutStatus={handleUpdatePayoutStatus}
+          onInitiatePayout={handleInitiatePayout}
+          onRefundOrder={handleRefundOrder}
           isSaving={isSavingAction}
         />
       )}
@@ -872,7 +1037,19 @@ function AdminCommandCenterContent() {
         />
       )}
 
-      {activeSection === 'analytics' && <AdminAnalyticsSection snapshot={snapshot} />}
+      {activeSection === 'analytics' && (
+        <AdminAnalyticsSection
+          snapshot={snapshot}
+          dateRange={dateRange}
+          customFrom={customFrom}
+          customTo={customTo}
+          onChangeDateRange={(r) => setDateRange(r)}
+          onChangeCustomRange={(from, to) => {
+            setCustomFrom(from);
+            setCustomTo(to);
+          }}
+        />
+      )}
 
       {activeSection === 'support' && (
         <AdminSupportSection
@@ -880,6 +1057,8 @@ function AdminCommandCenterContent() {
           subTab={supportTab}
           onChangeSubTab={(tab) => handleNavigateSection('support', tab)}
           onResolveDispute={handleResolveDispute}
+          onCreateTicket={handleCreateSupportTicket}
+          onAddCaseNote={handleReplySupportCase}
           isSaving={isSavingAction}
         />
       )}
@@ -889,6 +1068,9 @@ function AdminCommandCenterContent() {
           snapshot={snapshot}
           subTab={staffTab}
           onChangeSubTab={(tab) => handleNavigateSection('staff', tab)}
+          onInviteStaff={handleInviteStaff}
+          onUpdateStaff={handleUpdateStaff}
+          isSaving={isSavingAction}
         />
       )}
 
@@ -908,15 +1090,23 @@ function AdminCommandCenterContent() {
         onClose={() => setSelectedDelivery(null)}
         onOpenReassign={(d) => handleOpenReassign(d.id, d.trackingCode, d.riderId || '')}
         onCancelOrder={(d) => void handleCancelOrder(d.id, 'Cancelled by Admin')}
+        onRefundOrder={(d, reason) => handleRefundOrder(d.id, reason)}
         isActionPending={isSavingAction}
       />
 
       <RiderProfileDrawer
         rider={selectedRider}
+        deliveries={snapshot.deliveries}
+        transactions={snapshot.finance.transactions}
         onClose={() => setSelectedRider(null)}
-        onToggleStatus={(rider, action) =>
-          void handleToggleRiderStatus(rider.profileId, action === 'activate' ? 'available' : 'offline')
-        }
+        onToggleStatus={(rider, action) => void handleToggleRiderStatus(rider.profileId, action)}
+        onForceOffline={(rider) => void handleToggleRiderStatus(rider.profileId, 'force_offline')}
+        onToggleDebtLock={(rider, nextLocked) => void handleToggleRiderDebtLock(rider.profileId, nextLocked)}
+        onAdjustWallet={handleAdjustWallet}
+        onSelectOrder={(order) => {
+          setSelectedRider(null);
+          setSelectedDelivery(order);
+        }}
         isActionPending={isSavingAction}
       />
 
@@ -924,6 +1114,30 @@ function AdminCommandCenterContent() {
         customer={selectedCustomer}
         deliveries={snapshot.deliveries}
         onClose={() => setSelectedCustomer(null)}
+        isActionPending={isSavingAction}
+        onUpdateStatus={handleUpdateCustomerStatus}
+        onAdjustWallet={handleAdjustWallet}
+        onSelectOrder={(order) => {
+          setSelectedCustomer(null);
+          setSelectedDelivery(order);
+        }}
+      />
+
+      <CreateManualOrderModal
+        isOpen={manualOrderModalOpen}
+        riders={snapshot.riders}
+        customers={snapshot.customers}
+        defaultFareKobo={snapshot.pricing.defaultBaseFareKobo}
+        isSaving={isSavingAction}
+        onClose={() => setManualOrderModalOpen(false)}
+        onSubmit={handleCreateManualOrder}
+      />
+
+      <OnboardRiderModal
+        isOpen={addRiderModalOpen}
+        isSaving={isSavingAction}
+        onClose={() => setAddRiderModalOpen(false)}
+        onSubmit={handleOnboardRider}
       />
 
       {/* Mid-Trip Reassign / Manual Assignment Modal */}
@@ -958,7 +1172,7 @@ export default function AdminCommandCenterPage() {
   return (
     <PortalRoleGuard
       portalName="Command Center"
-      allowedRoles={['admin', 'fleet_owner']}
+      allowedRoles={['admin', 'fleet_owner', 'dispatcher', 'finance_officer', 'support_agent']}
       requiredHint="Sign in with an authorized Admin or Fleet Owner account to view live fleet telemetry, approve rider KYC, or reassign active orders."
     >
       <AdminCommandCenterContent />

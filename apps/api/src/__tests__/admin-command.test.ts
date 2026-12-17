@@ -3,7 +3,7 @@ import request from 'supertest';
 import { createApp } from '../app';
 import { connectMongo, disconnectMongo } from '../config/db';
 import { getRedisClient, closeRedis } from '../config/redis';
-import { User, Order, RiderProfile, AdminConfig } from '../models';
+import { User, Order, RiderProfile, AdminConfig, Wallet, PayoutTransaction, AdminAuditLog } from '../models';
 import mongoose from 'mongoose';
 import { authService } from '../services/auth.service';
 import { toGeoJsonPoint } from '@logistics/shared-types';
@@ -29,11 +29,12 @@ describe('Stage 18: Super-Admin & Fleet Command Center ("God\'s Eye" Radar & Rea
   beforeAll(async () => {
     await connectMongo();
     savedAdminConfig = await AdminConfig.findOne({ key: 'platform_default' }).lean();
-    await User.deleteMany({ phone: { $regex: /^\+234812/ } });
+    await User.deleteMany({ phone: { $regex: /^\+23481[23]/ } });
     await Order.deleteMany({ trackingCode: { $regex: /^LGS-ADM/ } });
     await RiderProfile.deleteMany({
-      plateNumber: { $in: ['KJA-101-AD', 'KJA-102-BF', 'KJA-202-BF', 'IKJ-999-SP', 'APP-777-YY'] },
+      plateNumber: { $in: ['KJA-101-AD', 'KJA-102-BF', 'KJA-202-BF', 'IKJ-999-SP', 'APP-777-YY', 'ADM-999-NG'] },
     });
+    await PayoutTransaction.deleteMany({ payoutId: { $regex: /^PAY-ADM-/ } });
 
     // 1. Create Super-Admin
     const adminUser = await User.create({
@@ -191,9 +192,10 @@ describe('Stage 18: Super-Admin & Fleet Command Center ("God\'s Eye" Radar & Rea
   });
 
   afterAll(async () => {
-    await User.deleteMany({ phone: { $regex: /^\+234812/ } });
-    await RiderProfile.deleteMany({ plateNumber: { $in: ['KJA-101-AD', 'KJA-102-BF', 'KJA-202-BF', 'IKJ-999-SP', 'APP-777-YY'] } });
+    await User.deleteMany({ phone: { $regex: /^\+23481[23]/ } });
+    await RiderProfile.deleteMany({ plateNumber: { $in: ['KJA-101-AD', 'KJA-102-BF', 'KJA-202-BF', 'IKJ-999-SP', 'APP-777-YY', 'ADM-999-NG'] } });
     await Order.deleteMany({ trackingCode: { $regex: /^LGS-ADM/ } });
+    await PayoutTransaction.deleteMany({ payoutId: { $regex: /^PAY-ADM-/ } });
     if (savedAdminConfig) {
       await AdminConfig.findOneAndUpdate(
         { key: 'platform_default' },
@@ -712,5 +714,181 @@ describe('Stage 18: Super-Admin & Fleet Command Center ("God\'s Eye" Radar & Rea
       expect(archivedCustomer.fullName).toBe('Kainul Archived Test');
       expect(archivedCustomer.totalOrders).toBe(1);
     });
+  });
+
+  describe('Suite 6: Full-Stack Section 4 Admin Operations, Finance, Support, Staff & Audit Logs', () => {
+    it('supports manual order creation, atomic refund, rider onboarding, force_offline, debt-lock, wallet adjust, customer status, payout lifecycle, support notes, staff RBAC & audit logs', async () => {
+      // 1. Onboard new rider
+      const onboardRes = await request(app)
+        .post('/api/v1/admin/riders')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          fullName: 'Onboarded Rider Nine',
+          phone: '+2348130009999',
+          email: 'rider9-admtest@bayniks.com',
+          plateNumber: 'ADM-999-NG',
+          ridersCardNumber: 'LAG-ADM-999',
+          homeDepot: 'Ikeja Hub',
+          kycStatus: 'approved',
+        });
+      expect(onboardRes.status).toBe(201);
+      const newRiderUserId = onboardRes.body.user._id;
+      const newRiderProfileId = onboardRes.body.profile._id;
+
+      // 2. Force offline without rejecting KYC, then debt-lock toggle
+      await RiderProfile.findByIdAndUpdate(newRiderProfileId, { status: 'available' });
+      const forceOffRes = await request(app)
+        .patch(`/api/v1/admin/riders/${newRiderProfileId}/status`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ action: 'force_offline' });
+      expect(forceOffRes.status).toBe(200);
+      expect(forceOffRes.body.profile.status).toBe('offline');
+      expect(forceOffRes.body.profile.kycStatus).toBe('approved');
+
+      const lockRes = await request(app)
+        .patch(`/api/v1/admin/riders/${newRiderProfileId}/debt-lock`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ isDebtLocked: true });
+      expect(lockRes.status).toBe(200);
+      expect(lockRes.body.wallet.isDebtLocked).toBe(true);
+
+      const unlockRes = await request(app)
+        .patch(`/api/v1/admin/riders/${newRiderProfileId}/debt-lock`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ isDebtLocked: false });
+      expect(unlockRes.status).toBe(200);
+      expect(unlockRes.body.wallet.isDebtLocked).toBe(false);
+
+      // 3. Atomic Wallet credit + debit + insufficient balance check
+      const creditRes = await request(app)
+        .post(`/api/v1/admin/wallets/${newRiderUserId}/adjust`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ direction: 'credit', amountKobo: 500000, reason: 'Onboarding bonus' });
+      expect(creditRes.status).toBe(200);
+      expect(creditRes.body.wallet.balanceKobo).toBe(500000);
+
+      const badDebitRes = await request(app)
+        .post(`/api/v1/admin/wallets/${newRiderUserId}/adjust`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ direction: 'debit', amountKobo: 900000, reason: 'Too much' });
+      expect(badDebitRes.status).toBe(400);
+
+      // 4. Initiate rider payout + mark failed (refunds wallet atomically)
+      const payoutInitRes = await request(app)
+        .post('/api/v1/admin/payouts/initiate')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ riderUserId: newRiderUserId, amountKobo: 200000 });
+      expect(payoutInitRes.status).toBe(201);
+      expect(payoutInitRes.body.payout.payoutId).toMatch(/^PAY-ADM-/);
+
+      const walletAfterPayout = await Wallet.findOne({ userId: newRiderUserId });
+      expect(walletAfterPayout?.balanceKobo).toBe(300000);
+
+      const failPayoutRes = await request(app)
+        .patch(`/api/v1/admin/payouts/${payoutInitRes.body.payout._id}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ status: 'failed', failureReason: 'Bank timeout' });
+      expect(failPayoutRes.status).toBe(200);
+      const walletAfterFail = await Wallet.findOne({ userId: newRiderUserId });
+      expect(walletAfterFail?.balanceKobo).toBe(500000);
+
+      // 5. Create Manual Dispatch Order & Refund it atomically
+      const manualOrderRes = await request(app)
+        .post('/api/v1/admin/orders/manual')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          customerName: 'Phone Booking Sender',
+          customerPhone: '+2348130008888',
+          pickupAddress: 'Ikeja City Mall',
+          pickupLandmark: 'Alausa Gate',
+          dropoffAddress: 'Victoria Island',
+          dropoffLandmark: 'Adeola Odeku',
+          recipientName: 'Ngozi',
+          recipientPhone: '+2348130007777',
+          packageDescription: 'Box of documents',
+          totalFareKobo: 250000,
+          paymentMethod: 'pay_on_pickup',
+          paymentStatus: 'paid',
+        });
+      expect(manualOrderRes.status).toBe(201);
+      const manualOrderId = manualOrderRes.body.order._id;
+      const manualSenderId = manualOrderRes.body.order.senderId;
+
+      // Mark order as LGS-ADM-MANUAL cleanup prefix not needed if we clean by id or refund test:
+      const refundRes = await request(app)
+        .post(`/api/v1/admin/orders/${manualOrderId}/refund`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ reason: 'Customer cancelled phone order' });
+      expect(refundRes.status).toBe(200);
+      expect(refundRes.body.order.paymentStatus).toBe('refunded');
+      const senderWallet = await Wallet.findOne({ userId: manualSenderId });
+      expect(senderWallet?.balanceKobo).toBe(250000);
+
+      // 6. Customer status toggle (verify / suspend)
+      const custToggleRes = await request(app)
+        .patch(`/api/v1/admin/customers/${manualSenderId}/status`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ isSuspended: true, isVerified: true });
+      expect(custToggleRes.status).toBe(200);
+      expect(custToggleRes.body.user.isSuspended).toBe(true);
+
+      // 7. Support ticket log + reply note + resolve
+      const ticketRes = await request(app)
+        .post('/api/v1/admin/support/tickets')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          orderId: manualOrderId,
+          kind: 'dispute',
+          topic: 'Late pickup',
+          details: 'Sender waited 20 mins',
+        });
+      expect(ticketRes.status).toBe(201);
+      const newDispId = ticketRes.body.order.disputes[0]._id;
+
+      const replyRes = await request(app)
+        .post(`/api/v1/admin/disputes/${manualOrderId}/${newDispId}/reply`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ text: 'Called sender and issued refund', resolve: true });
+      expect(replyRes.status).toBe(200);
+      expect(replyRes.body.order.disputes[0].status).toBe('resolved');
+      expect(replyRes.body.order.disputes[0].notes).toHaveLength(1);
+
+      // 8. Staff invite & role/suspend update
+      const inviteRes = await request(app)
+        .post('/api/v1/admin/staff')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          fullName: 'Dispatch Lead',
+          phone: '+2348130006666',
+          email: 'dispatcher-admtest@bayniks.com',
+          role: 'dispatcher',
+          password: 'Password123!',
+        });
+      expect(inviteRes.status).toBe(201);
+      const staffId = inviteRes.body.staff._id;
+
+      const staffUpdateRes = await request(app)
+        .patch(`/api/v1/admin/staff/${staffId}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ role: 'support_agent', isSuspended: true });
+      expect(staffUpdateRes.status).toBe(200);
+      expect(staffUpdateRes.body.staff.role).toBe('support_agent');
+      expect(staffUpdateRes.body.staff.isSuspended).toBe(true);
+
+      // 9. Snapshot includes analytics & auditLogs
+      const snapRes = await request(app)
+        .get('/api/v1/admin/dashboard/snapshot?range=all')
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(snapRes.status).toBe(200);
+      expect(snapRes.body.analytics).toBeDefined();
+      expect(snapRes.body.analytics.sla).toBeDefined();
+      expect(Array.isArray(snapRes.body.analytics.topCorridors)).toBe(true);
+      expect(Array.isArray(snapRes.body.analytics.riderLeaderboard)).toBe(true);
+      expect(Array.isArray(snapRes.body.auditLogs)).toBe(true);
+      expect(snapRes.body.auditLogs.length).toBeGreaterThanOrEqual(5);
+
+      // Clean up manual order
+      await Order.findByIdAndDelete(manualOrderId);
+    }, 30000);
   });
 });

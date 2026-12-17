@@ -26,8 +26,21 @@ import { GodsEyeFleetMap } from '../components/admin/GodsEyeFleetMap';
 import { OrderReassignModal } from '../components/admin/OrderReassignModal';
 import { KycApprovalQueue } from '../components/admin/KycApprovalQueue';
 import { DeliveryDetailDrawer, RiderProfileDrawer, CustomerDetailDrawer } from '../components/admin/AdminDrawers';
-import { AdminDeliveriesSection, AdminOverviewSection } from '../components/admin/AdminOperationsViews';
-import { AdminPricingSection, AdminAnalyticsSection, AdminStaffSection, AdminSettingsSection } from '../components/admin/AdminBusinessViews';
+import {
+  AdminDeliveriesSection,
+  AdminOverviewSection,
+  AdminCustomersSection,
+  AdminServiceAreasSection,
+} from '../components/admin/AdminOperationsViews';
+import {
+  AdminPricingSection,
+  AdminAnalyticsSection,
+  AdminStaffSection,
+  AdminSettingsSection,
+  AdminFinanceSection,
+  AdminSupportSection,
+} from '../components/admin/AdminBusinessViews';
+import { CreateManualOrderModal, OnboardRiderModal } from '../components/admin/AdminActionModals';
 import AdminCommandCenterPage from '../app/admin/page';
 import { FleetBikeTelemetryItem } from '@logistics/shared-types';
 
@@ -1127,6 +1140,245 @@ describe('Stage 18: Super-Admin & Fleet Owner Command Center UI', () => {
       expect(screen.getByTestId('deliveries-ledger-table')).toBeInTheDocument();
       const routeCell = screen.getByTitle('Ikeja City Mall \u2192 Victoria Island');
       expect(routeCell.className).toContain('truncate');
+    });
+  });
+
+  describe('7. Section 4 Full Feature Suite', () => {
+    it('supports Deliveries sorting, pagination, Manual Order modal, and DeliveryDetailDrawer timeline/PIN/refund', async () => {
+      const snap: any = {
+        ...buildMockSnapshot(),
+        deliveries: [
+          ...buildMockSnapshot().deliveries.map((d: any) => ({
+            ...d,
+            deliveryPin: '4821',
+            pickupPin: '1290',
+            proofOfDeliveryPhotoUrl: 'https://cdn.example.com/pod.jpg',
+          })),
+        ],
+      };
+
+      const onOpenManualOrder = vi.fn();
+      const onRefundOrder = vi.fn().mockResolvedValue(undefined);
+      const onSubmitManual = vi.fn().mockResolvedValue(undefined);
+
+      render(
+        <>
+          <AdminDeliveriesSection
+            snapshot={snap}
+            globalSearch=""
+            onInspectDelivery={vi.fn()}
+            onOpenManualOrder={onOpenManualOrder}
+          />
+          <DeliveryDetailDrawer
+            delivery={snap.deliveries[0]}
+            onClose={vi.fn()}
+            onOpenReassign={vi.fn()}
+            onCancelOrder={vi.fn()}
+            onRefundOrder={onRefundOrder}
+            isActionPending={false}
+          />
+        </>
+      );
+
+      expect(screen.getByTestId('deliveries-pagination')).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('create-manual-order-btn'));
+      expect(onOpenManualOrder).toHaveBeenCalledTimes(1);
+
+      expect(screen.getByTestId('delivery-timeline')).toBeInTheDocument();
+      expect(screen.getByText('4821')).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('drawer-refund-order-btn'));
+      fireEvent.click(screen.getByTestId('confirm-drawer-refund-btn'));
+      await waitFor(() => expect(onRefundOrder).toHaveBeenCalledTimes(1));
+
+      cleanup();
+      render(
+        <CreateManualOrderModal
+          isOpen={true}
+          riders={snap.riders}
+          customers={snap.customers}
+          defaultFareKobo={150000}
+          isSaving={false}
+          onClose={vi.fn()}
+          onSubmit={onSubmitManual}
+        />
+      );
+      fireEvent.change(screen.getByLabelText('Sender Name'), { target: { value: 'Phone Customer' } });
+      fireEvent.change(screen.getByLabelText('Sender Phone'), { target: { value: '+2348011110000' } });
+      fireEvent.change(screen.getByLabelText('Pickup Address'), { target: { value: 'Yaba' } });
+      fireEvent.change(screen.getByLabelText('Pickup Landmark'), { target: { value: 'Tejuosho' } });
+      fireEvent.change(screen.getByLabelText('Drop-off Address'), { target: { value: 'Ikoyi' } });
+      fireEvent.change(screen.getByLabelText('Drop-off Landmark'), { target: { value: 'Awolowo Rd' } });
+      fireEvent.change(screen.getByLabelText('Recipient Name'), { target: { value: 'Ade' } });
+      fireEvent.change(screen.getByLabelText('Recipient Phone'), { target: { value: '+2348022220000' } });
+      fireEvent.click(screen.getByTestId('submit-manual-order-btn'));
+      await waitFor(() => expect(onSubmitManual).toHaveBeenCalledTimes(1));
+    });
+
+    it('supports Rider Force Offline, Debt Lock, Wallet Adjust, Add Rider modal, and Customer controls', async () => {
+      const snap: any = buildMockSnapshot();
+      const onForceOffline = vi.fn();
+      const onToggleDebtLock = vi.fn();
+      const onAdjustWallet = vi.fn().mockResolvedValue(undefined);
+      const onUpdateCustomerStatus = vi.fn().mockResolvedValue(undefined);
+      const onSubmitRider = vi.fn().mockResolvedValue(undefined);
+
+      render(
+        <>
+          <RiderProfileDrawer
+            rider={{ ...snap.riders[0], isDebtLocked: true }}
+            deliveries={snap.deliveries}
+            transactions={snap.finance.transactions}
+            onClose={vi.fn()}
+            onToggleStatus={vi.fn()}
+            onForceOffline={onForceOffline}
+            onToggleDebtLock={onToggleDebtLock}
+            onAdjustWallet={onAdjustWallet}
+            isActionPending={false}
+          />
+          <AdminCustomersSection snapshot={snap} globalSearch="" onInspectCustomer={vi.fn()} />
+        </>
+      );
+
+      fireEvent.click(screen.getByTestId('rider-force-offline-btn'));
+      expect(onForceOffline).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByTestId('rider-debt-lock-btn'));
+      expect(onToggleDebtLock).toHaveBeenCalledWith(expect.any(Object), false);
+
+      fireEvent.change(screen.getByLabelText('Rider wallet adjustment reason'), {
+        target: { value: 'Weekly bonus' },
+      });
+      fireEvent.click(screen.getByTestId('rider-wallet-adjust-submit'));
+      await waitFor(() => expect(onAdjustWallet).toHaveBeenCalledTimes(1));
+
+      expect(screen.getByTestId('customers-filter-vendor')).toBeInTheDocument();
+      expect(screen.getByTestId('customers-filter-suspended')).toBeInTheDocument();
+
+      cleanup();
+      render(
+        <>
+          <CustomerDetailDrawer
+            customer={snap.customers[0]}
+            deliveries={snap.deliveries}
+            onClose={vi.fn()}
+            onUpdateStatus={onUpdateCustomerStatus}
+            onAdjustWallet={onAdjustWallet}
+          />
+          <OnboardRiderModal
+            isOpen={true}
+            isSaving={false}
+            onClose={vi.fn()}
+            onSubmit={onSubmitRider}
+          />
+        </>
+      );
+      fireEvent.click(screen.getByTestId('customer-suspend-toggle-btn'));
+      await waitFor(() => expect(onUpdateCustomerStatus).toHaveBeenCalledWith('cust-1', { isSuspended: true }));
+    });
+
+    it('supports Service Zone Edit/Delete + Map, Finance Payouts/Receipts, Analytics SLA, Support Notes, and Staff Audit Logs', async () => {
+      const snap: any = {
+        ...buildMockSnapshot(),
+        finance: {
+          transactions: buildMockSnapshot().finance.transactions,
+          payouts: [
+            {
+              id: 'p-1',
+              payoutId: 'PAY-ADM-101',
+              riderUserId: 'rider-1',
+              riderName: 'Tariq Danladi',
+              riderPhone: '+2348011112222',
+              bankName: 'GTBank',
+              accountNumber: '0123456789',
+              amountKobo: 150000,
+              status: 'processing',
+              paystackTransferReference: 'TRF-101',
+              failureReason: null,
+              createdAt: '2026-12-16T10:00:00.000Z',
+            },
+          ],
+          refunds: [],
+        },
+        analytics: {
+          sla: { avgDeliveryMinutes: 28, medianDeliveryMinutes: 25, completionRatePct: 92, onTimeRatePct: 95 },
+          topCorridors: [{ corridor: 'Ikeja → Victoria Island', ordersCount: 4, revenueKobo: 1000000 }],
+          riderLeaderboard: [
+            {
+              riderUserId: 'rider-1',
+              fullName: 'Tariq Danladi',
+              plateNumber: 'KJA-101-AD',
+              completedDeliveries: 54,
+              rating: 4.9,
+              earningsKobo: 800000,
+            },
+          ],
+          cancellationBreakdown: [{ reason: 'Customer unreachable', cancelledBy: 'admin', count: 1 }],
+        },
+        auditLogs: [
+          {
+            id: 'log-1',
+            actorName: 'Adaeze Admin',
+            actorRole: 'admin',
+            action: 'manual_order_created',
+            targetType: 'order',
+            targetId: 'ord-1',
+            summary: 'Created manual dispatch LGS-555555',
+            createdAt: '2026-12-16T10:00:00.000Z',
+          },
+        ],
+      };
+
+      const onSaveZones = vi.fn().mockResolvedValue(undefined);
+      render(
+        <>
+          <AdminServiceAreasSection snapshot={snap} onSaveServiceAreas={onSaveZones} isSaving={false} />
+          <AdminFinanceSection
+            snapshot={snap}
+            subTab="payouts"
+            onChangeSubTab={vi.fn()}
+            onUpdatePayoutStatus={vi.fn().mockResolvedValue(undefined)}
+            onInitiatePayout={vi.fn().mockResolvedValue(undefined)}
+            isSaving={false}
+          />
+          <AdminAnalyticsSection snapshot={snap} onChangeDateRange={vi.fn()} />
+          <AdminSupportSection
+            snapshot={snap}
+            subTab="overview"
+            onChangeSubTab={vi.fn()}
+            onResolveDispute={vi.fn().mockResolvedValue(undefined)}
+            onCreateTicket={vi.fn().mockResolvedValue(undefined)}
+            onAddCaseNote={vi.fn().mockResolvedValue(undefined)}
+            isSaving={false}
+          />
+          <AdminStaffSection
+            snapshot={snap}
+            subTab="audit-logs"
+            onChangeSubTab={vi.fn()}
+            onInviteStaff={vi.fn().mockResolvedValue(undefined)}
+            onUpdateStaff={vi.fn().mockResolvedValue(undefined)}
+          />
+        </>
+      );
+
+      expect(screen.getByTestId('service-areas-coverage-map')).toBeInTheDocument();
+      expect(screen.getByTestId('edit-zone-ikeja-alausa')).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('delete-zone-ikeja-alausa'));
+      await waitFor(() => expect(onSaveZones).toHaveBeenCalledWith([]));
+
+      expect(screen.getByTestId('open-initiate-payout-btn')).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('payout-receipt-btn-PAY-ADM-101'));
+      expect(screen.getByTestId('payout-receipt-modal')).toBeInTheDocument();
+
+      expect(screen.getByTestId('analytics-sla-grid')).toBeInTheDocument();
+      expect(screen.getByTestId('analytics-top-corridors')).toBeInTheDocument();
+      expect(screen.getByTestId('analytics-rider-leaderboard')).toBeInTheDocument();
+      expect(screen.getByTestId('analytics-cancellation-breakdown')).toBeInTheDocument();
+
+      expect(screen.getByTestId('open-log-ticket-btn')).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('case-notes-btn-dsp-1'));
+      expect(screen.getByTestId('support-case-detail-modal')).toBeInTheDocument();
+
+      expect(screen.getByTestId('staff-audit-logs-panel')).toBeInTheDocument();
+      expect(screen.getByText('Created manual dispatch LGS-555555')).toBeInTheDocument();
     });
   });
 });

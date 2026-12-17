@@ -25,6 +25,7 @@ export interface IUser extends Document {
   savedAddresses?: ISavedAddress[];
   passwordHash: string;
   isVerified: boolean;
+  isSuspended?: boolean;
   webPushSubscription?: {
     endpoint: string;
     keys?: {
@@ -108,6 +109,11 @@ export const UserSchema = new Schema<IUser>(
     isVerified: {
       type: Boolean,
       default: false,
+    },
+    isSuspended: {
+      type: Boolean,
+      default: false,
+      index: true,
     },
     webPushSubscription: {
       type: {

@@ -3,12 +3,15 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowUpDown,
   ArrowUpRight,
   Download,
   MapPin,
   Package,
+  Pencil,
   Plus,
   RefreshCw,
+  Trash2,
   Truck,
   UserCheck,
   Users,
@@ -17,6 +20,7 @@ import {
 import { GodsEyeFleetMap } from './GodsEyeFleetMap';
 import { KycApprovalQueue, PendingKycApplicant } from './KycApprovalQueue';
 import { RevenueTrendChart } from './AdminCharts';
+import { ServiceZoneEditorModal } from './AdminActionModals';
 import {
   AdminCustomerItem,
   AdminDashboardSnapshot,
@@ -600,19 +604,25 @@ export function AdminDeliveriesSection({
   snapshot,
   globalSearch,
   onInspectDelivery,
+  onOpenManualOrder,
 }: {
   snapshot: AdminDashboardSnapshot;
   globalSearch: string;
   onInspectDelivery: (d: AdminDeliveryItem) => void;
+  onOpenManualOrder?: () => void;
 }) {
   const [statusTab, setStatusTab] = useState<string>('all');
   const [paymentFilter, setPaymentFilter] = useState<string>('all');
   const [localSearch, setLocalSearch] = useState<string>('');
+  const [sortBy, setSortBy] = useState<'createdAt' | 'totalFareKobo' | 'trackingCode' | 'status'>('createdAt');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  const [page, setPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<number>(10);
 
   const effectiveQuery = (localSearch || globalSearch).trim().toLowerCase();
 
   const filtered = useMemo(() => {
-    return snapshot.deliveries.filter((d) => {
+    const list = snapshot.deliveries.filter((d) => {
       if (statusTab !== 'all' && d.status !== statusTab) return false;
       if (paymentFilter !== 'all' && d.paymentStatus !== paymentFilter) return false;
       if (effectiveQuery) {
@@ -626,7 +636,34 @@ export function AdminDeliveriesSection({
       }
       return true;
     });
-  }, [snapshot.deliveries, statusTab, paymentFilter, effectiveQuery]);
+    return [...list].sort((a, b) => {
+      let cmp = 0;
+      if (sortBy === 'totalFareKobo') {
+        cmp = a.totalFareKobo - b.totalFareKobo;
+      } else if (sortBy === 'trackingCode') {
+        cmp = a.trackingCode.localeCompare(b.trackingCode);
+      } else if (sortBy === 'status') {
+        cmp = a.status.localeCompare(b.status);
+      } else {
+        cmp = new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+      }
+      return sortDir === 'asc' ? cmp : -cmp;
+    });
+  }, [snapshot.deliveries, statusTab, paymentFilter, effectiveQuery, sortBy, sortDir]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const paginatedDeliveries = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
+
+  const toggleSort = (col: typeof sortBy) => {
+    if (sortBy === col) {
+      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortBy(col);
+      setSortDir('asc');
+    }
+    setPage(1);
+  };
 
   return (
     <div className="space-y-6" data-testid="admin-deliveries-section">
@@ -637,28 +674,41 @@ export function AdminDeliveriesSection({
             Complete order ledger with live status, escrow payment state, and intervention tools
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() =>
-            exportRowsToCsv(
-              'bayniks-deliveries.csv',
-              ['Tracking ID', 'Status', 'Customer', 'Rider', 'Fare (NGN)', 'Payment', 'Created'],
-              filtered.map((d) => [
-                d.trackingCode,
-                d.status,
-                d.customerName,
-                d.riderName || 'Unassigned',
-                (d.totalFareKobo / 100).toFixed(2),
-                d.paymentStatus,
-                formatWatDateTime(d.createdAt),
-              ])
-            )
-          }
-          className="h-9 px-3.5 rounded-lg border border-[#E5EAE6] bg-white hover:bg-[#F5F7F5] text-xs font-medium text-[#202822] flex items-center gap-1.5 cursor-pointer"
-        >
-          <Download className="w-3.5 h-3.5" />
-          <span>Export CSV</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {onOpenManualOrder && (
+            <button
+              type="button"
+              data-testid="create-manual-order-btn"
+              onClick={onOpenManualOrder}
+              className="h-9 px-3.5 rounded-lg bg-[#C64B16] hover:bg-[#A83E12] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Create Manual Order</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() =>
+              exportRowsToCsv(
+                'bayniks-deliveries.csv',
+                ['Tracking ID', 'Status', 'Customer', 'Rider', 'Fare (NGN)', 'Payment', 'Created'],
+                filtered.map((d) => [
+                  d.trackingCode,
+                  d.status,
+                  d.customerName,
+                  d.riderName || 'Unassigned',
+                  (d.totalFareKobo / 100).toFixed(2),
+                  d.paymentStatus,
+                  formatWatDateTime(d.createdAt),
+                ])
+              )
+            }
+            className="h-9 px-3.5 rounded-lg border border-[#E5EAE6] bg-white hover:bg-[#F5F7F5] text-xs font-medium text-[#202822] flex items-center gap-1.5 cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Export CSV</span>
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
@@ -725,26 +775,74 @@ export function AdminDeliveriesSection({
           <table data-testid="deliveries-ledger-table" className="w-full text-left text-xs">
             <thead className="bg-[#F8FAF8] text-[11px] uppercase tracking-wider text-[#556159]">
               <tr>
-                <th className="py-2.5 px-2.5 font-semibold">Order ID</th>
+                <th
+                  className="py-2.5 px-2.5 font-semibold"
+                  aria-sort={sortBy === 'trackingCode' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
+                  <button
+                    type="button"
+                    onClick={() => toggleSort('trackingCode')}
+                    className="inline-flex items-center gap-1 hover:text-[#202822] cursor-pointer"
+                  >
+                    <span>Order ID</span>
+                    <ArrowUpDown className="w-3 h-3" />
+                  </button>
+                </th>
                 <th className="py-2.5 px-2.5 font-semibold">Route</th>
                 <th className="py-2.5 px-2.5 font-semibold">Customer</th>
                 <th className="py-2.5 px-2.5 font-semibold">Rider</th>
-                <th className="py-2.5 px-2 font-semibold">Status</th>
+                <th
+                  className="py-2.5 px-2 font-semibold"
+                  aria-sort={sortBy === 'status' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
+                  <button
+                    type="button"
+                    onClick={() => toggleSort('status')}
+                    className="inline-flex items-center gap-1 hover:text-[#202822] cursor-pointer"
+                  >
+                    <span>Status</span>
+                    <ArrowUpDown className="w-3 h-3" />
+                  </button>
+                </th>
                 <th className="py-2.5 px-2 font-semibold">Payment</th>
-                <th className="py-2.5 px-2.5 font-semibold">Fare</th>
-                <th className="py-2.5 px-2.5 font-semibold">Created</th>
+                <th
+                  className="py-2.5 px-2.5 font-semibold"
+                  aria-sort={sortBy === 'totalFareKobo' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
+                  <button
+                    type="button"
+                    onClick={() => toggleSort('totalFareKobo')}
+                    className="inline-flex items-center gap-1 hover:text-[#202822] cursor-pointer"
+                  >
+                    <span>Fare</span>
+                    <ArrowUpDown className="w-3 h-3" />
+                  </button>
+                </th>
+                <th
+                  className="py-2.5 px-2.5 font-semibold"
+                  aria-sort={sortBy === 'createdAt' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
+                  <button
+                    type="button"
+                    onClick={() => toggleSort('createdAt')}
+                    className="inline-flex items-center gap-1 hover:text-[#202822] cursor-pointer"
+                  >
+                    <span>Created</span>
+                    <ArrowUpDown className="w-3 h-3" />
+                  </button>
+                </th>
                 <th className="py-2.5 px-2.5 font-semibold text-right">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E5EAE6]">
-              {filtered.length === 0 ? (
+              {paginatedDeliveries.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="py-8 text-center text-[#69756D]">
                     No deliveries found.
                   </td>
                 </tr>
               ) : (
-                filtered.map((d) => (
+                paginatedDeliveries.map((d) => (
                   <tr key={d.id} className="hover:bg-[#F8FAF8]">
                     <td className="py-2.5 px-2.5 font-semibold text-[#202822] whitespace-nowrap">{d.trackingCode}</td>
                     <td
@@ -801,6 +899,53 @@ export function AdminDeliveriesSection({
             </tbody>
           </table>
         </div>
+
+        {/* Pagination Controls */}
+        <div
+          data-testid="deliveries-pagination"
+          className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#E5EAE6] text-xs text-[#69756D]"
+        >
+          <div className="flex items-center gap-2">
+            <span>
+              Showing {filtered.length === 0 ? 0 : (safePage - 1) * pageSize + 1}–
+              {Math.min(safePage * pageSize, filtered.length)} of {filtered.length}
+            </span>
+            <select
+              aria-label="Deliveries rows per page"
+              value={pageSize}
+              onChange={(e) => {
+                setPageSize(Number(e.target.value));
+                setPage(1);
+              }}
+              className="h-8 px-2 rounded border border-[#E5EAE6] bg-white text-[#202822]"
+            >
+              <option value={10}>10 / page</option>
+              <option value={25}>25 / page</option>
+              <option value={50}>50 / page</option>
+            </select>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={safePage <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              className="h-8 px-3 rounded border border-[#E5EAE6] bg-white text-[#202822] font-medium cursor-pointer disabled:opacity-40"
+            >
+              Previous
+            </button>
+            <span className="font-semibold text-[#202822] tabular-nums">
+              Page {safePage} of {totalPages}
+            </span>
+            <button
+              type="button"
+              disabled={safePage >= totalPages}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              className="h-8 px-3 rounded border border-[#E5EAE6] bg-white text-[#202822] font-medium cursor-pointer disabled:opacity-40"
+            >
+              Next
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -815,6 +960,7 @@ export function AdminRidersSection({
   isLoadingKyc,
   onRefreshKyc,
   onInspectRider,
+  onOpenAddRider,
   globalSearch,
 }: {
   snapshot: AdminDashboardSnapshot;
@@ -822,6 +968,7 @@ export function AdminRidersSection({
   isLoadingKyc: boolean;
   onRefreshKyc: () => void;
   onInspectRider: (r: AdminRiderItem) => void;
+  onOpenAddRider?: () => void;
   globalSearch: string;
 }) {
   const [tab, setTab] = useState<'all' | 'available' | 'busy' | 'pending_kyc' | 'offline'>('all');
@@ -855,28 +1002,41 @@ export function AdminRidersSection({
             Live fleet directory, availability, wallet balances, and KYC verification queue
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() =>
-            exportRowsToCsv(
-              'bayniks-riders.csv',
-              ['Name', 'Phone', 'Plate', 'Status', 'KYC', 'Completed Trips', 'Rating'],
-              snapshot.riders.map((r) => [
-                r.fullName,
-                r.phone,
-                r.plateNumber,
-                r.status,
-                r.kycStatus,
-                r.completedDeliveries,
-                r.rating.toFixed(2),
-              ])
-            )
-          }
-          className="h-9 px-3.5 rounded-lg border border-[#E5EAE6] bg-white hover:bg-[#F5F7F5] text-xs font-medium text-[#202822] flex items-center gap-1.5 cursor-pointer"
-        >
-          <Download className="w-3.5 h-3.5" />
-          <span>Export Fleet</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {onOpenAddRider && (
+            <button
+              type="button"
+              data-testid="open-add-rider-btn"
+              onClick={onOpenAddRider}
+              className="h-9 px-3.5 rounded-lg bg-[#C64B16] hover:bg-[#A83E12] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add Rider</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() =>
+              exportRowsToCsv(
+                'bayniks-riders.csv',
+                ['Name', 'Phone', 'Plate', 'Status', 'KYC', 'Completed Trips', 'Rating'],
+                snapshot.riders.map((r) => [
+                  r.fullName,
+                  r.phone,
+                  r.plateNumber,
+                  r.status,
+                  r.kycStatus,
+                  r.completedDeliveries,
+                  r.rating.toFixed(2),
+                ])
+              )
+            }
+            className="h-9 px-3.5 rounded-lg border border-[#E5EAE6] bg-white hover:bg-[#F5F7F5] text-xs font-medium text-[#202822] flex items-center gap-1.5 cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Export Fleet</span>
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
@@ -1025,10 +1185,14 @@ export function AdminCustomersSection({
   onInspectCustomer: (c: AdminCustomerItem) => void;
 }) {
   const [localSearch, setLocalSearch] = useState('');
+  const [roleFilter, setRoleFilter] = useState<'all' | 'customer' | 'vendor' | 'suspended'>('all');
   const query = (localSearch || globalSearch).trim().toLowerCase();
 
   const filtered = useMemo(() => {
     return snapshot.customers.filter((c) => {
+      if (roleFilter === 'customer' && c.role === 'vendor') return false;
+      if (roleFilter === 'vendor' && c.role !== 'vendor') return false;
+      if (roleFilter === 'suspended' && !c.isSuspended) return false;
       if (!query) return true;
       return (
         c.fullName.toLowerCase().includes(query) ||
@@ -1036,7 +1200,7 @@ export function AdminCustomersSection({
         c.email.toLowerCase().includes(query)
       );
     });
-  }, [snapshot.customers, query]);
+  }, [snapshot.customers, query, roleFilter]);
 
   const totalCustomerWalletsKobo = snapshot.customers.reduce((s, c) => s + c.walletBalanceKobo, 0);
 
@@ -1097,7 +1261,40 @@ export function AdminCustomersSection({
 
       <div className="bg-white border border-[#E5EAE6] rounded-xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-base font-semibold text-[#202822]">Customer Directory</h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-base font-semibold text-[#202822] mr-2">Customer Directory</h2>
+            {(
+              [
+                { id: 'all', label: `All (${snapshot.customers.length})` },
+                {
+                  id: 'customer',
+                  label: `Customers (${snapshot.customers.filter((c) => c.role !== 'vendor').length})`,
+                },
+                {
+                  id: 'vendor',
+                  label: `Vendors (${snapshot.customers.filter((c) => c.role === 'vendor').length})`,
+                },
+                {
+                  id: 'suspended',
+                  label: `Suspended (${snapshot.customers.filter((c) => c.isSuspended).length})`,
+                },
+              ] as const
+            ).map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                data-testid={`customers-filter-${t.id}`}
+                onClick={() => setRoleFilter(t.id)}
+                className={`px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer ${
+                  roleFilter === t.id
+                    ? 'bg-[#FDF0EA] text-[#C64B16] font-semibold'
+                    : 'bg-[#F8FAF8] text-[#69756D] hover:text-[#202822]'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
           <input
             id="customers-search-input"
             name="customersSearch"
@@ -1139,6 +1336,11 @@ export function AdminCustomersSection({
                         {c.role === 'vendor' && (
                           <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase bg-[#FDF0EA] text-[#C64B16]">
                             Vendor
+                          </span>
+                        )}
+                        {c.isSuspended && (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase bg-[#FBECEB] text-[#D45B50]">
+                            Suspended
                           </span>
                         )}
                       </div>
@@ -1197,8 +1399,8 @@ export function AdminServiceAreasSection({
   onSaveServiceAreas: (zones: AdminServiceAreaItem[]) => Promise<void>;
   isSaving: boolean;
 }) {
-  const [newZoneName, setNewZoneName] = useState('');
-  const [showCreateForm, setShowCreateForm] = useState(false);
+  const [zoneModalOpen, setZoneModalOpen] = useState(false);
+  const [editingZone, setEditingZone] = useState<AdminServiceAreaItem | null>(null);
 
   const zones = snapshot.serviceAreas;
   const activeCount = zones.filter((z) => z.status === 'active').length;
@@ -1214,27 +1416,19 @@ export function AdminServiceAreasSection({
     await onSaveServiceAreas(updated);
   };
 
-  const handleCreateZone = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newZoneName.trim()) return;
-    const next: AdminServiceAreaItem = {
-      id: `ZN-${101 + zones.length}`,
-      name: newZoneName.trim(),
-      city: 'Lagos',
-      zoneType: 'Core Metro',
-      status: 'active',
-      surgeMultiplier: 1.0,
-      baseFareKobo: snapshot.pricing.defaultBaseFareKobo,
-      operatingHours: '06:00 - 22:00 WAT',
-      center: { lat: 6.5244, lng: 3.3792 },
-      radiusKm: 5,
-      activeRidersCount: 0,
-      totalRidersCount: 0,
-      ordersCount: 0,
-    };
-    await onSaveServiceAreas([...zones, next]);
-    setNewZoneName('');
-    setShowCreateForm(false);
+  const handleSaveZone = async (savedZone: AdminServiceAreaItem) => {
+    const exists = zones.some((z) => z.id === savedZone.id);
+    const updated = exists
+      ? zones.map((z) => (z.id === savedZone.id ? savedZone : z))
+      : [...zones, savedZone];
+    await onSaveServiceAreas(updated);
+    setZoneModalOpen(false);
+    setEditingZone(null);
+  };
+
+  const handleDeleteZone = async (zoneId: string) => {
+    const updated = zones.filter((z) => z.id !== zoneId);
+    await onSaveServiceAreas(updated);
   };
 
   return (
@@ -1248,7 +1442,11 @@ export function AdminServiceAreasSection({
         </div>
         <button
           type="button"
-          onClick={() => setShowCreateForm((s) => !s)}
+          data-testid="create-zone-btn"
+          onClick={() => {
+            setEditingZone(null);
+            setZoneModalOpen(true);
+          }}
           className="h-9 px-3.5 rounded-lg bg-[#C64B16] hover:bg-[#A83E12] text-white text-xs font-medium flex items-center gap-1.5 cursor-pointer"
         >
           <Plus className="w-3.5 h-3.5" />
@@ -1256,39 +1454,73 @@ export function AdminServiceAreasSection({
         </button>
       </div>
 
-      {showCreateForm && (
-        <form
-          onSubmit={handleCreateZone}
-          className="bg-white border border-[#E5EAE6] rounded-xl p-4 flex flex-wrap items-center gap-3"
-        >
-          <label htmlFor="new-zone-name" className="text-xs font-semibold text-[#202822]">
-            New Zone Name:
-          </label>
-          <input
-            id="new-zone-name"
-            name="newZoneName"
-            type="text"
-            value={newZoneName}
-            onChange={(e) => setNewZoneName(e.target.value)}
-            placeholder="e.g. Maryland / Anthony"
-            className="h-9 px-3 rounded-lg border border-[#E5EAE6] text-xs flex-1 min-w-[200px]"
-            required
-          />
-          <button
-            type="submit"
-            disabled={isSaving}
-            className="h-9 px-4 rounded-lg bg-[#C64B16] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
-          >
-            Save Zone
-          </button>
-        </form>
-      )}
+      <ServiceZoneEditorModal
+        isOpen={zoneModalOpen}
+        initialZone={editingZone}
+        defaultBaseFareKobo={snapshot.pricing.defaultBaseFareKobo}
+        nextZoneIndex={zones.length}
+        isSaving={isSaving}
+        onClose={() => {
+          setZoneModalOpen(false);
+          setEditingZone(null);
+        }}
+        onSaveZone={handleSaveZone}
+      />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <KpiCard label="Total Zones" value={zones.length} subtext="Configured dispatch areas" icon={MapPin} />
         <KpiCard label="Active Zones" value={activeCount} subtext="Open for bookings" icon={Truck} badgeTone="success" />
         <KpiCard label="Paused Zones" value={pausedCount} subtext="Temporarily paused" icon={AlertTriangle} badgeTone="warning" />
         <KpiCard label="Inactive Zones" value={inactiveCount} subtext="Scheduled expansion" icon={MapPin} />
+      </div>
+
+      {/* Interactive Zone Coverage & Radius Preview */}
+      <div
+        data-testid="service-areas-coverage-map"
+        className="bg-white border border-[#E5EAE6] rounded-xl p-5 space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold text-[#202822]">Lagos Zone Coverage &amp; Radius Map</h2>
+            <p className="text-xs text-[#69756D]">
+              Click any zone circle to edit its base fare, surge multiplier, coordinates, or radius
+            </p>
+          </div>
+          <div className="flex items-center gap-3 text-[11px]">
+            <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-[#269B68]" /> Active</span>
+            <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-[#E3A33C]" /> Paused</span>
+            <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-[#89938C]" /> Inactive</span>
+          </div>
+        </div>
+        <div className="w-full h-56 rounded-xl bg-[#F8FAF8] border border-[#E5EAE6] overflow-hidden">
+          <svg viewBox="0 0 600 220" className="w-full h-full" role="img" aria-label="Lagos service zones coverage map">
+            {zones.map((z) => {
+              const x = Math.max(40, Math.min(560, 300 + (z.center.lng - 3.39) * 1400));
+              const y = Math.max(30, Math.min(190, 110 - (z.center.lat - 6.51) * 1400));
+              const r = Math.max(14, Math.min(46, z.radiusKm * 5));
+              const stroke = z.status === 'active' ? '#269B68' : z.status === 'paused' ? '#E3A33C' : '#89938C';
+              const fill = z.status === 'active' ? 'rgba(38,155,104,0.16)' : z.status === 'paused' ? 'rgba(227,163,60,0.16)' : 'rgba(137,147,140,0.14)';
+              return (
+                <g
+                  key={z.id}
+                  onClick={() => {
+                    setEditingZone(z);
+                    setZoneModalOpen(true);
+                  }}
+                  className="cursor-pointer"
+                >
+                  <circle cx={x} cy={y} r={r} fill={fill} stroke={stroke} strokeWidth="2" />
+                  <text x={x} y={y - 2} textAnchor="middle" fontSize="10" fontWeight="700" fill="#202822">
+                    {z.name}
+                  </text>
+                  <text x={x} y={y + 10} textAnchor="middle" fontSize="8" fill="#69756D">
+                    {z.radiusKm}km • {z.surgeMultiplier.toFixed(1)}x
+                  </text>
+                </g>
+              );
+            })}
+          </svg>
+        </div>
       </div>
 
       <div className="bg-white border border-[#E5EAE6] rounded-xl p-5 space-y-4">
@@ -1336,7 +1568,19 @@ export function AdminServiceAreasSection({
                     {z.activeRidersCount} online / {z.totalRidersCount} total
                   </td>
                   <td className="py-3 px-3 tabular-nums">{z.ordersCount}</td>
-                  <td className="py-3 px-3 text-right">
+                  <td className="py-3 px-3 text-right whitespace-nowrap space-x-1.5">
+                    <button
+                      type="button"
+                      data-testid={`edit-zone-${z.id}`}
+                      onClick={() => {
+                        setEditingZone(z);
+                        setZoneModalOpen(true);
+                      }}
+                      aria-label={`Edit zone ${z.name}`}
+                      className="p-1.5 rounded-md border border-[#E5EAE6] hover:border-[#C64B16] text-[#202822] inline-flex items-center cursor-pointer"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
                     <button
                       type="button"
                       disabled={isSaving}
@@ -1344,6 +1588,16 @@ export function AdminServiceAreasSection({
                       className="px-2.5 py-1 rounded-md border border-[#E5EAE6] hover:border-[#C64B16] font-medium cursor-pointer disabled:opacity-50"
                     >
                       {z.status === 'active' ? 'Pause' : 'Activate'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSaving}
+                      data-testid={`delete-zone-${z.id}`}
+                      aria-label={`Delete zone ${z.name}`}
+                      onClick={() => void handleDeleteZone(z.id)}
+                      className="p-1.5 rounded-md border border-[#D45B50]/30 text-[#D45B50] hover:bg-[#FBECEB] inline-flex items-center cursor-pointer disabled:opacity-50"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </td>
                 </tr>

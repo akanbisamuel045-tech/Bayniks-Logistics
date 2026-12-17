@@ -5,4 +5,5 @@ export * from './Wallet';
 export * from './FleetSplitRule';
 export * from './PayoutTransaction';
 export * from './AdminConfig';
+export * from './AdminAuditLog';
 

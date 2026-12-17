@@ -26,8 +26,12 @@ export interface IPromotionRule {
   id: string;
   code: string;
   description: string;
+  discountType?: 'percent' | 'flat';
   discountPercent: number;
+  flatDiscountKobo?: number;
   maxDiscountKobo: number;
+  usageLimit?: number | null;
+  expiresAt?: string | null;
   status: 'active' | 'paused';
   usageCount: number;
 }

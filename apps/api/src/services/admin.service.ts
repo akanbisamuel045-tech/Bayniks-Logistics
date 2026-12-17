@@ -1,4 +1,5 @@
 import mongoose, { Types } from 'mongoose';
+import crypto from 'crypto';
 import {
   FleetBikeTelemetryItem,
   AdminFleetOverviewResponse,
@@ -13,6 +14,8 @@ import {
   WalletTransaction,
   PayoutTransaction,
   AdminConfig,
+  AdminAuditLog,
+  AdminAuditTargetType,
   DEFAULT_SERVICE_AREAS,
   DEFAULT_PRICING_CONFIG,
   DEFAULT_SETTINGS_CONFIG,
@@ -22,11 +25,18 @@ import {
 } from '../models';
 import { getRedisClient } from '../config/redis';
 import { emailProvider } from '../providers/email.provider';
+import { authService } from './auth.service';
 import {
   emitToTrackingRoom,
   emitOrderStatusToCustomer,
   emitToAdminFleet,
 } from '../socket/socket.gateway';
+
+export interface AdminActor {
+  id?: string;
+  role?: string;
+  name?: string;
+}
 
 export class AdminOperationError extends Error {
   statusCode: number;
@@ -41,6 +51,38 @@ export class AdminOperationError extends Error {
 }
 
 export class AdminService {
+  private async recordAuditLog(params: {
+    actor?: AdminActor;
+    action: string;
+    targetType: AdminAuditTargetType;
+    targetId: string;
+    summary: string;
+    metadata?: Record<string, unknown>;
+  }): Promise<void> {
+    try {
+      const actorId = params.actor?.id && Types.ObjectId.isValid(params.actor.id)
+        ? new Types.ObjectId(params.actor.id)
+        : null;
+      let actorName = params.actor?.name || '';
+      if (!actorName && actorId) {
+        const actorDoc = await User.findById(actorId).select('fullName email').lean();
+        actorName = actorDoc?.fullName || actorDoc?.email || 'Admin Operator';
+      }
+      await AdminAuditLog.create({
+        actorId,
+        actorName: actorName || 'System Admin',
+        actorRole: params.actor?.role || 'admin',
+        action: params.action,
+        targetType: params.targetType,
+        targetId: params.targetId,
+        summary: params.summary,
+        metadata: params.metadata,
+      });
+    } catch {
+      // Non-fatal: audit log persistence failure must never break primary mutation
+    }
+  }
+
   /**
    * Retrieves God's Eye real-time fleet snapshot.
    * If requester is 'fleet_owner', scopes results to their motorcycles.
@@ -326,6 +368,15 @@ export class AdminService {
       // Non-blocking socket emission in test environments
     }
 
+    await this.recordAuditLog({
+      actor: { id: params.adminUserId, role: 'admin' },
+      action: previousRiderId ? 'order_reassigned' : 'order_assigned',
+      targetType: 'order',
+      targetId: order._id.toString(),
+      summary: `${previousRiderId ? 'Reassigned' : 'Assigned'} ${order.trackingCode} to rider ${newRiderUserId} (${reason})`,
+      metadata: { trackingCode: order.trackingCode, previousRiderId, newRiderUserId, reason },
+    });
+
     return {
       order,
       previousRiderId,
@@ -367,6 +418,7 @@ export class AdminService {
     riderProfileId: string;
     decision: 'approved' | 'rejected';
     rejectionReason?: string;
+    actor?: AdminActor;
   }): Promise<IRiderProfile> {
     const { riderProfileId, decision, rejectionReason } = params;
 
@@ -416,6 +468,15 @@ export class AdminService {
     } catch {
       // Non-fatal: email notification failure must not roll back KYC decision
     }
+
+    await this.recordAuditLog({
+      actor: params.actor,
+      action: decision === 'approved' ? 'kyc_approved' : 'kyc_rejected',
+      targetType: 'rider',
+      targetId: profile._id.toString(),
+      summary: `KYC ${decision} for rider plate ${profile.plateNumber}`,
+      metadata: { decision, rejectionReason: profile.kycRejectionReason },
+    });
 
     return profile;
   }
@@ -496,6 +557,7 @@ export class AdminService {
       payoutTxs,
       allProfiles,
       allDeliveredCounts,
+      auditLogDocs,
     ] = await Promise.all([
       Order.find(orderFilter)
         .sort({ createdAt: -1 })
@@ -503,7 +565,12 @@ export class AdminService {
         .lean(),
       this.getPendingKycQueue(),
       User.find({ role: { $in: ['customer', 'vendor'] } }).sort({ createdAt: -1 }).limit(300).lean(),
-      User.find({ role: { $in: ['admin', 'fleet_owner'] } }).sort({ createdAt: -1 }).limit(100).lean(),
+      User.find({
+        role: { $in: ['admin', 'fleet_owner', 'dispatcher', 'finance_officer', 'support_agent'] },
+      })
+        .sort({ createdAt: -1 })
+        .limit(100)
+        .lean(),
       Wallet.find({}).lean(),
       WalletTransaction.find(
         Object.keys(createdAtFilter).length > 0 ? { createdAt: createdAtFilter } : {}
@@ -524,6 +591,7 @@ export class AdminService {
         { $match: { status: 'delivered', riderId: { $ne: null } } },
         { $group: { _id: '$riderId', count: { $sum: 1 } } },
       ]),
+      AdminAuditLog.find({}).sort({ createdAt: -1 }).limit(100).lean(),
     ]);
 
     const walletByUserId = new Map<string, any>();
@@ -590,14 +658,35 @@ export class AdminService {
         riderPlate: riderProfile?.plateNumber || null,
         pickupAddress: o.pickup?.address || '',
         pickupLandmark: o.pickup?.landmark || '',
+        pickupPin: o.pickup?.pickupPin || '',
         dropoffAddress: firstStop?.dropoffAddress || '',
         dropoffLandmark: firstStop?.dropoffLandmark || '',
         recipientName: firstStop?.recipientName || '',
         recipientPhone: firstStop?.recipientPhone || '',
+        packageDescription: firstStop?.packageDescription || '',
+        deliveryPin: firstStop?.deliveryPin || '',
+        proofOfDeliveryPhotoUrl: firstStop?.proofOfDeliveryPhotoUrl || '',
+        stops: Array.isArray(o.stops)
+          ? o.stops.map((st: any) => ({
+              sequenceNumber: Number(st.sequenceNumber || 1),
+              recipientName: st.recipientName || '',
+              recipientPhone: st.recipientPhone || '',
+              dropoffAddress: st.dropoffAddress || '',
+              dropoffLandmark: st.dropoffLandmark || '',
+              status: st.status || 'pending',
+              deliveryPin: st.deliveryPin || '',
+              proofOfDeliveryPhotoUrl: st.proofOfDeliveryPhotoUrl || '',
+              deliveredAt: st.deliveredAt ? new Date(st.deliveredAt).toISOString() : null,
+            }))
+          : [],
         stopsCount: Array.isArray(o.stops) ? o.stops.length : 1,
+        payoutStatus: o.payoutStatus || 'pending',
+        settledAt: o.settledAt ? new Date(o.settledAt).toISOString() : null,
+        cancelledAt: o.cancelledAt ? new Date(o.cancelledAt).toISOString() : null,
         cancelledBy: o.cancelledBy || null,
         cancellationReason: o.cancellationReason || null,
         createdAt: o.createdAt ? new Date(o.createdAt).toISOString() : new Date().toISOString(),
+        updatedAt: o.updatedAt ? new Date(o.updatedAt).toISOString() : null,
         deliveredAt: o.deliveredAt ? new Date(o.deliveredAt).toISOString() : null,
         disputes: Array.isArray(o.disputes) ? o.disputes : [],
         incidents: Array.isArray(o.incidents) ? o.incidents : [],
@@ -628,9 +717,12 @@ export class AdminService {
         riderPhone: u.phone || '',
         bankName: p.bankName || p.bankCode,
         accountNumber: p.accountNumber,
+        accountName: p.accountName || '',
         amountKobo: Number(p.amountKobo || 0),
         status: p.status as 'pending' | 'processing' | 'success' | 'failed',
+        paystackTransferReference: p.paystackTransferReference || '',
         failureReason: p.failureReason || null,
+        refundedAt: p.refundedAt ? new Date(p.refundedAt).toISOString() : null,
         createdAt: p.createdAt ? new Date(p.createdAt).toISOString() : new Date().toISOString(),
       };
     });
@@ -751,6 +843,7 @@ export class AdminService {
         email: u.email || '',
         role: u.role || 'customer',
         isVerified: Boolean(u.isVerified),
+        isSuspended: Boolean(u.isSuspended),
         walletBalanceKobo: Number(wal?.balanceKobo || 0),
         totalOrders: userOrders.length,
         totalSpentKobo,
@@ -796,10 +889,18 @@ export class AdminService {
           details: disp.details || '',
           status: disp.status || 'open',
           kind: 'dispute',
+          notes: Array.isArray(disp.notes)
+            ? disp.notes.map((n: any) => ({
+                authorName: n.authorName || 'Admin',
+                text: n.text || '',
+                createdAt: n.createdAt ? new Date(n.createdAt).toISOString() : d.createdAt,
+              }))
+            : [],
           createdAt: disp.createdAt ? new Date(disp.createdAt).toISOString() : d.createdAt,
         });
       });
       d.incidents.forEach((inc: any) => {
+        const resolvedByInc = inc.status === 'resolved';
         disputesList.push({
           id: String(inc._id || `${d.id}-inc`),
           orderId: d.id,
@@ -809,8 +910,18 @@ export class AdminService {
           riderName: d.riderName || 'Assigned Rider',
           topic: inc.incidentType || 'incident',
           details: inc.description || '',
-          status: d.status === 'delivered' || d.status === 'cancelled' ? 'resolved' : 'open',
+          status:
+            resolvedByInc || d.status === 'delivered' || d.status === 'cancelled'
+              ? 'resolved'
+              : 'open',
           kind: 'incident',
+          notes: Array.isArray(inc.notes)
+            ? inc.notes.map((n: any) => ({
+                authorName: n.authorName || 'Admin',
+                text: n.text || '',
+                createdAt: n.createdAt ? new Date(n.createdAt).toISOString() : d.createdAt,
+              }))
+            : [],
           createdAt: inc.loggedAt ? new Date(inc.loggedAt).toISOString() : d.createdAt,
         });
       });
@@ -823,7 +934,100 @@ export class AdminService {
       phone: s.phone || '',
       role: s.role,
       isVerified: Boolean(s.isVerified),
+      isSuspended: Boolean(s.isSuspended),
       createdAt: s.createdAt ? new Date(s.createdAt).toISOString() : new Date().toISOString(),
+    }));
+
+    // Analytics: SLA, Top Corridors, Rider Leaderboard, Cancellation Breakdown
+    const deliveryDurationsMin = mappedDeliveries
+      .filter((d) => d.status === 'delivered' && d.deliveredAt)
+      .map((d) =>
+        Math.max(
+          1,
+          Math.round(
+            (new Date(d.deliveredAt!).getTime() - new Date(d.createdAt).getTime()) / 60000
+          )
+        )
+      )
+      .sort((a, b) => a - b);
+
+    const avgDeliveryMinutes =
+      deliveryDurationsMin.length > 0
+        ? Math.round(deliveryDurationsMin.reduce((s, m) => s + m, 0) / deliveryDurationsMin.length)
+        : 0;
+    const medianDeliveryMinutes =
+      deliveryDurationsMin.length > 0
+        ? deliveryDurationsMin[Math.floor(deliveryDurationsMin.length / 2)]!
+        : 0;
+    const onTimeCount = deliveryDurationsMin.filter((m) => m <= 60).length;
+    const onTimeRatePct =
+      deliveryDurationsMin.length > 0
+        ? Math.round((onTimeCount / deliveryDurationsMin.length) * 100)
+        : 100;
+    const completionRatePct =
+      mappedDeliveries.length > 0
+        ? Math.round(
+            (mappedDeliveries.filter((d) => d.status === 'delivered').length /
+              mappedDeliveries.length) *
+              100
+          )
+        : 100;
+
+    const corridorMap = new Map<string, { corridor: string; ordersCount: number; revenueKobo: number }>();
+    mappedDeliveries.forEach((d) => {
+      const fromShort = (d.pickupAddress || 'Lagos').split(',')[0]!.trim() || 'Lagos';
+      const toShort = (d.dropoffAddress || 'Destination').split(',')[0]!.trim() || 'Destination';
+      const key = `${fromShort} → ${toShort}`;
+      const existing = corridorMap.get(key) || { corridor: key, ordersCount: 0, revenueKobo: 0 };
+      existing.ordersCount += 1;
+      if (d.paymentStatus === 'paid' && d.status !== 'cancelled') {
+        existing.revenueKobo += d.totalFareKobo;
+      }
+      corridorMap.set(key, existing);
+    });
+    const topCorridors = Array.from(corridorMap.values())
+      .sort((a, b) => b.ordersCount - a.ordersCount || b.revenueKobo - a.revenueKobo)
+      .slice(0, 6);
+
+    const earningsByRider = new Map<string, number>();
+    paidOrders.forEach((d) => {
+      if (!d.riderId) return;
+      earningsByRider.set(d.riderId, (earningsByRider.get(d.riderId) || 0) + d.riderEarningKobo);
+    });
+    const riderLeaderboard = [...ridersList]
+      .sort((a, b) => b.completedDeliveries - a.completedDeliveries || b.rating - a.rating)
+      .slice(0, 10)
+      .map((r) => ({
+        riderUserId: r.riderUserId,
+        fullName: r.fullName,
+        plateNumber: r.plateNumber,
+        completedDeliveries: r.completedDeliveries,
+        rating: r.rating,
+        earningsKobo: earningsByRider.get(r.riderUserId) || 0,
+      }));
+
+    const cancelMap = new Map<string, { reason: string; cancelledBy: string; count: number }>();
+    mappedDeliveries
+      .filter((d) => d.status === 'cancelled' || d.status === 'failed')
+      .forEach((d) => {
+        const reason = d.cancellationReason || 'No reason specified';
+        const cancelledBy = d.cancelledBy || 'system';
+        const key = `${cancelledBy}::${reason}`;
+        const cur = cancelMap.get(key) || { reason, cancelledBy, count: 0 };
+        cur.count += 1;
+        cancelMap.set(key, cur);
+      });
+    const cancellationBreakdown = Array.from(cancelMap.values()).sort((a, b) => b.count - a.count);
+
+    const auditLogs = auditLogDocs.map((a: any) => ({
+      id: String(a._id),
+      actorName: a.actorName || 'Admin',
+      actorRole: a.actorRole || 'admin',
+      action: a.action,
+      targetType: a.targetType,
+      targetId: a.targetId,
+      summary: a.summary,
+      createdAt: a.createdAt ? new Date(a.createdAt).toISOString() : new Date().toISOString(),
     }));
 
     const activeDeliveriesCount = mappedDeliveries.filter((d) => activeStatuses.has(d.status)).length;
@@ -927,6 +1131,18 @@ export class AdminService {
       staff: staffList,
       settings: config.settings || DEFAULT_SETTINGS_CONFIG,
       integrations,
+      analytics: {
+        sla: {
+          avgDeliveryMinutes,
+          medianDeliveryMinutes,
+          completionRatePct,
+          onTimeRatePct,
+        },
+        topCorridors,
+        riderLeaderboard,
+        cancellationBreakdown,
+      },
+      auditLogs,
     };
   }
 
@@ -934,6 +1150,7 @@ export class AdminService {
     serviceAreas?: any[];
     pricing?: Partial<IAdminConfig['pricing']>;
     settings?: Partial<IAdminConfig['settings']>;
+    actor?: AdminActor;
   }): Promise<IAdminConfig> {
     const config = await this.getOrCreateAdminConfig();
     if (Array.isArray(patch.serviceAreas)) {
@@ -958,6 +1175,19 @@ export class AdminService {
     config.markModified('pricing');
     config.markModified('settings');
     await config.save();
+    await this.recordAuditLog({
+      actor: patch.actor,
+      action: 'config_updated',
+      targetType: 'config',
+      targetId: 'platform_default',
+      summary: `Updated platform config (${[
+        patch.serviceAreas ? 'serviceAreas' : null,
+        patch.pricing ? 'pricing' : null,
+        patch.settings ? 'settings' : null,
+      ]
+        .filter(Boolean)
+        .join(', ')})`,
+    });
     return config;
   }
 
@@ -965,6 +1195,8 @@ export class AdminService {
     orderId: string;
     disputeId: string;
     resolutionNote?: string;
+    kind?: 'dispute' | 'incident';
+    actor?: AdminActor;
   }) {
     const { orderId, disputeId } = params;
     if (!Types.ObjectId.isValid(orderId)) {
@@ -975,14 +1207,42 @@ export class AdminService {
       throw new AdminOperationError('Order not found', 404, 'ORDER_NOT_FOUND');
     }
     const dispute = order.disputes.find((d: any) => String(d._id) === disputeId);
-    if (!dispute) {
-      throw new AdminOperationError('Dispute not found on order', 404, 'DISPUTE_NOT_FOUND');
+    const incident = !dispute ? order.incidents.find((inc: any) => String(inc._id) === disputeId) : null;
+    if (!dispute && !incident) {
+      throw new AdminOperationError('Dispute or incident not found on order', 404, 'DISPUTE_NOT_FOUND');
     }
-    dispute.status = 'resolved';
-    if (params.resolutionNote) {
-      dispute.details = `${dispute.details ? `${dispute.details} • ` : ''}Resolved by Admin: ${params.resolutionNote}`;
+    if (dispute) {
+      dispute.status = 'resolved';
+      if (params.resolutionNote) {
+        dispute.details = `${dispute.details ? `${dispute.details} • ` : ''}Resolved by Admin: ${params.resolutionNote}`;
+        dispute.notes = dispute.notes || [];
+        dispute.notes.push({
+          authorName: params.actor?.name || 'Admin Officer',
+          text: `Resolved: ${params.resolutionNote}`,
+          createdAt: new Date(),
+        });
+      }
+    } else if (incident) {
+      incident.status = 'resolved';
+      if (params.resolutionNote) {
+        incident.resolutionNote = params.resolutionNote;
+        incident.notes = incident.notes || [];
+        incident.notes.push({
+          authorName: params.actor?.name || 'Admin Officer',
+          text: `Resolved: ${params.resolutionNote}`,
+          createdAt: new Date(),
+        });
+      }
     }
     await order.save();
+    await this.recordAuditLog({
+      actor: params.actor,
+      action: dispute ? 'dispute_resolved' : 'incident_resolved',
+      targetType: 'dispute',
+      targetId: disputeId,
+      summary: `Resolved ${dispute ? 'dispute' : 'incident'} on ${order.trackingCode}`,
+      metadata: { orderId, resolutionNote: params.resolutionNote },
+    });
     return order;
   }
 
@@ -990,22 +1250,70 @@ export class AdminService {
     payoutId: string;
     status: 'pending' | 'processing' | 'success' | 'failed';
     failureReason?: string;
+    paystackTransferReference?: string;
+    actor?: AdminActor;
   }) {
-    const { payoutId, status, failureReason } = params;
-    if (!Types.ObjectId.isValid(payoutId)) {
-      throw new AdminOperationError('Invalid payoutId format', 400, 'INVALID_PAYOUT_ID');
-    }
-    const payout = await PayoutTransaction.findById(payoutId);
+    const { payoutId, status, failureReason, paystackTransferReference } = params;
+    const payout = Types.ObjectId.isValid(payoutId)
+      ? await PayoutTransaction.findById(payoutId)
+      : await PayoutTransaction.findOne({ payoutId });
     if (!payout) {
       throw new AdminOperationError('Payout record not found', 404, 'PAYOUT_NOT_FOUND');
     }
+
+    if (status === 'failed' && !payout.refundedAt) {
+      await Wallet.createCollection().catch(() => {});
+      const session = await mongoose.startSession();
+      try {
+        await session.withTransaction(async () => {
+          const fresh = await PayoutTransaction.findById(payout._id).session(session);
+          if (!fresh) throw new AdminOperationError('Payout record not found', 404, 'PAYOUT_NOT_FOUND');
+          fresh.status = 'failed';
+          if (failureReason) fresh.failureReason = failureReason;
+          if (!fresh.refundedAt) {
+            fresh.refundedAt = new Date();
+            await Wallet.findOneAndUpdate(
+              { userId: fresh.userId },
+              { $inc: { balanceKobo: fresh.amountKobo } },
+              { upsert: true, new: true, session }
+            );
+          }
+          await fresh.save({ session });
+        });
+      } finally {
+        await session.endSession();
+      }
+      const updated = await PayoutTransaction.findById(payout._id);
+      await this.recordAuditLog({
+        actor: params.actor,
+        action: 'payout_failed_refunded',
+        targetType: 'payout',
+        targetId: payout.payoutId,
+        summary: `Marked payout ${payout.payoutId} failed and refunded ${payout.amountKobo} kobo`,
+        metadata: { failureReason },
+      });
+      return updated!;
+    }
+
     payout.status = status;
     if (failureReason) payout.failureReason = failureReason;
+    if (paystackTransferReference) payout.paystackTransferReference = paystackTransferReference;
+    if (status === 'success' && !payout.paystackTransferReference) {
+      payout.paystackTransferReference = `TRF-BAYNIKS-${Date.now()}`;
+    }
     await payout.save();
+    await this.recordAuditLog({
+      actor: params.actor,
+      action: `payout_${status}`,
+      targetType: 'payout',
+      targetId: payout.payoutId,
+      summary: `Updated payout ${payout.payoutId} to ${status}`,
+      metadata: { paystackTransferReference: payout.paystackTransferReference },
+    });
     return payout;
   }
 
-  async cancelOrderByAdmin(params: { orderId: string; reason?: string }) {
+  async cancelOrderByAdmin(params: { orderId: string; reason?: string; actor?: AdminActor }) {
     const { orderId, reason = 'Cancelled by Operations Admin' } = params;
     if (!Types.ObjectId.isValid(orderId)) {
       throw new AdminOperationError('Invalid orderId format', 400, 'INVALID_ORDER_ID');
@@ -1039,12 +1347,21 @@ export class AdminService {
     } catch {
       // Non-blocking
     }
+    await this.recordAuditLog({
+      actor: params.actor,
+      action: 'order_cancelled',
+      targetType: 'order',
+      targetId: order._id.toString(),
+      summary: `Cancelled order ${order.trackingCode} (${reason})`,
+      metadata: { trackingCode: order.trackingCode, reason },
+    });
     return order;
   }
 
   async updateRiderAccountStatus(params: {
     riderProfileId: string;
-    action: 'activate' | 'suspend';
+    action: 'activate' | 'suspend' | 'force_offline';
+    actor?: AdminActor;
   }) {
     const { riderProfileId, action } = params;
     if (!Types.ObjectId.isValid(riderProfileId)) {
@@ -1055,7 +1372,10 @@ export class AdminService {
       throw new AdminOperationError('Rider profile not found', 404, 'PROFILE_NOT_FOUND');
     }
     const redis = getRedisClient();
-    if (action === 'suspend') {
+    if (action === 'force_offline') {
+      profile.status = 'offline';
+      await redis.zrem('riders:available:locations', profile.userId.toString());
+    } else if (action === 'suspend') {
       profile.kycStatus = 'rejected';
       profile.kycRejectionReason = 'Account suspended by Operations Admin';
       profile.status = 'offline';
@@ -1065,7 +1385,702 @@ export class AdminService {
       profile.kycRejectionReason = null;
     }
     await profile.save();
+    await this.recordAuditLog({
+      actor: params.actor,
+      action: `rider_${action}`,
+      targetType: 'rider',
+      targetId: profile._id.toString(),
+      summary: `Rider ${profile.plateNumber} status action: ${action}`,
+    });
     return profile;
+  }
+
+  async createManualOrderByAdmin(params: {
+    customerName: string;
+    customerPhone: string;
+    pickupAddress: string;
+    pickupLandmark: string;
+    dropoffAddress: string;
+    dropoffLandmark: string;
+    recipientName: string;
+    recipientPhone: string;
+    packageDescription: string;
+    totalFareKobo: number;
+    paymentMethod?: 'wallet' | 'card_bank' | 'pay_on_pickup' | 'pay_on_delivery';
+    paymentStatus?: 'unpaid' | 'paid';
+    riderUserId?: string;
+    pickupCoords?: { lat: number; lng: number };
+    dropoffCoords?: { lat: number; lng: number };
+    actor?: AdminActor;
+  }): Promise<IOrder> {
+    const fareKobo = Math.round(Number(params.totalFareKobo));
+    if (!Number.isInteger(fareKobo) || fareKobo < 100) {
+      throw new AdminOperationError('Fare must be an integer >= 100 kobo', 400, 'INVALID_FARE');
+    }
+    const phone = params.customerPhone.trim();
+    if (!phone) {
+      throw new AdminOperationError('Customer phone is required', 400, 'INVALID_CUSTOMER');
+    }
+
+    let sender = await User.findOne({ phone });
+    if (!sender) {
+      const tempHash = await authService.hashPassword(crypto.randomBytes(12).toString('hex'));
+      sender = await User.create({
+        fullName: params.customerName.trim() || 'Phone Dispatch Customer',
+        phone,
+        role: 'customer',
+        isVerified: true,
+        passwordHash: tempHash,
+      });
+    }
+
+    const config = await this.getOrCreateAdminConfig();
+    const commPct = Number(config.pricing?.commissionPercent ?? 20);
+    const platformCommissionKobo = Math.round((fareKobo * commPct) / 100);
+    const riderEarningKobo = fareKobo - platformCommissionKobo;
+
+    const pickupCoords = params.pickupCoords || { lat: 6.5933, lng: 3.3421 };
+    const dropoffCoords = params.dropoffCoords || { lat: 6.4281, lng: 3.4219 };
+
+    let assignedRiderId: Types.ObjectId | null = null;
+    if (params.riderUserId) {
+      if (!Types.ObjectId.isValid(params.riderUserId)) {
+        throw new AdminOperationError('Invalid riderUserId', 400, 'INVALID_RIDER_ID');
+      }
+      const riderProfile = await RiderProfile.findOneAndUpdate(
+        {
+          userId: new Types.ObjectId(params.riderUserId),
+          kycStatus: 'approved',
+          status: 'available',
+        },
+        { $set: { status: 'busy' } },
+        { new: true }
+      );
+      if (!riderProfile) {
+        throw new AdminOperationError('Selected rider is not available', 409, 'RIDER_UNAVAILABLE');
+      }
+      assignedRiderId = new Types.ObjectId(params.riderUserId);
+    }
+
+    const trackingCode = `LGS-${crypto.randomInt(100000, 999999)}`;
+    const pickupPin = String(crypto.randomInt(1000, 9999));
+    const deliveryPin = String(crypto.randomInt(1000, 9999));
+
+    const order = await Order.create({
+      trackingCode,
+      senderId: sender._id,
+      riderId: assignedRiderId,
+      status: assignedRiderId ? 'rider_assigned' : 'searching_rider',
+      vehicleType: 'bike',
+      paymentMethod: params.paymentMethod || 'pay_on_pickup',
+      paymentStatus: params.paymentStatus || 'unpaid',
+      estimatedDistanceKm: 6.5,
+      totalFareKobo: fareKobo,
+      platformCommissionKobo,
+      riderEarningKobo,
+      pickup: {
+        address: params.pickupAddress.trim(),
+        landmark: params.pickupLandmark.trim() || params.pickupAddress.trim(),
+        location: toGeoJsonPoint(pickupCoords),
+        contactName: params.customerName.trim() || sender.fullName,
+        contactPhone: phone,
+        pickupPin,
+      },
+      stops: [
+        {
+          sequenceNumber: 1,
+          recipientName: params.recipientName.trim() || 'Recipient',
+          recipientPhone: params.recipientPhone.trim() || phone,
+          dropoffAddress: params.dropoffAddress.trim(),
+          dropoffLandmark: params.dropoffLandmark.trim() || params.dropoffAddress.trim(),
+          dropoffLocation: toGeoJsonPoint(dropoffCoords),
+          packageDescription: params.packageDescription.trim() || 'Manual Admin Dispatch Parcel',
+          deliveryPin,
+          status: 'pending',
+        },
+      ],
+    });
+
+    if (assignedRiderId) {
+      const redis = getRedisClient();
+      await redis.zrem('riders:available:locations', assignedRiderId.toString());
+      await redis.hset(
+        `rider:telemetry:${assignedRiderId.toString()}`,
+        'activeOrderId',
+        order._id.toString(),
+        'trackingCode',
+        order.trackingCode
+      );
+    }
+
+    await this.recordAuditLog({
+      actor: params.actor,
+      action: 'manual_order_created',
+      targetType: 'order',
+      targetId: order._id.toString(),
+      summary: `Created manual dispatch ${order.trackingCode} for ${sender.fullName}`,
+      metadata: { trackingCode: order.trackingCode, totalFareKobo: fareKobo },
+    });
+
+    return order;
+  }
+
+  async onboardRiderByAdmin(params: {
+    fullName: string;
+    phone: string;
+    email?: string;
+    plateNumber: string;
+    ridersCardNumber: string;
+    homeDepot?: string;
+    kycStatus?: 'approved' | 'pending_review';
+    password?: string;
+    actor?: AdminActor;
+  }) {
+    const phone = params.phone.trim();
+    const plateNumber = params.plateNumber.trim().toUpperCase();
+    if (!params.fullName.trim() || !phone || !plateNumber || !params.ridersCardNumber.trim()) {
+      throw new AdminOperationError('Full name, phone, plate number, and Riders Card are required', 400, 'VALIDATION_ERROR');
+    }
+
+    const existingUser = await User.findOne({ phone });
+    if (existingUser) {
+      throw new AdminOperationError('A user with this phone number already exists', 409, 'DUPLICATE_PHONE');
+    }
+    const existingPlate = await RiderProfile.findOne({ plateNumber });
+    if (existingPlate) {
+      throw new AdminOperationError('A rider profile with this plate number already exists', 409, 'DUPLICATE_PLATE');
+    }
+
+    const rawPassword = params.password && params.password.length >= 6
+      ? params.password
+      : crypto.randomBytes(8).toString('hex');
+    const passwordHash = await authService.hashPassword(rawPassword);
+
+    const user = await User.create({
+      role: 'rider',
+      fullName: params.fullName.trim(),
+      phone,
+      email: params.email?.trim() || undefined,
+      passwordHash,
+      isVerified: true,
+    });
+
+    const profile = await RiderProfile.create({
+      userId: user._id,
+      vehicleType: 'bike',
+      plateNumber,
+      ridersCardNumber: params.ridersCardNumber.trim(),
+      ridersCardDocumentUrl: 'https://cdn.bayniks.com/docs/admin-verified-onboard.pdf',
+      kycStatus: params.kycStatus || 'approved',
+      status: 'offline',
+      homeDepot: params.homeDepot?.trim() || 'Yaba Central',
+      lastLocation: toGeoJsonPoint({ lat: 6.5244, lng: 3.3792 }),
+      lastSeenAt: new Date(),
+    });
+
+    await Wallet.create({ userId: user._id, balanceKobo: 0, escrowLockedKobo: 0 });
+
+    await this.recordAuditLog({
+      actor: params.actor,
+      action: 'rider_onboarded',
+      targetType: 'rider',
+      targetId: profile._id.toString(),
+      summary: `Onboarded rider ${user.fullName} (${plateNumber})`,
+      metadata: { userId: user._id.toString(), plateNumber },
+    });
+
+    return { user, profile };
+  }
+
+  async setRiderDebtLock(params: {
+    riderProfileId: string;
+    isDebtLocked: boolean;
+    actor?: AdminActor;
+  }) {
+    if (!Types.ObjectId.isValid(params.riderProfileId)) {
+      throw new AdminOperationError('Invalid riderProfileId format', 400, 'INVALID_PROFILE_ID');
+    }
+    const profile = await RiderProfile.findById(params.riderProfileId);
+    if (!profile) {
+      throw new AdminOperationError('Rider profile not found', 404, 'PROFILE_NOT_FOUND');
+    }
+    const wallet = await Wallet.findOneAndUpdate(
+      { userId: profile.userId },
+      { $set: { isDebtLocked: params.isDebtLocked } },
+      { upsert: true, new: true }
+    );
+    await this.recordAuditLog({
+      actor: params.actor,
+      action: params.isDebtLocked ? 'rider_debt_locked' : 'rider_debt_cleared',
+      targetType: 'rider',
+      targetId: profile._id.toString(),
+      summary: `${params.isDebtLocked ? 'Enabled' : 'Cleared'} debt lock for ${profile.plateNumber}`,
+    });
+    return wallet;
+  }
+
+  async adjustUserWallet(params: {
+    userId: string;
+    direction: 'credit' | 'debit';
+    amountKobo: number;
+    reason: string;
+    actor?: AdminActor;
+  }) {
+    if (!Types.ObjectId.isValid(params.userId)) {
+      throw new AdminOperationError('Invalid userId format', 400, 'INVALID_USER_ID');
+    }
+    const amountKobo = Math.round(Number(params.amountKobo));
+    if (!Number.isInteger(amountKobo) || amountKobo < 1) {
+      throw new AdminOperationError('Amount must be a positive integer in kobo', 400, 'INVALID_AMOUNT');
+    }
+    if (!params.reason.trim()) {
+      throw new AdminOperationError('Adjustment reason is required', 400, 'REASON_REQUIRED');
+    }
+
+    const user = await User.findById(params.userId);
+    if (!user) {
+      throw new AdminOperationError('User not found', 404, 'USER_NOT_FOUND');
+    }
+
+    await Wallet.createCollection().catch(() => {});
+    await WalletTransaction.createCollection().catch(() => {});
+    await Wallet.updateOne(
+      { userId: user._id },
+      { $setOnInsert: { balanceKobo: 0, escrowLockedKobo: 0 } },
+      { upsert: true }
+    );
+
+    const session = await mongoose.startSession();
+    let updatedWallet: any = null;
+    try {
+      await session.withTransaction(async () => {
+        if (params.direction === 'credit') {
+          updatedWallet = await Wallet.findOneAndUpdate(
+            { userId: user._id },
+            { $inc: { balanceKobo: amountKobo } },
+            { new: true, session }
+          );
+        } else {
+          updatedWallet = await Wallet.findOneAndUpdate(
+            { userId: user._id, balanceKobo: { $gte: amountKobo } },
+            { $inc: { balanceKobo: -amountKobo } },
+            { new: true, session }
+          );
+          if (!updatedWallet) {
+            throw new AdminOperationError('Insufficient wallet balance for debit', 400, 'INSUFFICIENT_BALANCE');
+          }
+        }
+        await WalletTransaction.create(
+          [
+            {
+              walletUserId: user._id,
+              type: params.direction,
+              amountKobo,
+              reference: `ADM-ADJ-${Date.now()}-${crypto.randomInt(100, 999)}`,
+              status: 'success',
+            },
+          ],
+          { session }
+        );
+      });
+    } finally {
+      await session.endSession();
+    }
+
+    await this.recordAuditLog({
+      actor: params.actor,
+      action: `wallet_${params.direction}`,
+      targetType: 'wallet',
+      targetId: user._id.toString(),
+      summary: `${params.direction === 'credit' ? 'Credited' : 'Debited'} ${amountKobo} kobo for ${user.fullName} (${params.reason.trim()})`,
+      metadata: { amountKobo, direction: params.direction, reason: params.reason.trim() },
+    });
+
+    return updatedWallet;
+  }
+
+  async updateCustomerAccountStatus(params: {
+    userId: string;
+    isVerified?: boolean;
+    isSuspended?: boolean;
+    actor?: AdminActor;
+  }) {
+    if (!Types.ObjectId.isValid(params.userId)) {
+      throw new AdminOperationError('Invalid userId format', 400, 'INVALID_USER_ID');
+    }
+    const user = await User.findById(params.userId);
+    if (!user) {
+      throw new AdminOperationError('Customer account not found', 404, 'USER_NOT_FOUND');
+    }
+    if (!['customer', 'vendor'].includes(user.role)) {
+      throw new AdminOperationError('Target user is not a customer or vendor', 400, 'INVALID_ROLE');
+    }
+    if (typeof params.isVerified === 'boolean') user.isVerified = params.isVerified;
+    if (typeof params.isSuspended === 'boolean') user.isSuspended = params.isSuspended;
+    await user.save();
+
+    await this.recordAuditLog({
+      actor: params.actor,
+      action: 'customer_status_updated',
+      targetType: 'customer',
+      targetId: user._id.toString(),
+      summary: `Updated ${user.fullName} (verified=${user.isVerified}, suspended=${Boolean(user.isSuspended)})`,
+    });
+    return user;
+  }
+
+  async refundOrderByAdmin(params: {
+    orderId: string;
+    reason: string;
+    actor?: AdminActor;
+  }) {
+    if (!Types.ObjectId.isValid(params.orderId)) {
+      throw new AdminOperationError('Invalid orderId format', 400, 'INVALID_ORDER_ID');
+    }
+    const reason = params.reason.trim() || 'Manual refund issued by Admin';
+    await Wallet.createCollection().catch(() => {});
+    await WalletTransaction.createCollection().catch(() => {});
+
+    const session = await mongoose.startSession();
+    let refundedOrder: any = null;
+    try {
+      await session.withTransaction(async () => {
+        const order = await Order.findById(params.orderId).session(session);
+        if (!order) {
+          throw new AdminOperationError('Order not found', 404, 'ORDER_NOT_FOUND');
+        }
+        if (order.paymentStatus !== 'paid') {
+          throw new AdminOperationError(
+            `Only paid orders can be refunded (current status: ${order.paymentStatus})`,
+            400,
+            'ORDER_NOT_REFUNDABLE'
+          );
+        }
+        order.paymentStatus = 'refunded';
+        if (order.status !== 'delivered' && order.status !== 'cancelled') {
+          order.status = 'cancelled';
+          order.cancelledBy = 'admin';
+          order.cancellationReason = reason;
+          order.cancelledAt = new Date();
+        }
+        await order.save({ session });
+
+        await Wallet.findOneAndUpdate(
+          { userId: order.senderId },
+          { $inc: { balanceKobo: order.totalFareKobo } },
+          { upsert: true, new: true, session }
+        );
+        await WalletTransaction.create(
+          [
+            {
+              walletUserId: order.senderId,
+              orderId: order._id,
+              type: 'credit',
+              amountKobo: order.totalFareKobo,
+              reference: `REF-${order.trackingCode}-${Date.now()}`,
+              status: 'success',
+            },
+          ],
+          { session }
+        );
+        refundedOrder = order;
+      });
+    } finally {
+      await session.endSession();
+    }
+
+    await this.recordAuditLog({
+      actor: params.actor,
+      action: 'order_refunded',
+      targetType: 'order',
+      targetId: refundedOrder._id.toString(),
+      summary: `Refunded ${refundedOrder.totalFareKobo} kobo for ${refundedOrder.trackingCode} (${reason})`,
+    });
+    return refundedOrder;
+  }
+
+  async initiateRiderPayoutByAdmin(params: {
+    riderUserId: string;
+    amountKobo: number;
+    bankName?: string;
+    accountNumber?: string;
+    accountName?: string;
+    actor?: AdminActor;
+  }) {
+    if (!Types.ObjectId.isValid(params.riderUserId)) {
+      throw new AdminOperationError('Invalid riderUserId format', 400, 'INVALID_RIDER_ID');
+    }
+    const amountKobo = Math.round(Number(params.amountKobo));
+    if (!Number.isInteger(amountKobo) || amountKobo < 100) {
+      throw new AdminOperationError('Payout amount must be at least 100 kobo (₦1)', 400, 'INVALID_AMOUNT');
+    }
+
+    const [riderUser, riderProfile] = await Promise.all([
+      User.findById(params.riderUserId).lean(),
+      RiderProfile.findOne({ userId: new Types.ObjectId(params.riderUserId) }).lean(),
+    ]);
+    if (!riderUser || !riderProfile) {
+      throw new AdminOperationError('Rider not found', 404, 'RIDER_NOT_FOUND');
+    }
+
+    const payoutId = `PAY-ADM-${Date.now()}-${crypto.randomInt(100, 999)}`;
+    const transferRef = `TRF-BAYNIKS-${Date.now()}`;
+
+    await Wallet.createCollection().catch(() => {});
+    await PayoutTransaction.createCollection().catch(() => {});
+    await WalletTransaction.createCollection().catch(() => {});
+
+    const session = await mongoose.startSession();
+    let createdPayout: any = null;
+    try {
+      await session.withTransaction(async () => {
+        const debited = await Wallet.findOneAndUpdate(
+          { userId: new Types.ObjectId(params.riderUserId), balanceKobo: { $gte: amountKobo } },
+          { $inc: { balanceKobo: -amountKobo } },
+          { new: true, session }
+        );
+        if (!debited) {
+          throw new AdminOperationError('Insufficient rider wallet balance for payout', 400, 'INSUFFICIENT_BALANCE');
+        }
+
+        const [payoutDoc] = await PayoutTransaction.create(
+          [
+            {
+              payoutId,
+              userId: new Types.ObjectId(params.riderUserId),
+              bankCode: riderProfile.bankDetails?.bankCode || '058',
+              bankName: params.bankName || riderProfile.bankDetails?.bankName || 'Guaranty Trust Bank (GTB)',
+              accountNumber: params.accountNumber || riderProfile.bankDetails?.accountNumber || '0000000000',
+              accountName: params.accountName || riderProfile.bankDetails?.accountName || riderUser.fullName,
+              amountKobo,
+              status: 'processing',
+              paystackTransferReference: transferRef,
+            },
+          ],
+          { session }
+        );
+
+        await WalletTransaction.create(
+          [
+            {
+              walletUserId: new Types.ObjectId(params.riderUserId),
+              type: 'payout',
+              amountKobo,
+              reference: payoutId,
+              status: 'pending',
+            },
+          ],
+          { session }
+        );
+
+        createdPayout = payoutDoc;
+      });
+    } finally {
+      await session.endSession();
+    }
+
+    await this.recordAuditLog({
+      actor: params.actor,
+      action: 'payout_initiated',
+      targetType: 'payout',
+      targetId: payoutId,
+      summary: `Initiated payout ${payoutId} (${amountKobo} kobo) for ${riderUser.fullName}`,
+    });
+
+    return createdPayout;
+  }
+
+  async createSupportTicketByAdmin(params: {
+    orderId: string;
+    kind: 'dispute' | 'incident';
+    topic: string;
+    details: string;
+    actor?: AdminActor;
+  }) {
+    if (!Types.ObjectId.isValid(params.orderId)) {
+      throw new AdminOperationError('Invalid orderId format', 400, 'INVALID_ORDER_ID');
+    }
+    const order = await Order.findById(params.orderId);
+    if (!order) {
+      throw new AdminOperationError('Order not found', 404, 'ORDER_NOT_FOUND');
+    }
+    const riderRef = order.riderId || order.senderId;
+    if (params.kind === 'incident') {
+      const incType = ['breakdown', 'severe_weather', 'customer_unreachable', 'traffic_gridlock', 'other'].includes(
+        params.topic
+      )
+        ? (params.topic as any)
+        : 'other';
+      order.incidents.push({
+        riderId: riderRef,
+        incidentType: incType,
+        description: params.details.trim() || params.topic.trim(),
+        status: 'open',
+        notes: [],
+        loggedAt: new Date(),
+      });
+    } else {
+      order.disputes.push({
+        riderId: riderRef,
+        topic: params.topic.trim() || 'Admin Support Case',
+        details: params.details.trim(),
+        status: 'open',
+        notes: [],
+        createdAt: new Date(),
+      });
+    }
+    await order.save();
+    await this.recordAuditLog({
+      actor: params.actor,
+      action: `support_${params.kind}_logged`,
+      targetType: 'dispute',
+      targetId: order._id.toString(),
+      summary: `Logged ${params.kind} on ${order.trackingCode}: ${params.topic}`,
+    });
+    return order;
+  }
+
+  async addSupportCaseNote(params: {
+    orderId: string;
+    caseId: string;
+    text: string;
+    resolve?: boolean;
+    actor?: AdminActor;
+  }) {
+    if (!Types.ObjectId.isValid(params.orderId)) {
+      throw new AdminOperationError('Invalid orderId format', 400, 'INVALID_ORDER_ID');
+    }
+    if (!params.text.trim()) {
+      throw new AdminOperationError('Note text is required', 400, 'NOTE_REQUIRED');
+    }
+    const order = await Order.findById(params.orderId);
+    if (!order) {
+      throw new AdminOperationError('Order not found', 404, 'ORDER_NOT_FOUND');
+    }
+    const dispute = order.disputes.find((d: any) => String(d._id) === params.caseId);
+    const incident = !dispute ? order.incidents.find((i: any) => String(i._id) === params.caseId) : null;
+    if (!dispute && !incident) {
+      throw new AdminOperationError('Support case not found', 404, 'CASE_NOT_FOUND');
+    }
+
+    let authorName = params.actor?.name || '';
+    if (!authorName && params.actor?.id && Types.ObjectId.isValid(params.actor.id)) {
+      const u = await User.findById(params.actor.id).select('fullName').lean();
+      authorName = u?.fullName || 'Admin Officer';
+    }
+
+    const noteEntry = {
+      authorName: authorName || 'Admin Officer',
+      text: params.text.trim(),
+      createdAt: new Date(),
+    };
+
+    if (dispute) {
+      dispute.notes = dispute.notes || [];
+      dispute.notes.push(noteEntry);
+      if (params.resolve) dispute.status = 'resolved';
+    } else if (incident) {
+      incident.notes = incident.notes || [];
+      incident.notes.push(noteEntry);
+      if (params.resolve) {
+        incident.status = 'resolved';
+        incident.resolutionNote = params.text.trim();
+      }
+    }
+
+    await order.save();
+    await this.recordAuditLog({
+      actor: params.actor,
+      action: params.resolve ? 'support_case_resolved' : 'support_case_note_added',
+      targetType: 'dispute',
+      targetId: params.caseId,
+      summary: `${params.resolve ? 'Resolved' : 'Commented on'} case on ${order.trackingCode}`,
+    });
+    return order;
+  }
+
+  async createStaffAccountByAdmin(params: {
+    fullName: string;
+    phone: string;
+    email: string;
+    role: 'admin' | 'fleet_owner' | 'dispatcher' | 'finance_officer' | 'support_agent';
+    password: string;
+    actor?: AdminActor;
+  }) {
+    const allowedRoles = ['admin', 'fleet_owner', 'dispatcher', 'finance_officer', 'support_agent'];
+    if (!allowedRoles.includes(params.role)) {
+      throw new AdminOperationError('Invalid staff role', 400, 'INVALID_ROLE');
+    }
+    if (!params.fullName.trim() || !params.phone.trim() || !params.email.trim()) {
+      throw new AdminOperationError('Full name, phone, and email are required', 400, 'VALIDATION_ERROR');
+    }
+    if (!params.password || params.password.length < 8) {
+      throw new AdminOperationError('Staff password must be at least 8 characters', 400, 'WEAK_PASSWORD');
+    }
+    const duplicate = await User.findOne({
+      $or: [{ phone: params.phone.trim() }, { email: params.email.trim().toLowerCase() }],
+    });
+    if (duplicate) {
+      throw new AdminOperationError('Staff phone or email already exists', 409, 'DUPLICATE_STAFF');
+    }
+    const passwordHash = await authService.hashPassword(params.password);
+    const staffUser = await User.create({
+      fullName: params.fullName.trim(),
+      phone: params.phone.trim(),
+      email: params.email.trim().toLowerCase(),
+      role: params.role,
+      passwordHash,
+      isVerified: true,
+      isSuspended: false,
+    });
+
+    await this.recordAuditLog({
+      actor: params.actor,
+      action: 'staff_invited',
+      targetType: 'staff',
+      targetId: staffUser._id.toString(),
+      summary: `Invited ${staffUser.fullName} as ${staffUser.role}`,
+    });
+    return staffUser;
+  }
+
+  async updateStaffAccountByAdmin(params: {
+    userId: string;
+    role?: 'admin' | 'fleet_owner' | 'dispatcher' | 'finance_officer' | 'support_agent';
+    isSuspended?: boolean;
+    actor?: AdminActor;
+  }) {
+    if (!Types.ObjectId.isValid(params.userId)) {
+      throw new AdminOperationError('Invalid staff userId format', 400, 'INVALID_USER_ID');
+    }
+    if (params.actor?.id && params.actor.id === params.userId) {
+      if (params.isSuspended === true || (params.role && params.role !== 'admin')) {
+        throw new AdminOperationError('You cannot suspend or demote your own admin account', 400, 'SELF_MODIFICATION_BLOCKED');
+      }
+    }
+    const staffUser = await User.findById(params.userId);
+    if (!staffUser) {
+      throw new AdminOperationError('Staff account not found', 404, 'USER_NOT_FOUND');
+    }
+    if (params.role) {
+      const allowedRoles = ['admin', 'fleet_owner', 'dispatcher', 'finance_officer', 'support_agent'];
+      if (!allowedRoles.includes(params.role)) {
+        throw new AdminOperationError('Invalid staff role', 400, 'INVALID_ROLE');
+      }
+      staffUser.role = params.role;
+    }
+    if (typeof params.isSuspended === 'boolean') {
+      staffUser.isSuspended = params.isSuspended;
+    }
+    await staffUser.save();
+    await this.recordAuditLog({
+      actor: params.actor,
+      action: 'staff_updated',
+      targetType: 'staff',
+      targetId: staffUser._id.toString(),
+      summary: `Updated staff ${staffUser.fullName} (role=${staffUser.role}, suspended=${Boolean(staffUser.isSuspended)})`,
+    });
+    return staffUser;
   }
 }
 

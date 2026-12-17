@@ -35,14 +35,33 @@ export interface AdminDeliveryItem {
   riderPlate: string | null;
   pickupAddress: string;
   pickupLandmark: string;
+  pickupPin?: string;
   dropoffAddress: string;
   dropoffLandmark: string;
   recipientName: string;
   recipientPhone: string;
+  packageDescription?: string;
+  deliveryPin?: string;
+  proofOfDeliveryPhotoUrl?: string;
+  stops?: Array<{
+    sequenceNumber: number;
+    recipientName: string;
+    recipientPhone: string;
+    dropoffAddress: string;
+    dropoffLandmark: string;
+    status: string;
+    deliveryPin?: string;
+    proofOfDeliveryPhotoUrl?: string;
+    deliveredAt?: string | null;
+  }>;
   stopsCount: number;
+  payoutStatus?: string;
+  settledAt?: string | null;
+  cancelledAt?: string | null;
   cancelledBy: string | null;
   cancellationReason: string | null;
   createdAt: string;
+  updatedAt?: string | null;
   deliveredAt: string | null;
   disputes: any[];
   incidents: any[];
@@ -69,6 +88,7 @@ export interface AdminCustomerItem {
   email: string;
   role?: string;
   isVerified: boolean;
+  isSuspended?: boolean;
   walletBalanceKobo: number;
   totalOrders: number;
   totalSpentKobo: number;
@@ -106,9 +126,12 @@ export interface AdminPayoutItem {
   riderPhone: string;
   bankName: string;
   accountNumber: string;
+  accountName?: string;
   amountKobo: number;
   status: 'pending' | 'processing' | 'success' | 'failed';
+  paystackTransferReference?: string;
   failureReason: string | null;
+  refundedAt?: string | null;
   createdAt: string;
 }
 
@@ -136,6 +159,7 @@ export interface AdminDisputeItem {
   details: string;
   status: 'open' | 'resolved';
   kind: 'dispute' | 'incident';
+  notes?: Array<{ authorName: string; text: string; createdAt: string }>;
   createdAt: string;
 }
 
@@ -144,9 +168,48 @@ export interface AdminStaffItem {
   fullName: string;
   email: string;
   phone: string;
-  role: 'admin' | 'fleet_owner';
+  role: 'admin' | 'fleet_owner' | 'dispatcher' | 'finance_officer' | 'support_agent';
   isVerified: boolean;
+  isSuspended?: boolean;
   createdAt: string;
+}
+
+export interface AdminAuditLogItem {
+  id: string;
+  actorName: string;
+  actorRole: string;
+  action: string;
+  targetType: string;
+  targetId: string;
+  summary: string;
+  createdAt: string;
+}
+
+export interface AdminAnalyticsPayload {
+  sla: {
+    avgDeliveryMinutes: number;
+    medianDeliveryMinutes: number;
+    completionRatePct: number;
+    onTimeRatePct: number;
+  };
+  topCorridors: Array<{
+    corridor: string;
+    ordersCount: number;
+    revenueKobo: number;
+  }>;
+  riderLeaderboard: Array<{
+    riderUserId: string;
+    fullName: string;
+    plateNumber: string;
+    completedDeliveries: number;
+    rating: number;
+    earningsKobo: number;
+  }>;
+  cancellationBreakdown: Array<{
+    reason: string;
+    cancelledBy: string;
+    count: number;
+  }>;
 }
 
 export interface AdminIntegrationItem {
@@ -216,8 +279,12 @@ export interface AdminDashboardSnapshot {
       id: string;
       code: string;
       description: string;
+      discountType?: 'percent' | 'flat';
       discountPercent: number;
+      flatDiscountKobo?: number;
       maxDiscountKobo: number;
+      usageLimit?: number | null;
+      expiresAt?: string | null;
       status: 'active' | 'paused';
       usageCount: number;
     }>;
@@ -255,6 +322,8 @@ export interface AdminDashboardSnapshot {
     };
   };
   integrations: AdminIntegrationItem[];
+  analytics?: AdminAnalyticsPayload;
+  auditLogs?: AdminAuditLogItem[];
 }
 
 export const ADMIN_SECTION_LABELS: Record<AdminSectionId, string> = {
