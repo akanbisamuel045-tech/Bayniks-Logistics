@@ -7,11 +7,14 @@ export interface NativeLifecycleOptions {
   isOfferModalOpen: () => boolean;
   onDismissOffer: () => void;
   onHardwareBack?: () => boolean;
+  onRootBackWarning?: () => void;
+  onResume?: () => void;
 }
 
 export class NativeLifecycleService {
   private isInitialized = false;
   private currentOptions: NativeLifecycleOptions | null = null;
+  private lastRootBackAt = 0;
 
   /**
    * Dispatches a cancellable hardware-back event so active modals/subscreens
@@ -71,15 +74,31 @@ export class NativeLifecycleService {
     }
 
     try {
-      // 3. Android Hardware Back Button Interception
+      // 3. Android Hardware Back Button Interception with 2-second double-back-to-exit guard
       await App.addListener('backButton', async () => {
         const handled = this.dispatchHardwareBack();
         if (handled) {
+          this.lastRootBackAt = 0;
           return;
         }
 
-        // On root dashboard/landing with no open overlays or history, minimize the APK
+        const now = Date.now();
+        if (now - this.lastRootBackAt > 2000) {
+          this.lastRootBackAt = now;
+          this.currentOptions?.onRootBackWarning?.();
+          return;
+        }
+
+        this.lastRootBackAt = 0;
+        // On root dashboard/landing after double-back, minimize the APK
         await App.minimizeApp();
+      });
+
+      // 4. App foreground resume sync (e.g., reactivation / debt lock clearance)
+      await App.addListener('appStateChange', ({ isActive }) => {
+        if (isActive) {
+          this.currentOptions?.onResume?.();
+        }
       });
     } catch {
       // Ignore in non-native environments

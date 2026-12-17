@@ -187,9 +187,24 @@ riderRouter.get(
         return;
       }
 
+      const [meUserDoc, meWallet] = await Promise.all([
+        User.findById(req.user!.id).select('isSuspended fullName email isVerified').lean(),
+        Wallet.findOne({ userId: req.user!.id }).select('balanceKobo isDebtLocked').lean(),
+      ]);
+
       res.status(200).json({
-        user: req.user,
+        user: {
+          ...req.user,
+          fullName: meUserDoc?.fullName,
+          email: meUserDoc?.email,
+          isVerified: meUserDoc?.isVerified,
+          isSuspended: Boolean(meUserDoc?.isSuspended),
+        },
         profile,
+        wallet: {
+          balanceKobo: Number(meWallet?.balanceKobo || 0),
+          isDebtLocked: Boolean(meWallet?.isDebtLocked),
+        },
       });
     } catch (error) {
       next(error);

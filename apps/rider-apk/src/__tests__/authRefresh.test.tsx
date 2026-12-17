@@ -51,3 +51,4 @@ describe('Rider session auto-refresh on expired access token', () => {
     expect(calls[calls.length - 1]!.auth).toBe('Bearer fresh-access');
   });
 });
+

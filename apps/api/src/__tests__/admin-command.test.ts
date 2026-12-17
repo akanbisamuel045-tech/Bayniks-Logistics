@@ -1111,4 +1111,73 @@ describe('Stage 18: Super-Admin & Fleet Command Center ("God\'s Eye" Radar & Rea
       await User.findByIdAndDelete(custUser!._id);
     }, 30000);
   });
+
+  describe('Suite 7: Rider Reactivation Sync & Debt Lock Enforcement', () => {
+    it('clears stale Redis suspension flag on reactivation/KYC approval and enforces debt lock offline state', async () => {
+      const redis = getRedisClient();
+      const riderUserDoc = await User.findById(riderAId);
+      expect(riderUserDoc).not.toBeNull();
+      const riderATokens = await authService.createTokens({
+        id: riderAId,
+        role: 'rider',
+        phone: riderUserDoc!.phone,
+        isVerified: true,
+      });
+      const riderAToken = riderATokens.accessToken;
+
+      // 1. Seed a suspended rider with a stale Redis key
+      await User.findByIdAndUpdate(riderAId, { isSuspended: true });
+      await redis.set(`user:suspended:${riderAId}`, '1', 'EX', 3600);
+
+      // Auth middleware blocks while MongoDB isSuspended is true
+      const blockedMe = await request(app)
+        .get('/api/v1/riders/me')
+        .set('Authorization', `Bearer ${riderAToken}`);
+      expect(blockedMe.status).toBe(403);
+      expect(blockedMe.body.code).toBe('ACCOUNT_SUSPENDED');
+
+      // 2. Reactivate rider via admin status endpoint -> clears MongoDB + Redis
+      const activateRes = await request(app)
+        .patch(`/api/v1/admin/riders/${riderAId}/status`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ action: 'activate', reason: 'Verified active' });
+      expect(activateRes.status).toBe(200);
+
+      const staleFlagAfterActivate = await redis.get(`user:suspended:${riderAId}`);
+      expect(staleFlagAfterActivate).toBeNull();
+
+      const unblockedMe = await request(app)
+        .get('/api/v1/riders/me')
+        .set('Authorization', `Bearer ${riderAToken}`);
+      expect(unblockedMe.status).toBe(200);
+      expect(unblockedMe.body.user.isSuspended).toBe(false);
+
+      // 3. Even if a stale Redis suspension key lingers when MongoDB says false, auth middleware heals it
+      await redis.set(`user:suspended:${riderAId}`, '1', 'EX', 3600);
+      const selfHealedMe = await request(app)
+        .get('/api/v1/riders/me')
+        .set('Authorization', `Bearer ${riderAToken}`);
+      expect(selfHealedMe.status).toBe(200);
+      expect(await redis.get(`user:suspended:${riderAId}`)).toBeNull();
+
+      // 4. Admin debt-lock forces rider offline and clears cleanly when unlocked
+      await RiderProfile.findOneAndUpdate({ userId: riderAId }, { status: 'available' });
+      const lockRes = await request(app)
+        .patch(`/api/v1/admin/riders/${riderAId}/debt-lock`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ isDebtLocked: true, reason: 'Exceeded ₦5,000 COD commission threshold' });
+      expect(lockRes.status).toBe(200);
+      expect(lockRes.body.wallet.isDebtLocked).toBe(true);
+
+      const lockedProfile = await RiderProfile.findOne({ userId: riderAId });
+      expect(lockedProfile?.status).toBe('offline');
+
+      const unlockRes = await request(app)
+        .patch(`/api/v1/admin/riders/${riderAId}/debt-lock`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ isDebtLocked: false });
+      expect(unlockRes.status).toBe(200);
+      expect(unlockRes.body.wallet.isDebtLocked).toBe(false);
+    });
+  });
 });

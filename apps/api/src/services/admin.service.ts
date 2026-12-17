@@ -31,6 +31,7 @@ import {
   emitOrderStatusToCustomer,
   emitToAdminFleet,
   emitRiderStatusUpdate,
+  emitRiderDebtLockUpdate,
 } from '../socket/socket.gateway';
 
 export interface AdminActor {
@@ -450,6 +451,17 @@ export class AdminService {
     if (decision === 'approved') {
       profile.kycStatus = 'approved';
       profile.kycRejectionReason = null;
+
+      const approvedUid = profile.userId.toString();
+      await User.findByIdAndUpdate(profile.userId, { isSuspended: false });
+      await authService.setUserSuspendedCache(approvedUid, false);
+      emitRiderStatusUpdate(approvedUid, {
+        kycStatus: 'approved',
+        suspended: false,
+        reactivated: true,
+        status: profile.status,
+        message: 'Your rider account has been approved and activated! You can go online now.',
+      });
 
       // If already available, index in Redis available pool
       if (profile.status === 'available' && profile.lastLocation?.coordinates) {
@@ -1428,6 +1440,14 @@ export class AdminService {
       profile.kycRejectionReason = null;
       await User.findByIdAndUpdate(profile.userId, { isSuspended: false });
       await authService.setUserSuspendedCache(riderUid, false);
+      emitRiderStatusUpdate(riderUid, {
+        kycStatus: 'approved',
+        suspended: false,
+        reactivated: true,
+        status: profile.status,
+        message:
+          'Your rider account has been reactivated by Operations Admin. You can go online and accept deliveries now.',
+      });
     }
     await profile.save();
     await this.recordAuditLog({
@@ -1645,7 +1665,9 @@ export class AdminService {
     if (!Types.ObjectId.isValid(params.riderProfileId)) {
       throw new AdminOperationError('Invalid riderProfileId format', 400, 'INVALID_PROFILE_ID');
     }
-    const profile = await RiderProfile.findById(params.riderProfileId);
+    const profile =
+      (await RiderProfile.findById(params.riderProfileId)) ||
+      (await RiderProfile.findOne({ userId: new Types.ObjectId(params.riderProfileId) }));
     if (!profile) {
       throw new AdminOperationError('Rider profile not found', 404, 'PROFILE_NOT_FOUND');
     }
@@ -1654,6 +1676,25 @@ export class AdminService {
       { $set: { isDebtLocked: params.isDebtLocked } },
       { upsert: true, new: true }
     );
+    const debtRiderUid = profile.userId.toString();
+    if (params.isDebtLocked) {
+      profile.status = 'offline';
+      await profile.save();
+      try {
+        await getRedisClient().zrem('riders:available:locations', debtRiderUid);
+      } catch {
+        // Non-fatal if Redis is unavailable
+      }
+    }
+    emitRiderDebtLockUpdate(debtRiderUid, {
+      isDebtLocked: params.isDebtLocked,
+      balanceKobo: Number(wallet?.balanceKobo || 0),
+      title: params.isDebtLocked ? 'Dispatch Locked — Debt Hold Active' : 'Debt Lock Cleared!',
+      message: params.isDebtLocked
+        ? 'Your rider account has a cash-on-delivery debt lock placed by Bayniks Operations (or exceeded the ₦5,000 cash commission limit). Clear your balance via Paystack in Wallet or contact Admin Support to go back online.'
+        : 'Operations Admin has cleared the debt lock on your rider account. Your dispatch access is restored — you can go online and accept deliveries now.',
+      timestamp: Date.now(),
+    });
     await this.recordAuditLog({
       actor: params.actor,
       action: params.isDebtLocked ? 'rider_debt_locked' : 'rider_debt_cleared',

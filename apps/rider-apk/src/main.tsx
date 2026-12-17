@@ -3,8 +3,10 @@ import ReactDOM from 'react-dom/client';
 import { App } from './App';
 import './index.css';
 import { installRiderAuthRefresh } from './services/authRefresh.service';
+import { registerRiderMapCacheWorker } from './services/mapCache.service';
 
 installRiderAuthRefresh();
+void registerRiderMapCacheWorker();
 
 class RiderErrorBoundary extends React.Component<
   { children: React.ReactNode },

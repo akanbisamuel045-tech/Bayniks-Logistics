@@ -154,6 +154,21 @@ export interface KycDocumentData {
   submittedAt?: string;
 }
 
+export interface RiderDebtLockNotice {
+  type: 'locked' | 'cleared';
+  title: string;
+  message: string;
+  balanceKobo: number;
+}
+
+export interface RiderAccountStatusNotice {
+  type: 'suspended' | 'reactivated' | 'forced_offline';
+  title: string;
+  message: string;
+}
+
+let hasHydratedShiftOnce = false;
+
 export interface DeliveryHistoryItem {
   id: string;
   trackingCode: string;
@@ -366,6 +381,14 @@ export interface RiderStoreState {
   // KYC state & actions
   kycStatus: KycReviewStatus;
   kycRejectionReason: string | null;
+  isAccountSuspended: boolean;
+  suspensionReason: string | null;
+  debtLockNotice: RiderDebtLockNotice | null;
+  accountStatusNotice: RiderAccountStatusNotice | null;
+  setDebtLockNotice: (notice: RiderDebtLockNotice | null) => void;
+  dismissDebtLockNotice: () => void;
+  setAccountStatusNotice: (notice: RiderAccountStatusNotice | null) => void;
+  dismissAccountStatusNotice: () => void;
   kycDocuments: KycDocumentData;
   uploadImage: (params: {
     dataUrl: string;
@@ -1181,7 +1204,12 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
         window.localStorage.removeItem('bayniks_rider_auth');
       }
     } catch {}
+    hasHydratedShiftOnce = false;
     set({
+      isAccountSuspended: false,
+      suspensionReason: null,
+      debtLockNotice: null,
+      accountStatusNotice: null,
       isLoggedIn: false,
       riderUser: null,
       authToken: null,
@@ -1197,6 +1225,14 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
   // KYC state & actions (Clean production initial state: not submitted)
   kycStatus: 'not_submitted',
   kycRejectionReason: null,
+  isAccountSuspended: false,
+  suspensionReason: null,
+  debtLockNotice: null,
+  accountStatusNotice: null,
+  setDebtLockNotice: (notice) => set({ debtLockNotice: notice }),
+  dismissDebtLockNotice: () => set({ debtLockNotice: null }),
+  setAccountStatusNotice: (notice) => set({ accountStatusNotice: notice }),
+  dismissAccountStatusNotice: () => set({ accountStatusNotice: null }),
   kycDocuments: {
     nin: '',
     lasdriNumber: '',
@@ -1260,17 +1296,53 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
         set({ kycStatus: 'not_submitted', kycRejectionReason: null });
         return;
       }
+      if (res.status === 403) {
+        const errBody = await res.json().catch(() => ({}));
+        if (errBody?.code === 'ACCOUNT_SUSPENDED') {
+          set({
+            isAccountSuspended: true,
+            suspensionReason:
+              errBody.error || 'Your account has been deactivated by Operations Admin.',
+            riderStatus: 'offline',
+          });
+        }
+        return;
+      }
       if (!res.ok) return;
       const data = await res.json().catch(() => ({}));
       const profile = data?.profile;
       const user = data?.user;
       if (!profile) return;
 
+      const wasSuspended = get().isAccountSuspended;
+      const prevKyc = get().kycStatus;
+      const justReactivated =
+        (wasSuspended || prevKyc === 'rejected') && profile.kycStatus === 'approved';
+
       set((state) => ({
+        isAccountSuspended: Boolean(user?.isSuspended),
+        suspensionReason: user?.isSuspended ? state.suspensionReason : null,
+        walletBalanceKobo:
+          typeof data?.wallet?.balanceKobo === 'number'
+            ? data.wallet.balanceKobo
+            : state.walletBalanceKobo,
+        isDebtLocked:
+          typeof data?.wallet?.isDebtLocked === 'boolean'
+            ? data.wallet.isDebtLocked
+            : state.isDebtLocked,
+        accountStatusNotice: justReactivated
+          ? {
+              type: 'reactivated',
+              title: 'Account Reactivated!',
+              message:
+                'Your Bayniks Rider account has been reactivated by Operations Admin. You can go online and accept deliveries now.',
+            }
+          : state.accountStatusNotice,
         kycStatus: (profile.kycStatus as KycReviewStatus) || state.kycStatus,
         kycRejectionReason: profile.kycRejectionReason || null,
         activeTab:
-          profile.kycStatus === 'approved' && state.activeTab === 'kyc_pending'
+          profile.kycStatus === 'approved' &&
+          (state.activeTab === 'kyc_pending' || justReactivated)
             ? 'home'
             : state.activeTab,
         riderStatus:
@@ -1871,6 +1943,15 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
     if (isDebtLocked) {
       playErrorChime();
       showToast('Dispatch Locked: Exceeded ₦5,000 cash debt limit. Clear debt via Paystack.');
+      set({
+        debtLockNotice: {
+          type: 'locked',
+          title: 'Dispatch Locked — Debt Hold Active',
+          message:
+            'You cannot go online because your cash-on-delivery commission debt passed the ₦5,000 limit, or Bayniks Operations placed a debt hold on your account. Clear your balance via Paystack (Wallet) or contact Admin Support to restore dispatch access.',
+          balanceKobo: get().walletBalanceKobo,
+        },
+      });
       return;
     }
 
@@ -1907,6 +1988,37 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
         if (!res.ok) {
           const errData = await res.json().catch(() => ({}));
           playErrorChime();
+          if (errData.code === 'DEBT_LOCKED') {
+            set({
+              isDebtLocked: true,
+              debtLockNotice: {
+                type: 'locked',
+                title: 'Dispatch Locked — Debt Hold Active',
+                message:
+                  'You cannot go online because your cash-on-delivery commission debt passed the ₦5,000 limit, or Bayniks Operations placed a debt hold on your account. Clear your balance via Paystack (Wallet) or contact Admin Support to restore dispatch access.',
+                balanceKobo:
+                  typeof errData.balanceKobo === 'number'
+                    ? errData.balanceKobo
+                    : get().walletBalanceKobo,
+              },
+            });
+            return;
+          }
+          if (errData.code === 'ACCOUNT_SUSPENDED') {
+            set({
+              isAccountSuspended: true,
+              suspensionReason: errData.error || null,
+              riderStatus: 'offline',
+              accountStatusNotice: {
+                type: 'suspended',
+                title: 'Account Deactivated',
+                message:
+                  errData.error ||
+                  'Your account has been deactivated by Operations Admin. Please contact Bayniks support.',
+              },
+            });
+            return;
+          }
           showToast(errData.error || 'Unable to change dispatch availability');
           return;
         }
@@ -2580,7 +2692,34 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
           Array.isArray(data.vehicles) && data.vehicles.length > 0 ? data.vehicles : undefined;
         const activeVeh = mappedVehicles?.find((v) => v.isActive) || mappedVehicles?.[0];
 
+        const prevDebtLocked = get().isDebtLocked;
+        let debtNotice: RiderDebtLockNotice | null = null;
+        if (hasHydratedShiftOnce && typeof data.isDebtLocked === 'boolean') {
+          if (prevDebtLocked && !data.isDebtLocked) {
+            debtNotice = {
+              type: 'cleared',
+              title: 'Debt Lock Cleared!',
+              message:
+                'Your debt hold has been cleared (via Paystack or Operations Admin). Dispatch access is restored — you can go online and accept deliveries now.',
+              balanceKobo:
+                typeof data.walletBalanceKobo === 'number' ? data.walletBalanceKobo : get().walletBalanceKobo,
+            };
+          } else if (!prevDebtLocked && data.isDebtLocked) {
+            debtNotice = {
+              type: 'locked',
+              title: 'Dispatch Locked — Debt Hold Active',
+              message:
+                'Your cash-on-delivery commission debt passed the ₦5,000 limit, or Bayniks Operations placed a debt hold on your account. You are now offline. Clear your balance via Paystack (Wallet) or contact Admin Support.',
+              balanceKobo:
+                typeof data.walletBalanceKobo === 'number' ? data.walletBalanceKobo : get().walletBalanceKobo,
+            };
+          }
+        }
+        hasHydratedShiftOnce = true;
+
         set((state) => ({
+          ...(debtNotice ? { debtLockNotice: debtNotice } : {}),
+          ...(debtNotice?.type === 'locked' && !state.activeOrder ? { riderStatus: 'offline' as const } : {}),
           todayEarningsKobo: typeof data.todayEarningsKobo === 'number' ? data.todayEarningsKobo : state.todayEarningsKobo,
           walletBalanceKobo: typeof data.walletBalanceKobo === 'number' ? data.walletBalanceKobo : state.walletBalanceKobo,
           isDebtLocked: typeof data.isDebtLocked === 'boolean' ? data.isDebtLocked : state.isDebtLocked,

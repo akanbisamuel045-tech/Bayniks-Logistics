@@ -623,6 +623,18 @@ export function emitRiderStatusUpdate(riderUserId: string, payload: unknown): vo
 }
 
 /**
+ * Notifies a rider app instance when Admin sets or clears a debt lock.
+ */
+export function emitRiderDebtLockUpdate(riderUserId: string, payload: unknown): void {
+  try {
+    const io = getIO();
+    io.to(getRiderRoom(riderUserId)).emit('rider:debt_lock_updated', payload);
+  } catch {
+    // Non-fatal if gateway not active
+  }
+}
+
+/**
  * Broadcasts in-app chat message to order, tracking, customer, and assigned rider rooms.
  */
 export function emitChatMessageToOrder(

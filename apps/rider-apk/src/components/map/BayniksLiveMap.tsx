@@ -14,6 +14,12 @@ import {
   OPENFREEMAP_POSITRON_STYLE_URL,
   toLngLatArray,
 } from '../../utils/routeGeometry';
+import {
+  loadCachedMapStyle,
+  loadCachedMapViewport,
+  saveCachedMapStyle,
+  saveCachedMapViewport,
+} from '../../services/mapCache.service';
 
 export interface BayniksLiveMapProps {
   riderLocation: LatLng;
@@ -78,6 +84,11 @@ export function sanitizeOpenFreeMapStyle<T extends Record<string, any>>(styleJso
 const sanitizedRiderStyleCache = new Map<string, Promise<any>>();
 
 async function loadSanitizedRiderStyle(styleUrl: string): Promise<any> {
+  const localCached = loadCachedMapStyle(styleUrl);
+  if (localCached) {
+    return localCached;
+  }
+
   let pending = sanitizedRiderStyleCache.get(styleUrl);
   if (!pending) {
     pending = (async () => {
@@ -87,7 +98,9 @@ async function loadSanitizedRiderStyle(styleUrl: string): Promise<any> {
         const res = await fetch(styleUrl, { signal: controller.signal });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const json = await res.json();
-        return sanitizeOpenFreeMapStyle(json);
+        const sanitized = sanitizeOpenFreeMapStyle(json);
+        saveCachedMapStyle(styleUrl, sanitized);
+        return sanitized;
       } finally {
         clearTimeout(timeoutId);
       }
@@ -212,11 +225,23 @@ const GoogleMapsOverlays: React.FC<{
 
   useEffect(() => {
     if (!map || typeof google === 'undefined' || !google.maps) return;
-    const listener = map.addListener('dragstart', () => {
+    const dragListener = map.addListener('dragstart', () => {
       userPannedRef.current = true;
     });
+    const idleListener = map.addListener('idle', () => {
+      const center = map.getCenter();
+      const currentZoom = map.getZoom();
+      if (center && typeof currentZoom === 'number') {
+        saveCachedMapViewport({
+          lat: center.lat(),
+          lng: center.lng(),
+          zoom: currentZoom,
+        });
+      }
+    });
     return () => {
-      listener.remove();
+      dragListener.remove();
+      idleListener.remove();
     };
   }, [map]);
 
@@ -444,15 +469,21 @@ const MapLibreVectorCanvas: React.FC<{
           : await loadSanitizedRiderStyle(OPENFREEMAP_POSITRON_STYLE_URL);
       if (isDisposed || !containerRef.current) return;
 
+      const cachedViewport = !focusLocation ? loadCachedMapViewport() : null;
+      const initialCenter = cachedViewport
+        ? { lat: cachedViewport.lat, lng: cachedViewport.lng }
+        : latestFocusRef.current;
+
       const map = new maplibregl.Map({
         container: containerRef.current,
         style: resolvedStyle,
-        center: toLngLatArray(latestFocusRef.current),
-        zoom,
+        center: toLngLatArray(initialCenter),
+        zoom: cachedViewport?.zoom ?? zoom,
         pitch,
         bearing: pitch > 0 ? riderBearing : 0,
         interactive,
         attributionControl: false,
+        maxTileCacheSize: 256,
       });
 
       map.on('dragstart', (e: any) => {
@@ -463,6 +494,19 @@ const MapLibreVectorCanvas: React.FC<{
       map.on('zoomstart', (e: any) => {
         if (e?.originalEvent) {
           userPannedRef.current = true;
+        }
+      });
+      map.on('moveend', () => {
+        try {
+          const c = map.getCenter();
+          saveCachedMapViewport({
+            lat: c.lat,
+            lng: c.lng,
+            zoom: map.getZoom(),
+            styleMode: prevMapStyleModeRef.current,
+          });
+        } catch {
+          // Ignore camera read errors during unmount
         }
       });
 

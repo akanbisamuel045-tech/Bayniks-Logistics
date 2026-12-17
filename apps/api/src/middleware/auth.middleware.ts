@@ -37,21 +37,8 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
     const payload = authService.verifyAccessToken(token);
 
     if (mongoose.Types.ObjectId.isValid(payload.sub)) {
-      try {
-        const redis = getRedisClient();
-        const cachedSuspended = await redis.get(`user:suspended:${payload.sub}`);
-        if (cachedSuspended === '1') {
-          res.status(403).json({
-            error: SUSPENDED_ERROR_MSG,
-            code: 'ACCOUNT_SUSPENDED',
-          });
-          return;
-        }
-      } catch {
-        // Non-fatal if Redis is unavailable
-      }
-
       if (mongoose.connection.readyState === 1) {
+        // MongoDB is authoritative: a stale Redis flag must never keep a reactivated user locked out
         const userDoc = await User.findById(payload.sub).select('isSuspended').lean();
         if (userDoc?.isSuspended) {
           await authService.setUserSuspendedCache(payload.sub, true);
@@ -60,6 +47,29 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
             code: 'ACCOUNT_SUSPENDED',
           });
           return;
+        }
+        try {
+          const redis = getRedisClient();
+          const staleFlag = await redis.get(`user:suspended:${payload.sub}`);
+          if (staleFlag === '1') {
+            await authService.setUserSuspendedCache(payload.sub, false);
+          }
+        } catch {
+          // Non-fatal if Redis is unavailable
+        }
+      } else {
+        try {
+          const redis = getRedisClient();
+          const cachedSuspended = await redis.get(`user:suspended:${payload.sub}`);
+          if (cachedSuspended === '1') {
+            res.status(403).json({
+              error: SUSPENDED_ERROR_MSG,
+              code: 'ACCOUNT_SUSPENDED',
+            });
+            return;
+          }
+        } catch {
+          // Non-fatal if Redis is unavailable
         }
       }
     }

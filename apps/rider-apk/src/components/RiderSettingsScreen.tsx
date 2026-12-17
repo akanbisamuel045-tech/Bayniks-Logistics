@@ -16,6 +16,7 @@ import {
 import { useRiderStore } from '../store/riderStore';
 import { playKeypadChime } from '../utils/audioChimes';
 import { BAYNIKS_RIDER_APP_VERSION } from '../utils/appConfig';
+import { clearCachedMapTiles, getCachedMapTileCount } from '../services/mapCache.service';
 
 export interface RiderSettingsScreenProps {
   onOpenKyc: () => void;
@@ -153,6 +154,18 @@ export const RiderSettingsScreen: React.FC<RiderSettingsScreenProps> = ({
   const [quickWidgetOn, setQuickWidgetOn] = useState(true);
   const [selectedTheme, setSelectedTheme] = useState<'System default' | 'Dark' | 'Light'>('Light');
   const [selectedLanguage, setSelectedLanguage] = useState<string>('English, United Kingdom, GB');
+  const [cachedTileCount, setCachedTileCount] = useState<number>(0);
+
+  useEffect(() => {
+    if (view !== 'navigation') return;
+    let active = true;
+    void getCachedMapTileCount().then((count) => {
+      if (active) setCachedTileCount(count);
+    });
+    return () => {
+      active = false;
+    };
+  }, [view]);
 
   useEffect(() => {
     if (view === 'main' || typeof window === 'undefined') return;
@@ -400,6 +413,32 @@ export const RiderSettingsScreen: React.FC<RiderSettingsScreenProps> = ({
               label="Real-time traffic"
               testId="realtime-traffic-switch"
             />
+          </div>
+
+          <div
+            className="px-5 py-4 flex items-center justify-between gap-3"
+            data-testid="offline-map-cache-row"
+          >
+            <div>
+              <p className="text-[15px] font-medium text-[#18181B]">Offline Map Cache</p>
+              <p className="text-[13px] text-zinc-400 mt-0.5">
+                Offline Map Cache Active ({cachedTileCount} cached{' '}
+                {cachedTileCount === 1 ? 'tile' : 'tiles'})
+              </p>
+            </div>
+            <button
+              type="button"
+              data-testid="clear-map-cache-btn"
+              onClick={async () => {
+                playKeypadChime();
+                await clearCachedMapTiles();
+                setCachedTileCount(0);
+                showToast('Offline map cache cleared');
+              }}
+              className="px-3 py-1.5 rounded-full bg-zinc-100 hover:bg-zinc-200 text-[#18181B] text-[12px] font-bold transition-colors cursor-pointer"
+            >
+              Clear Cache
+            </button>
           </div>
         </div>
       </div>

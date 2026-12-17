@@ -70,9 +70,29 @@ export function installRiderAuthRefresh(): void {
 
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const response = await rawFetch(input, init);
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+
+    if (response.status === 403 && !url.includes('/api/v1/auth/')) {
+      try {
+        const body = await response.clone().json().catch(() => null);
+        if (body && body.code === 'ACCOUNT_SUSPENDED') {
+          useRiderStore.setState({
+            isAccountSuspended: true,
+            suspensionReason:
+              typeof body.error === 'string' && body.error.trim().length > 0
+                ? body.error
+                : 'Your rider account has been temporarily deactivated by admin.',
+            riderStatus: 'offline',
+          });
+        }
+      } catch {
+        // Ignore JSON parse errors on non-JSON 403 responses
+      }
+      return response;
+    }
+
     if (response.status !== 401) return response;
 
-    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
     if (url.includes('/api/v1/auth/')) return response;
 
     const usedToken = readBearer(init, input);
@@ -96,3 +116,4 @@ export function installRiderAuthRefresh(): void {
     return rawFetch(input, { ...init, headers });
   };
 }
+

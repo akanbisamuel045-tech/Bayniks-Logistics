@@ -32,6 +32,8 @@ import { RiderSupportSheet } from './components/RiderSupportSheet';
 import { VirtualDebtTopUpModal } from './components/sheets/VirtualDebtTopUpModal';
 import { ScheduledOrdersSheet } from './components/sheets/ScheduledOrdersSheet';
 import { RiderPortalPrivacyModal, InfoSheetMode } from './components/sheets/RiderPortalPrivacyModal';
+import { DebtLockNoticeModal } from './components/sheets/DebtLockNoticeModal';
+import { AccountStatusNoticeModal } from './components/sheets/AccountStatusNoticeModal';
 import { MockLocationWarningModal } from './components/MockLocationWarningModal';
 import { batteryOptimizationService } from './services/batteryOptimization.service';
 import { backgroundLocationService } from './services/backgroundLocation.service';
@@ -66,6 +68,11 @@ export function App() {
     setMockLocation,
     hydrateRiderData,
     kycStatus,
+    isAccountSuspended,
+    debtLockNotice,
+    dismissDebtLockNotice,
+    accountStatusNotice,
+    dismissAccountStatusNotice,
   } = useRiderStore();
 
   // Navigation and Sheet state
@@ -270,11 +277,21 @@ export function App() {
     }
   }, [setActiveTab, setDrawerOpen, setAuthModalOpen, triggerDemoOffer]);
 
-  const isKycGateActive = isLoggedIn && !simulationMode && kycStatus !== 'approved';
+  const isKycGateActive =
+    isLoggedIn && !simulationMode && (isAccountSuspended || kycStatus !== 'approved');
   const showLanding = forceLandingView || (!isLoggedIn && activeTab === 'home');
 
   const handleHardwareBackRef = useRef<() => boolean>(() => false);
+  const lastBrowserBackAtRef = useRef<number>(0);
   handleHardwareBackRef.current = () => {
+    if (debtLockNotice) {
+      dismissDebtLockNotice();
+      return true;
+    }
+    if (accountStatusNotice) {
+      dismissAccountStatusNotice();
+      return true;
+    }
     if (incomingOffer) {
       declineOffer(incomingOffer.orderId);
       return true;
@@ -349,8 +366,57 @@ export function App() {
         }
       },
       onHardwareBack: () => handleHardwareBackRef.current(),
+      onRootBackWarning: () => {
+        useRiderStore.getState().showToast('Press back again to minimize Bayniks Rider');
+      },
+      onResume: () => {
+        const st = useRiderStore.getState();
+        void st.syncOfflinePings();
+        if (st.isLoggedIn && !st.simulationMode) {
+          void st.fetchRiderProfile();
+          void st.fetchShiftSummary();
+        }
+      },
     });
   }, []);
+
+  // Browser / WebView popstate guard so phone/browser Back never jumps to login or exits on first press
+  useEffect(() => {
+    if (typeof window === 'undefined' || showLanding) return;
+    try {
+      window.history.pushState({ bayniksRiderApp: true }, '', window.location.href);
+    } catch {
+      // Ignore restricted history environments
+    }
+    const handlePopState = () => {
+      const handled = handleHardwareBackRef.current();
+      if (handled) {
+        lastBrowserBackAtRef.current = 0;
+        try {
+          window.history.pushState({ bayniksRiderApp: true }, '', window.location.href);
+        } catch {
+          // Ignore
+        }
+        return;
+      }
+
+      const now = Date.now();
+      if (now - lastBrowserBackAtRef.current > 2000) {
+        lastBrowserBackAtRef.current = now;
+        useRiderStore.getState().showToast('Press back again to exit Bayniks Rider');
+        try {
+          window.history.pushState({ bayniksRiderApp: true }, '', window.location.href);
+        } catch {
+          // Ignore
+        }
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, [showLanding]);
 
   // Initialize hardware battery monitoring and auto-throttling (Feature 7)
   useEffect(() => {
@@ -430,6 +496,69 @@ export function App() {
       }
     });
 
+    socket.on('rider:debt_lock_updated', (payload: any) => {
+      const locked = Boolean(payload?.isDebtLocked);
+      const st = useRiderStore.getState();
+      useRiderStore.setState({
+        isDebtLocked: locked,
+        walletBalanceKobo:
+          typeof payload?.balanceKobo === 'number' ? payload.balanceKobo : st.walletBalanceKobo,
+        riderStatus: locked ? 'offline' : st.riderStatus,
+        debtLockNotice: {
+          type: locked ? 'locked' : 'cleared',
+          title:
+            typeof payload?.title === 'string' && payload.title
+              ? payload.title
+              : locked
+              ? 'Dispatch Paused — Debt Lock Active'
+              : 'Debt Lock Cleared!',
+          message:
+            typeof payload?.message === 'string' && payload.message
+              ? payload.message
+              : locked
+              ? 'Your COD commission balance has reached the ₦5,000 limit or an admin debt hold was placed. Clear your balance to resume receiving dispatch orders.'
+              : 'Your debt lock has been cleared by Bayniks Admin. You can now go online and accept deliveries.',
+          balanceKobo:
+            typeof payload?.balanceKobo === 'number' ? payload.balanceKobo : st.walletBalanceKobo,
+        },
+      });
+      void st.fetchShiftSummary();
+    });
+
+    socket.on('rider:status_updated', (payload: any) => {
+      const st = useRiderStore.getState();
+      const suspended = Boolean(payload?.suspended);
+      if (suspended) {
+        useRiderStore.setState({
+          isAccountSuspended: true,
+          suspensionReason:
+            typeof payload?.reason === 'string' && payload.reason
+              ? payload.reason
+              : 'Your rider account has been temporarily deactivated by Bayniks Admin.',
+          riderStatus: 'offline',
+        });
+      } else if (payload?.reactivated || payload?.kycStatus === 'approved') {
+        useRiderStore.setState({
+          isAccountSuspended: false,
+          suspensionReason: null,
+          kycStatus: 'approved',
+          activeTab: 'home',
+          accountStatusNotice: {
+            type: 'reactivated',
+            title: 'Account Reactivated!',
+            message:
+              typeof payload?.message === 'string' && payload.message
+                ? payload.message
+                : 'Your Bayniks Courier account has been reactivated by Admin. You can now go online and accept deliveries.',
+          },
+        });
+        void st.fetchRiderProfile();
+        void st.fetchShiftSummary();
+      } else {
+        void st.fetchRiderProfile();
+      }
+    });
+
     const handleOnline = () => {
       useRiderStore.getState().setNetworkConnected(true);
       void useRiderStore.getState().syncOfflinePings();
@@ -441,8 +570,9 @@ export function App() {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
         void useRiderStore.getState().syncOfflinePings();
         const st = useRiderStore.getState();
-        if (st.isLoggedIn && !st.simulationMode && st.kycStatus !== 'approved') {
+        if (st.isLoggedIn && !st.simulationMode) {
           void st.fetchRiderProfile();
+          void st.fetchShiftSummary();
         }
       }
     };
@@ -480,6 +610,20 @@ export function App() {
       socket.disconnect();
     };
   }, [authToken, simulationMode, receiveJobOffer]);
+
+  // 15-second auto-poll while account is suspended or KYC pending so reactivation syncs automatically
+  useEffect(() => {
+    if (!isLoggedIn || simulationMode || (!isAccountSuspended && kycStatus === 'approved')) {
+      return;
+    }
+    const intervalId = setInterval(() => {
+      const st = useRiderStore.getState();
+      if (st.isLoggedIn && !st.simulationMode) {
+        void st.fetchRiderProfile();
+      }
+    }, 15000);
+    return () => clearInterval(intervalId);
+  }, [isLoggedIn, simulationMode, isAccountSuspended, kycStatus]);
 
   // Periodic online-idle GPS heartbeat so Redis GEO remains fresh while waiting for orders
   useEffect(() => {
@@ -586,31 +730,33 @@ export function App() {
           )
         ) : (
           <>
-            {activeTab === 'home' && (
-              <section id="screen-home" className="tab-screen active h-full flex flex-col">
-                <RiderCockpitMapHome
-                  onOpenDrawer={() => setDrawerOpen(true)}
-                  onOpenSafety={() => {
-                    setIsSupportSheetOpen(true);
-                  }}
-                  onOpenFullMap={() => setIsFullMapOpen(true)}
-                  onOpenEarnings={() => {
-                    navigateTab('earnings_dual');
-                  }}
-                  onOpenDriverScore={(subTab) => {
-                    setScoreActivityInitialTab(subTab === 'score' ? 'score' : 'activity');
-                    navigateTab('score');
-                  }}
-                  onOpenScheduledOrders={() => {
-                    setIsScheduledOrdersOpen(true);
-                  }}
-                  onOpenVerification={(mode) => {
-                    setHandoverVerifyMode(mode || 'qr');
-                    setIsHandoverVerifyOpen(true);
-                  }}
-                />
-              </section>
-            )}
+            <section
+              id="screen-home"
+              className={`tab-screen h-full flex flex-col ${activeTab === 'home' ? 'active' : 'hidden'}`}
+              aria-hidden={activeTab !== 'home'}
+            >
+              <RiderCockpitMapHome
+                onOpenDrawer={() => setDrawerOpen(true)}
+                onOpenSafety={() => {
+                  setIsSupportSheetOpen(true);
+                }}
+                onOpenFullMap={() => setIsFullMapOpen(true)}
+                onOpenEarnings={() => {
+                  navigateTab('earnings_dual');
+                }}
+                onOpenDriverScore={(subTab) => {
+                  setScoreActivityInitialTab(subTab === 'score' ? 'score' : 'activity');
+                  navigateTab('score');
+                }}
+                onOpenScheduledOrders={() => {
+                  setIsScheduledOrdersOpen(true);
+                }}
+                onOpenVerification={(mode) => {
+                  setHandoverVerifyMode(mode || 'qr');
+                  setIsHandoverVerifyOpen(true);
+                }}
+              />
+            </section>
 
             {activeTab === 'inbox' && (
               <RiderInboxScreen
@@ -806,6 +952,22 @@ export function App() {
           setMockLocation(false);
           showToast('Rechecking GPS sensor telemetry...');
         }}
+      />
+
+      {/* Debt Lock / Clear Debt Lock Explanation Modal */}
+      <DebtLockNoticeModal
+        notice={debtLockNotice}
+        onClose={dismissDebtLockNotice}
+        onOpenDebtTopUp={() => {
+          dismissDebtLockNotice();
+          setIsDebtTopUpOpen(true);
+        }}
+      />
+
+      {/* Account Reactivation / Status Modal */}
+      <AccountStatusNoticeModal
+        notice={accountStatusNotice}
+        onClose={dismissAccountStatusNotice}
       />
     </MobileAppShell>
   );
