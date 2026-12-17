@@ -2,7 +2,9 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import dotenv from 'dotenv';
+import mongoose from 'mongoose';
 import { getRedisClient } from '../config/redis';
+import { User } from '../models';
 import type { UserRole } from '@logistics/shared-types';
 
 dotenv.config();
@@ -116,6 +118,21 @@ export class AuthService {
     }
 
     const { sub: userId, jti, role, phone, isVerified } = decoded;
+
+    if (mongoose.connection.readyState === 1 && mongoose.Types.ObjectId.isValid(userId)) {
+      const userDoc = await User.findById(userId).select('isSuspended').lean();
+      if (userDoc?.isSuspended) {
+        await this.setUserSuspendedCache(userId, true);
+        await this.revokeAllUserSessions(userId);
+        const error: any = new Error(
+          'Your account has been deactivated by administration. Please contact BAYNIKS support.'
+        );
+        error.statusCode = 403;
+        error.code = 'ACCOUNT_SUSPENDED';
+        throw error;
+      }
+    }
+
     const oldRedisKey = `auth:refresh:${userId}:${jti}`;
 
     // Verify token has not been revoked
@@ -137,6 +154,32 @@ export class AuthService {
       refreshToken: tokens.refreshToken,
       user,
     };
+  }
+
+  async setUserSuspendedCache(userId: string, suspended: boolean): Promise<void> {
+    try {
+      const redis = getRedisClient();
+      const key = `user:suspended:${userId}`;
+      if (suspended) {
+        await redis.set(key, '1', 'EX', REFRESH_TOKEN_TTL_SECONDS);
+      } else {
+        await redis.del(key);
+      }
+    } catch {
+      // Non-fatal if Redis is unavailable
+    }
+  }
+
+  async revokeAllUserSessions(userId: string): Promise<void> {
+    try {
+      const redis = getRedisClient();
+      const keys = await redis.keys(`auth:refresh:${userId}:*`);
+      if (keys.length > 0) {
+        await redis.del(...keys);
+      }
+    } catch {
+      // Non-fatal if Redis is unavailable
+    }
   }
 
   /**

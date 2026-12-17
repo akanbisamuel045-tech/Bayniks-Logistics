@@ -5,6 +5,7 @@ import { NigerianPhoneSchema } from './validation';
  * Individual motorcycle telemetry state for Super-Admin "God's Eye" live fleet radar.
  */
 export const FleetBikeTelemetryItemSchema = z.object({
+  profileId: z.string().optional(),
   riderUserId: z.string(),
   fullName: z.string(),
   phone: NigerianPhoneSchema,

@@ -1459,6 +1459,7 @@ export function AdminServiceAreasSection({
         initialZone={editingZone}
         defaultBaseFareKobo={snapshot.pricing.defaultBaseFareKobo}
         nextZoneIndex={zones.length}
+        existingZoneIds={zones.map((z) => z.id)}
         isSaving={isSaving}
         onClose={() => {
           setZoneModalOpen(false);

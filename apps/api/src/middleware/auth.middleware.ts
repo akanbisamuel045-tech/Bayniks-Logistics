@@ -1,6 +1,12 @@
 import { Request, Response, NextFunction } from 'express';
+import mongoose from 'mongoose';
 import { authService, AuthUserPayload } from '../services/auth.service';
+import { getRedisClient } from '../config/redis';
+import { User } from '../models';
 import type { UserRole } from '@logistics/shared-types';
+
+const SUSPENDED_ERROR_MSG =
+  'Your account has been deactivated by administration. Please contact BAYNIKS support.';
 
 // Augment Express Request interface with typed user
 declare global {
@@ -14,7 +20,7 @@ declare global {
 /**
  * Middleware: Validates Bearer access token and attaches req.user.
  */
-export function requireAuth(req: Request, res: Response, next: NextFunction): void {
+export async function requireAuth(req: Request, res: Response, next: NextFunction): Promise<void> {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     res.status(401).json({ error: 'Missing or malformed Authorization header' });
@@ -29,6 +35,35 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
 
   try {
     const payload = authService.verifyAccessToken(token);
+
+    if (mongoose.Types.ObjectId.isValid(payload.sub)) {
+      try {
+        const redis = getRedisClient();
+        const cachedSuspended = await redis.get(`user:suspended:${payload.sub}`);
+        if (cachedSuspended === '1') {
+          res.status(403).json({
+            error: SUSPENDED_ERROR_MSG,
+            code: 'ACCOUNT_SUSPENDED',
+          });
+          return;
+        }
+      } catch {
+        // Non-fatal if Redis is unavailable
+      }
+
+      if (mongoose.connection.readyState === 1) {
+        const userDoc = await User.findById(payload.sub).select('isSuspended').lean();
+        if (userDoc?.isSuspended) {
+          await authService.setUserSuspendedCache(payload.sub, true);
+          res.status(403).json({
+            error: SUSPENDED_ERROR_MSG,
+            code: 'ACCOUNT_SUSPENDED',
+          });
+          return;
+        }
+      }
+    }
+
     req.user = {
       id: payload.sub,
       role: payload.role,

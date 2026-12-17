@@ -33,6 +33,22 @@ export interface IRiderProfile extends Document {
   vehiclePhotoUrl?: string;
   kycStatus: KycStatus;
   kycRejectionReason?: string | null;
+  kycDocuments?: {
+    nin?: string;
+    lasdriNumber?: string;
+    dateOfBirth?: string;
+    residentialAddress?: string;
+    nextOfKinName?: string;
+    nextOfKinPhone?: string;
+    vehicleModel?: string;
+    vehicleYear?: string;
+    vehicleColor?: string;
+    ninDocumentUrl?: string;
+    profilePhotoUrl?: string;
+    insuranceDocumentUrl?: string;
+    lasdriDocumentUrl?: string;
+    hackneyPermitUrl?: string;
+  };
   status: RiderStatus;
   rating: number;
   homeDepot?: string;
@@ -116,6 +132,22 @@ export const RiderProfileSchema = new Schema<IRiderProfile>(
       type: String,
       default: null,
       trim: true,
+    },
+    kycDocuments: {
+      nin: { type: String, trim: true, default: undefined },
+      lasdriNumber: { type: String, trim: true, default: undefined },
+      dateOfBirth: { type: String, trim: true, default: undefined },
+      residentialAddress: { type: String, trim: true, default: undefined },
+      nextOfKinName: { type: String, trim: true, default: undefined },
+      nextOfKinPhone: { type: String, trim: true, default: undefined },
+      vehicleModel: { type: String, trim: true, default: undefined },
+      vehicleYear: { type: String, trim: true, default: undefined },
+      vehicleColor: { type: String, trim: true, default: undefined },
+      ninDocumentUrl: { type: String, trim: true, default: undefined },
+      profilePhotoUrl: { type: String, trim: true, default: undefined },
+      insuranceDocumentUrl: { type: String, trim: true, default: undefined },
+      lasdriDocumentUrl: { type: String, trim: true, default: undefined },
+      hackneyPermitUrl: { type: String, trim: true, default: undefined },
     },
     status: {
       type: String,

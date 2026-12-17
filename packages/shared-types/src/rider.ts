@@ -28,6 +28,20 @@ export const RiderOnboardingSchema = z.object({
   ridersCardDocumentUrl: z.string().url('Valid riders card document URL is required'),
   vehiclePhotoUrl: z.string().url('Vehicle photo must be a valid URL').optional(),
   fleetInviteCodeOrPhone: z.string().trim().optional(),
+  nin: z.string().trim().max(32).optional(),
+  lasdriNumber: z.string().trim().max(40).optional(),
+  dateOfBirth: z.string().trim().max(32).optional(),
+  residentialAddress: z.string().trim().max(250).optional(),
+  nextOfKinName: z.string().trim().max(120).optional(),
+  nextOfKinPhone: z.string().trim().max(32).optional(),
+  vehicleModel: z.string().trim().max(80).optional(),
+  vehicleYear: z.string().trim().max(16).optional(),
+  vehicleColor: z.string().trim().max(40).optional(),
+  ninDocumentUrl: z.string().url().optional(),
+  profilePhotoUrl: z.string().url().optional(),
+  insuranceDocumentUrl: z.string().url().optional(),
+  lasdriDocumentUrl: z.string().url().optional(),
+  hackneyPermitUrl: z.string().url().optional(),
 });
 export type RiderOnboarding = z.infer<typeof RiderOnboardingSchema>;
 

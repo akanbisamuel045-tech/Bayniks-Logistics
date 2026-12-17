@@ -67,6 +67,23 @@ export interface AdminDeliveryItem {
   incidents: any[];
 }
 
+export interface RiderKycDocuments {
+  nin?: string;
+  lasdriNumber?: string;
+  dateOfBirth?: string;
+  residentialAddress?: string;
+  nextOfKinName?: string;
+  nextOfKinPhone?: string;
+  vehicleModel?: string;
+  vehicleYear?: string;
+  vehicleColor?: string;
+  ninDocumentUrl?: string;
+  profilePhotoUrl?: string;
+  insuranceDocumentUrl?: string;
+  lasdriDocumentUrl?: string;
+  hackneyPermitUrl?: string;
+}
+
 export interface AdminRiderItem extends FleetBikeTelemetryItem {
   profileId: string;
   vehicleType: string;
@@ -74,9 +91,11 @@ export interface AdminRiderItem extends FleetBikeTelemetryItem {
   completedDeliveries: number;
   walletBalanceKobo: number;
   isDebtLocked: boolean;
+  isSuspended?: boolean;
   ridersCardNumber: string;
   ridersCardDocumentUrl: string;
   vehiclePhotoUrl: string;
+  kycDocuments?: RiderKycDocuments;
   kycRejectionReason: string | null;
   createdAt: string;
 }

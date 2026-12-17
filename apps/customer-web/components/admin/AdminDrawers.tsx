@@ -518,9 +518,20 @@ export function RiderProfileDrawer({
   const [adjDirection, setAdjDirection] = useState<'credit' | 'debit'>('credit');
   const [adjAmountNaira, setAdjAmountNaira] = useState(500);
   const [adjReason, setAdjReason] = useState('');
+  const [lightboxDoc, setLightboxDoc] = useState<{ title: string; url: string } | null>(null);
 
-  useDialogAccessibility(Boolean(rider), onClose, drawerRef);
+  useDialogAccessibility(Boolean(rider) && !lightboxDoc, onClose, drawerRef);
   if (!rider) return null;
+
+  const riderDocs = [
+    { title: "Rider's License / Card", url: rider.ridersCardDocumentUrl },
+    { title: 'Vehicle Photo', url: rider.vehiclePhotoUrl },
+    { title: 'NIN / National ID', url: rider.kycDocuments?.ninDocumentUrl || '' },
+    { title: 'Selfie / Portrait', url: rider.kycDocuments?.profilePhotoUrl || '' },
+    { title: 'Vehicle Insurance', url: rider.kycDocuments?.insuranceDocumentUrl || '' },
+    { title: 'LASDRI Certificate', url: rider.kycDocuments?.lasdriDocumentUrl || '' },
+    { title: 'Hackney Permit', url: rider.kycDocuments?.hackneyPermitUrl || '' },
+  ].filter((d) => Boolean(d.url));
 
   const riderTrips = deliveries.filter((d) => d.riderId === rider.riderUserId);
   const riderLedger = transactions.filter((t) => t.userId === rider.riderUserId);
@@ -593,25 +604,68 @@ export function RiderProfileDrawer({
                 Rider&apos;s Card ID: <strong className="text-[#202822]">{rider.ridersCardNumber}</strong>
               </p>
             )}
+            {rider.kycDocuments?.nin && (
+              <p className="text-[#69756D]">
+                NIN: <strong className="text-[#202822]">{rider.kycDocuments.nin}</strong>
+              </p>
+            )}
+            {rider.kycDocuments?.residentialAddress && (
+              <p className="text-[#69756D]">
+                Address: <strong className="text-[#202822]">{rider.kycDocuments.residentialAddress}</strong>
+              </p>
+            )}
           </div>
 
           {/* KYC Photos & Safe Document Preview */}
-          {(rider.ridersCardDocumentUrl || rider.vehiclePhotoUrl) && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {rider.ridersCardDocumentUrl && (
-                <DocumentPreviewTile
-                  url={rider.ridersCardDocumentUrl}
-                  title="Rider's License / Card"
-                  alt="Rider KYC Card"
-                />
-              )}
-              {rider.vehiclePhotoUrl && (
-                <DocumentPreviewTile
-                  url={rider.vehiclePhotoUrl}
-                  title="Vehicle Photo"
-                  alt="Motorcycle Photo"
-                />
-              )}
+          {riderDocs.length > 0 && (
+            <div className="space-y-2">
+              <p className="font-semibold text-[#202822]">
+                Uploaded Verification Documents ({riderDocs.length})
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {riderDocs.map((doc) => (
+                  <div key={doc.title} className="space-y-1">
+                    <DocumentPreviewTile url={doc.url} title={doc.title} alt={doc.title} />
+                    {!/cdn\.bayniks\.com/i.test(doc.url) && !/\.(pdf)(\?|$)/i.test(doc.url) && (
+                      <button
+                        type="button"
+                        onClick={() => setLightboxDoc({ title: doc.title, url: doc.url })}
+                        className="text-[11px] font-semibold text-[#C64B16] hover:underline cursor-pointer"
+                      >
+                        Inspect full screen
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {lightboxDoc && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={lightboxDoc.title}
+              className="fixed inset-0 z-[60] bg-black/85 flex flex-col items-center justify-center p-4"
+              onClick={() => setLightboxDoc(null)}
+            >
+              <div className="w-full max-w-3xl flex items-center justify-between text-white mb-3">
+                <span className="text-sm font-bold">{lightboxDoc.title}</span>
+                <button
+                  type="button"
+                  aria-label="Close document lightbox"
+                  onClick={() => setLightboxDoc(null)}
+                  className="p-2 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <img
+                src={lightboxDoc.url}
+                alt={lightboxDoc.title}
+                className="max-w-full max-h-[82vh] rounded-xl object-contain bg-white"
+                onClick={(e) => e.stopPropagation()}
+              />
             </div>
           )}
 

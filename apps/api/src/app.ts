@@ -19,9 +19,11 @@ import { healthRouter } from './routes/health.routes';
 import { sanitizeNoSqlInputs } from './middleware/sanitize.middleware';
 import { checkMongoHealth } from './config/db';
 import { checkRedisHealth } from './config/redis';
+import { UploadedAsset } from './models';
 
 export function createApp(): Express {
   const app = express();
+  app.set('trust proxy', 1);
 
   // Security Headers & Request Correlation Middleware
   app.use((req: Request, res: Response, next: NextFunction): void => {
@@ -90,6 +92,30 @@ export function createApp(): Express {
   if (process.env.NODE_ENV !== 'production' || process.env.ALLOW_LOCAL_STORAGE_FALLBACK) {
     app.use('/uploads', express.static(path.resolve(process.cwd(), 'uploads')));
   }
+
+  // Persistent MongoDB asset fallback for uploaded KYC / POD photos across container restarts
+  app.get('/uploads/*', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const key = decodeURIComponent(req.path.replace(/^\/uploads\//, ''));
+      if (!key) {
+        res.status(404).json({ error: 'Asset not found' });
+        return;
+      }
+      const asset = await UploadedAsset.findOne({ key }).lean();
+      if (!asset || !asset.data) {
+        res.status(404).json({ error: 'Asset not found' });
+        return;
+      }
+      const buf = Buffer.isBuffer(asset.data)
+        ? asset.data
+        : Buffer.from((asset.data as any).buffer || asset.data);
+      res.setHeader('Content-Type', asset.mimeType || 'image/jpeg');
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      res.status(200).send(buf);
+    } catch (error) {
+      next(error);
+    }
+  });
 
   // 404 Handler
   app.use((_req: Request, res: Response): void => {

@@ -603,6 +603,7 @@ export function ServiceZoneEditorModal({
   initialZone,
   defaultBaseFareKobo,
   nextZoneIndex,
+  existingZoneIds = [],
   isSaving,
   onClose,
   onSaveZone,
@@ -611,6 +612,7 @@ export function ServiceZoneEditorModal({
   initialZone: AdminServiceAreaItem | null;
   defaultBaseFareKobo: number;
   nextZoneIndex: number;
+  existingZoneIds?: string[];
   isSaving: boolean;
   onClose: () => void;
   onSaveZone: (zone: AdminServiceAreaItem) => Promise<void>;
@@ -660,8 +662,14 @@ export function ServiceZoneEditorModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
+    const maxNumericSuffix = existingZoneIds.reduce((max, rawId) => {
+      const m = /^ZN-(\d+)$/i.exec(rawId);
+      const n = m ? Number(m[1]) : 0;
+      return n > max ? n : max;
+    }, 100);
+    const nextUniqueId = `ZN-${Math.max(maxNumericSuffix + 1, 101 + nextZoneIndex)}`;
     await onSaveZone({
-      id: initialZone?.id || `ZN-${101 + nextZoneIndex}`,
+      id: initialZone?.id || nextUniqueId,
       name: name.trim(),
       city: city.trim() || 'Lagos',
       zoneType,

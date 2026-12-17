@@ -57,6 +57,7 @@ export const FareEstimateResponseSchema = z.object({
   riderEarningKobo: KoboAmountSchema,
   encodedPolyline: z.string(),
   cached: z.boolean().optional(),
+  appliedZoneName: z.string().optional(),
 });
 export type FareEstimateResponse = z.infer<typeof FareEstimateResponseSchema>;
 
@@ -123,8 +124,22 @@ export function computeFareEstimateFromRoute(params: {
   extraStopsCount?: number;
   surgeMultiplier?: number;
   encodedPolyline?: string;
+  rateCardOverrides?: Partial<VehicleRateCard>;
+  commissionPercent?: number;
+  appliedZoneName?: string;
 }): FareEstimateResponse {
-  const rateCard = NIGERIAN_RATE_CARDS[params.vehicleType];
+  const baseCard = NIGERIAN_RATE_CARDS[params.vehicleType];
+  const overrides = params.rateCardOverrides;
+  const rateCard: VehicleRateCard = {
+    ...baseCard,
+    ...(overrides || {}),
+    minimumFareKobo:
+      overrides?.minimumFareKobo !== undefined
+        ? overrides.minimumFareKobo
+        : overrides?.baseFareKobo !== undefined
+          ? overrides.baseFareKobo
+          : baseCard.minimumFareKobo,
+  };
   const surgeMultiplier = Math.max(1, params.surgeMultiplier ?? 1.0);
   const extraStops = Math.max(0, Math.floor(params.extraStopsCount ?? 0));
 
@@ -141,7 +156,16 @@ export function computeFareEstimateFromRoute(params: {
   const totalFareKobo = Math.max(roundedKobo, rateCard.minimumFareKobo);
 
   const { platformCommissionKobo, riderEarningKobo } =
-    calculateCommissionSplitKobo(totalFareKobo);
+    typeof params.commissionPercent === 'number' && Number.isFinite(params.commissionPercent)
+      ? (() => {
+          const pct = Math.max(0, Math.min(100, params.commissionPercent));
+          const comm = Math.round(totalFareKobo * (pct / 100));
+          return {
+            platformCommissionKobo: comm,
+            riderEarningKobo: totalFareKobo - comm,
+          };
+        })()
+      : calculateCommissionSplitKobo(totalFareKobo);
 
   return {
     vehicleType: params.vehicleType,
@@ -157,6 +181,7 @@ export function computeFareEstimateFromRoute(params: {
     riderEarningKobo,
     encodedPolyline: params.encodedPolyline ?? '',
     cached: false,
+    ...(params.appliedZoneName ? { appliedZoneName: params.appliedZoneName } : {}),
   };
 }
 

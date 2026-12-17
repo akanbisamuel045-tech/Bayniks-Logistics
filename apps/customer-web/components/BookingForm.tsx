@@ -305,9 +305,40 @@ export function BookingForm({
 
   // Pricing & Route State
   const [fareEstimate, setFareEstimate] = useState<FareEstimateResponse | null>(null);
+  const [livePricingConfig, setLivePricingConfig] = useState<{
+    defaultBaseFareKobo?: number;
+    perKmRateKobo?: number;
+    commissionPercent?: number;
+    serviceAreas?: Array<{
+      name: string;
+      status: string;
+      baseFareKobo: number;
+      surgeMultiplier: number;
+      center: LatLng;
+      radiusKm: number;
+    }>;
+  } | null>(null);
   const [isCalculatingFare, setIsCalculatingFare] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isTest) return;
+    let cancelled = false;
+    fetch('/api/v1/pricing/config')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((cfg) => {
+        if (!cancelled && cfg && typeof cfg.defaultBaseFareKobo === 'number') {
+          setLivePricingConfig(cfg);
+        }
+      })
+      .catch(() => {
+        // Non-fatal fallback
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isTest]);
 
   // Autocomplete UI state
   const [activeSearchField, setActiveSearchField] = useState<string | null>(null);
@@ -446,13 +477,43 @@ export function BookingForm({
     const distanceKm = Math.max(1, Number((totalRoadMeters / 1000).toFixed(1)));
     const durationMinutes = Math.max(5, Math.round(distanceKm * 2.5));
 
+    let matchedZone: { baseFareKobo: number; surgeMultiplier: number } | null = null;
+    if (livePricingConfig?.serviceAreas) {
+      let bestDist = Infinity;
+      for (const z of livePricingConfig.serviceAreas) {
+        if (z.status !== 'active' || !z.center) continue;
+        const d = haversineDistanceMeters(pickupLocation, z.center);
+        if (d <= Math.max(1000, (z.radiusKm || 5) * 1000) && d < bestDist) {
+          bestDist = d;
+          matchedZone = z;
+        }
+      }
+    }
+
+    const baseFareOverride =
+      matchedZone?.baseFareKobo ?? livePricingConfig?.defaultBaseFareKobo;
+    const perKmOverride = livePricingConfig?.perKmRateKobo;
+
     return computeFareEstimateFromRoute({
       vehicleType,
       distanceKm,
       durationMinutes,
       extraStopsCount: Math.max(0, stops.length - 1),
+      surgeMultiplier: matchedZone?.surgeMultiplier ?? 1,
+      ...(vehicleType === 'bike' &&
+      (baseFareOverride !== undefined || perKmOverride !== undefined)
+        ? {
+            rateCardOverrides: {
+              ...(baseFareOverride !== undefined ? { baseFareKobo: baseFareOverride } : {}),
+              ...(perKmOverride !== undefined ? { perKmKobo: perKmOverride } : {}),
+            },
+          }
+        : {}),
+      ...(typeof livePricingConfig?.commissionPercent === 'number'
+        ? { commissionPercent: livePricingConfig.commissionPercent }
+        : {}),
     });
-  }, [pickupLocation, stops, vehicleType]);
+  }, [pickupLocation, stops, vehicleType, livePricingConfig]);
 
   // Debounced Dynamic Fare Estimate Calculation
   const fetchFareEstimate = useCallback(async () => {

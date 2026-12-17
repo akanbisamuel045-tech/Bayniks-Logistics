@@ -611,6 +611,18 @@ export function emitOrderStatusToRider(riderUserId: string, payload: unknown): v
 }
 
 /**
+ * Notifies a rider app instance when Admin forces them offline or suspends their account.
+ */
+export function emitRiderStatusUpdate(riderUserId: string, payload: unknown): void {
+  try {
+    const io = getIO();
+    io.to(getRiderRoom(riderUserId)).emit('rider:status_updated', payload);
+  } catch {
+    // Non-fatal if gateway not active
+  }
+}
+
+/**
  * Broadcasts in-app chat message to order, tracking, customer, and assigned rider rooms.
  */
 export function emitChatMessageToOrder(

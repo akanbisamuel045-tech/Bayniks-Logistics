@@ -46,7 +46,7 @@ import {
   DateRangePreset,
   formatWatDateTime,
 } from '../../components/admin/adminTypes';
-import { getStoredAuth, resolveApiOrigin } from '../../lib/runtime';
+import { clearStoredAdminAuth, getStoredAdminAuth, resolveApiOrigin } from '../../lib/runtime';
 
 const EMPTY_SNAPSHOT: AdminDashboardSnapshot = {
   generatedAt: new Date(0).toISOString(),
@@ -205,7 +205,7 @@ function AdminCommandCenterContent() {
     if (typeof document !== 'undefined') {
       document.title = 'BAYNIKS Admin — Command Center';
     }
-    const { user } = getStoredAuth();
+    const { user } = getStoredAdminAuth();
     if (user) {
       setAdminUser({
         fullName: user.fullName || user.email || 'Admin Operator',
@@ -214,22 +214,72 @@ function AdminCommandCenterContent() {
     }
   }, []);
 
+  const isPopStateNavRef = useRef(false);
+  const overlayHistoryActiveRef = useRef(false);
+  const hasAnyOverlayOpen = Boolean(
+    selectedDelivery ||
+      selectedRider ||
+      selectedCustomer ||
+      manualOrderModalOpen ||
+      addRiderModalOpen ||
+      reassignModal.isOpen
+  );
+  const hasAnyOverlayOpenRef = useRef(hasAnyOverlayOpen);
+  useEffect(() => {
+    hasAnyOverlayOpenRef.current = hasAnyOverlayOpen;
+    if (typeof window === 'undefined') return;
+    if (hasAnyOverlayOpen && !overlayHistoryActiveRef.current) {
+      overlayHistoryActiveRef.current = true;
+      window.history.pushState({ adminOverlay: true }, '', window.location.href);
+    } else if (!hasAnyOverlayOpen) {
+      overlayHistoryActiveRef.current = false;
+    }
+  }, [hasAnyOverlayOpen]);
+
   const syncHashFromState = useCallback(
-    (section: AdminSectionId, sub?: string) => {
+    (section: AdminSectionId, sub?: string, push = true) => {
       if (typeof window === 'undefined') return;
       const hash = sub ? `#${section}/${sub}` : `#${section}`;
       if (window.location.hash !== hash) {
-        window.history.replaceState(null, '', hash);
+        if (push && !isPopStateNavRef.current) {
+          window.history.pushState({ adminSection: section, sub }, '', hash);
+        } else {
+          window.history.replaceState({ adminSection: section, sub }, '', hash);
+        }
       }
     },
     []
   );
 
-  const applyHashToState = useCallback(() => {
+  const applyHashToState = useCallback((fromPopState = false) => {
     if (typeof window === 'undefined') return;
+    if (fromPopState && hasAnyOverlayOpenRef.current) {
+      overlayHistoryActiveRef.current = false;
+      setSelectedDelivery(null);
+      setSelectedRider(null);
+      setSelectedCustomer(null);
+      setManualOrderModalOpen(false);
+      setAddRiderModalOpen(false);
+      setReassignModal({
+        isOpen: false,
+        orderId: '',
+        trackingCode: '',
+        currentRiderId: '',
+      });
+      return;
+    }
     const raw = window.location.hash.replace(/^#/, '').trim();
     if (!raw) {
       setActiveSection('overview');
+      if (fromPopState) {
+        window.history.pushState({ adminSection: 'overview' }, '', '#overview');
+        setNotification({
+          type: 'success',
+          message: 'You are on Admin Overview. Use Sign Out in your profile menu to exit.',
+        });
+      } else {
+        window.history.replaceState({ adminSection: 'overview' }, '', '#overview');
+      }
       return;
     }
     const [rawSection, rawSub] = raw.split('/');
@@ -267,9 +317,18 @@ function AdminCommandCenterContent() {
   }, []);
 
   useEffect(() => {
-    applyHashToState();
-    window.addEventListener('hashchange', applyHashToState);
-    return () => window.removeEventListener('hashchange', applyHashToState);
+    applyHashToState(false);
+    const onHashOrPop = () => {
+      isPopStateNavRef.current = true;
+      applyHashToState(true);
+      isPopStateNavRef.current = false;
+    };
+    window.addEventListener('hashchange', onHashOrPop);
+    window.addEventListener('popstate', onHashOrPop);
+    return () => {
+      window.removeEventListener('hashchange', onHashOrPop);
+      window.removeEventListener('popstate', onHashOrPop);
+    };
   }, [applyHashToState]);
 
   const handleNavigateSection = useCallback(
@@ -323,7 +382,7 @@ function AdminCommandCenterContent() {
     setApiError(null);
     try {
       const apiOrigin = resolveApiOrigin();
-      const { token } = getStoredAuth();
+      const { token } = getStoredAdminAuth();
       const params = new URLSearchParams();
       params.set('range', dateRange);
       if (dateRange === 'custom') {
@@ -371,7 +430,7 @@ function AdminCommandCenterContent() {
     let socket: Socket | null = null;
     try {
       const apiOrigin = resolveApiOrigin();
-      const { token } = getStoredAuth();
+      const { token } = getStoredAdminAuth();
       socket = io(apiOrigin, {
         transports: ['polling', 'websocket'],
         auth: token ? { token } : undefined,
@@ -456,7 +515,7 @@ function AdminCommandCenterContent() {
       setIsSavingAction(true);
       try {
         const apiOrigin = resolveApiOrigin();
-        const { token } = getStoredAuth();
+        const { token } = getStoredAdminAuth();
         const res = await fetch(`${apiOrigin}${path}`, {
           method,
           headers: {
@@ -569,8 +628,16 @@ function AdminCommandCenterContent() {
 
   const handleToggleRiderStatus = useCallback(
     async (riderProfileId: string, action: 'activate' | 'suspend' | 'force_offline') => {
+      const targetId = String(riderProfileId || '').trim();
+      if (!targetId) {
+        setNotification({
+          type: 'error',
+          message: 'Rider profile ID is missing. Please refresh the dashboard and try again.',
+        });
+        return;
+      }
       const ok = await callAdminPatch(
-        `/api/v1/admin/riders/${encodeURIComponent(riderProfileId)}/status`,
+        `/api/v1/admin/riders/${encodeURIComponent(targetId)}/status`,
         { action },
         `Rider ${action.replace('_', ' ')} completed.`
       );
@@ -732,11 +799,7 @@ function AdminCommandCenterContent() {
   const handleSignOut = useCallback(() => {
     const isSecureAdminPath =
       typeof window !== 'undefined' && window.location.pathname.startsWith('/secure/admin');
-    if (typeof window !== 'undefined') {
-      localStorage.removeItem('auth_token');
-      localStorage.removeItem('bayniks_user');
-      localStorage.removeItem('bayniks_refresh_token');
-    }
+    clearStoredAdminAuth();
     router.replace(isSecureAdminPath ? '/secure/admin/signin' : '/auth/signin');
   }, [router]);
 
@@ -1101,9 +1164,15 @@ function AdminCommandCenterContent() {
         deliveries={snapshot.deliveries}
         transactions={snapshot.finance.transactions}
         onClose={() => setSelectedRider(null)}
-        onToggleStatus={(rider, action) => void handleToggleRiderStatus(rider.profileId, action)}
-        onForceOffline={(rider) => void handleToggleRiderStatus(rider.profileId, 'force_offline')}
-        onToggleDebtLock={(rider, nextLocked) => void handleToggleRiderDebtLock(rider.profileId, nextLocked)}
+        onToggleStatus={(rider, action) =>
+          void handleToggleRiderStatus(rider.profileId || rider.riderUserId, action)
+        }
+        onForceOffline={(rider) =>
+          void handleToggleRiderStatus(rider.profileId || rider.riderUserId, 'force_offline')
+        }
+        onToggleDebtLock={(rider, nextLocked) =>
+          void handleToggleRiderDebtLock(rider.profileId || rider.riderUserId, nextLocked)
+        }
         onAdjustWallet={handleAdjustWallet}
         onSelectOrder={(order) => {
           setSelectedRider(null);

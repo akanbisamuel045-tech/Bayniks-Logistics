@@ -890,5 +890,225 @@ describe('Stage 18: Super-Admin & Fleet Command Center ("God\'s Eye" Radar & Rea
       // Clean up manual order
       await Order.findByIdAndDelete(manualOrderId);
     }, 30000);
+
+    it('enforces customer suspension immediately across existing JWT, login, and refresh; persists full KYC docs; updates live pricing from AdminConfig; and handles rider status by userId or orphan profileId', async () => {
+      // 1. Orphan RiderProfile (deleted User) still returns non-empty profileId and accepts suspend/force_offline
+      const orphanUserId = new mongoose.Types.ObjectId();
+      const orphanProfile = await RiderProfile.create({
+        userId: orphanUserId,
+        vehicleType: 'bike',
+        plateNumber: 'KJA-ORP-91',
+        ridersCardNumber: 'RC-ORPHAN-91',
+        ridersCardDocumentUrl: 'https://cdn.bayniks.com/docs/orphan.pdf',
+        kycStatus: 'approved',
+        status: 'available',
+      });
+
+      const snapOrphan = await request(app)
+        .get('/api/v1/admin/dashboard/snapshot?range=all')
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(snapOrphan.status).toBe(200);
+      const foundOrphan = snapOrphan.body.riders.find((r: any) => r.plateNumber === 'KJA-ORP-91');
+      expect(foundOrphan).toBeDefined();
+      expect(foundOrphan.profileId).toBe(orphanProfile._id.toString());
+
+      const byUserIdRes = await request(app)
+        .patch(`/api/v1/admin/riders/${orphanUserId.toString()}/status`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ action: 'force_offline' });
+      expect(byUserIdRes.status).toBe(200);
+      expect(byUserIdRes.body.profile.status).toBe('offline');
+      await RiderProfile.findByIdAndDelete(orphanProfile._id);
+
+      // 2. Upload image -> MongoDB asset serving + Rider full 7-doc KYC onboarding
+      const kycRiderPass = 'RiderDocPass2026!';
+      const kycPhone = '+2348140008811';
+      await RiderProfile.deleteMany({ plateNumber: { $in: ['KJA-777-DC', 'KJA-ORP-91'] } });
+      await User.deleteMany({ phone: { $in: [kycPhone, '+2348140009922'] } });
+      await request(app).post('/api/v1/auth/register').send({
+        fullName: 'Full Doc Applicant',
+        phone: kycPhone,
+        email: 'fulldoc@bayniks.com',
+        password: kycRiderPass,
+        role: 'rider',
+      });
+      const kycRiderUser = await User.findOneAndUpdate(
+        { phone: kycPhone },
+        { isVerified: true },
+        { new: true }
+      );
+      const kycLogin = await request(app)
+        .post('/api/v1/auth/login')
+        .send({ phone: kycPhone, password: kycRiderPass });
+      const kycToken = kycLogin.body.accessToken;
+
+      const samplePngB64 =
+        'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+      const uploadRes = await request(app)
+        .post('/api/v1/uploads/image')
+        .set('Authorization', `Bearer ${kycToken}`)
+        .send({ imageBase64: samplePngB64, filename: 'nin-test.png', folder: 'kyc' });
+      expect(uploadRes.status).toBe(201);
+      expect(uploadRes.body.url).toContain('/uploads/kyc/');
+
+      const assetPath = new URL(uploadRes.body.url).pathname;
+      const assetFetch = await request(app).get(assetPath);
+      expect(assetFetch.status).toBe(200);
+      expect(assetFetch.headers['content-type']).toContain('image/png');
+
+      const onboardRes = await request(app)
+        .post('/api/v1/riders/onboard')
+        .set('Authorization', `Bearer ${kycToken}`)
+        .send({
+          vehicleType: 'bike',
+          plateNumber: 'KJA-777-DC',
+          ridersCardNumber: 'LASR-777-DOC',
+          ridersCardDocumentUrl: uploadRes.body.url,
+          vehiclePhotoUrl: uploadRes.body.url,
+          nin: '12345678901',
+          ninDocumentUrl: uploadRes.body.url,
+          profilePhotoUrl: uploadRes.body.url,
+          insuranceDocumentUrl: uploadRes.body.url,
+          lasdriDocumentUrl: uploadRes.body.url,
+          hackneyPermitUrl: uploadRes.body.url,
+          residentialAddress: '12 Allen Avenue, Ikeja',
+        });
+      expect(onboardRes.status).toBe(201);
+
+      const pendingRes = await request(app)
+        .get('/api/v1/admin/kyc/pending')
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(pendingRes.status).toBe(200);
+      const pendingDoc = pendingRes.body.riders.find((r: any) => r.plateNumber === 'KJA-777-DC');
+      expect(pendingDoc).toBeDefined();
+      expect(pendingDoc.kycDocuments.nin).toBe('12345678901');
+      expect(pendingDoc.kycDocuments.hackneyPermitUrl).toBe(uploadRes.body.url);
+
+      // 3. Customer Suspension Enforcement across existing JWT, login, refresh, and order creation
+      const custPhone = '+2348140009922';
+      const custPass = 'CustSuspend2026!';
+      await request(app).post('/api/v1/auth/register').send({
+        fullName: 'Suspendable Customer',
+        phone: custPhone,
+        email: 'suspendcust@bayniks.com',
+        password: custPass,
+        role: 'customer',
+      });
+      const custUser = await User.findOneAndUpdate(
+        { phone: custPhone },
+        { isVerified: true },
+        { new: true }
+      );
+      const custLogin = await request(app)
+        .post('/api/v1/auth/login')
+        .send({ phone: custPhone, password: custPass });
+      expect(custLogin.status).toBe(200);
+      const custToken = custLogin.body.accessToken;
+      const custRefresh = custLogin.body.refreshToken;
+
+      const suspendCustRes = await request(app)
+        .patch(`/api/v1/admin/customers/${custUser!._id.toString()}/status`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ isSuspended: true });
+      expect(suspendCustRes.status).toBe(200);
+
+      // Existing JWT must be blocked with 403 ACCOUNT_SUSPENDED
+      const blockedOrderRes = await request(app)
+        .post('/api/v1/orders')
+        .set('Authorization', `Bearer ${custToken}`)
+        .send({
+          vehicleType: 'bike',
+          paymentMethod: 'pay_on_pickup',
+          pickup: {
+            address: 'Computer Village, Ikeja',
+            landmark: 'Otigba Street',
+            location: { lat: 6.5933, lng: 3.3421 },
+          },
+          stops: [
+            {
+              recipientName: 'Jane',
+              recipientPhone: '+2348099998888',
+              dropoffAddress: 'Yaba Tech',
+              dropoffLandmark: 'Main Gate',
+              dropoffLocation: { lat: 6.5186, lng: 3.3712 },
+              packageDescription: 'Box',
+            },
+          ],
+        });
+      expect(blockedOrderRes.status).toBe(403);
+      expect(blockedOrderRes.body.code).toBe('ACCOUNT_SUSPENDED');
+
+      const blockedLoginRes = await request(app)
+        .post('/api/v1/auth/login')
+        .send({ phone: custPhone, password: custPass });
+      expect(blockedLoginRes.status).toBe(403);
+      expect(blockedLoginRes.body.code).toBe('ACCOUNT_SUSPENDED');
+
+      const blockedRefreshRes = await request(app)
+        .post('/api/v1/auth/refresh')
+        .send({ refreshToken: custRefresh });
+      expect(blockedRefreshRes.status).toBe(403);
+      expect(blockedRefreshRes.body.code).toBe('ACCOUNT_SUSPENDED');
+
+      // Reactivate customer -> login succeeds again
+      await request(app)
+        .patch(`/api/v1/admin/customers/${custUser!._id.toString()}/status`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ isSuspended: false });
+      const reactivatedLogin = await request(app)
+        .post('/api/v1/auth/login')
+        .send({ phone: custPhone, password: custPass });
+      expect(reactivatedLogin.status).toBe(200);
+
+      // 4. Live Pricing Config & AdminConfig -> Customer Estimate integration
+      const updatePriceRes = await request(app)
+        .patch('/api/v1/admin/config')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          pricing: {
+            defaultBaseFareKobo: 250000,
+            perKmRateKobo: 25000,
+            commissionPercent: 18,
+            maxActiveOrdersPerRider: 3,
+            weightSurcharges: [],
+            promotions: [],
+          },
+          serviceAreas: [
+            {
+              id: 'ZN-101',
+              name: 'Ikeja',
+              city: 'Lagos',
+              zoneType: 'Core Metro',
+              status: 'active',
+              surgeMultiplier: 1.5,
+              baseFareKobo: 250000,
+              operatingHours: '06:00 - 22:00 WAT',
+              center: { lat: 6.5933, lng: 3.3421 },
+              radiusKm: 6,
+            },
+          ],
+        });
+      expect(updatePriceRes.status).toBe(200);
+
+      const liveConfigRes = await request(app).get('/api/v1/pricing/config');
+      expect(liveConfigRes.status).toBe(200);
+      expect(liveConfigRes.body.defaultBaseFareKobo).toBe(250000);
+
+      const estRes = await request(app)
+        .post('/api/v1/pricing/estimate')
+        .send({
+          vehicleType: 'bike',
+          pickup: { address: 'Ikeja', location: { lat: 6.5933, lng: 3.3421 } },
+          stops: [{ address: 'Yaba', location: { lat: 6.5186, lng: 3.3712 } }],
+        });
+      expect(estRes.status).toBe(200);
+      expect(estRes.body.baseFareKobo).toBe(250000);
+      expect(estRes.body.surgeMultiplier).toBe(1.5);
+      expect(estRes.body.appliedZoneName).toBe('Ikeja');
+
+      await RiderProfile.findOneAndDelete({ userId: kycRiderUser!._id });
+      await User.findByIdAndDelete(kycRiderUser!._id);
+      await User.findByIdAndDelete(custUser!._id);
+    }, 30000);
   });
 });

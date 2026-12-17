@@ -139,10 +139,18 @@ export interface KycDocumentData {
   lasdriNumber: string;
   ridersCardNumber: string;
   fleetCode?: string;
+  vehicleModel?: string;
+  vehicleYear?: string;
+  vehicleColor?: string;
   passportPhotoUrl?: string;
   licensePhotoUrl?: string;
   ridersCardDocumentUrl?: string;
   vehiclePhotoUrl?: string;
+  ninDocumentUrl?: string;
+  profilePhotoUrl?: string;
+  insuranceDocumentUrl?: string;
+  lasdriDocumentUrl?: string;
+  hackneyPermitUrl?: string;
   submittedAt?: string;
 }
 
@@ -1356,6 +1364,27 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
         };
       }
 
+      const resolveHttpUrl = async (raw?: string, filename = 'kyc-doc.jpg'): Promise<string | undefined> => {
+        if (!raw) return undefined;
+        if (raw.startsWith('data:')) {
+          const up = await get().uploadImage({
+            dataUrl: raw,
+            filename,
+            folder: 'kyc',
+            apiBaseUrl: baseUrl,
+          });
+          if (up.success && up.url) return up.url;
+          return undefined;
+        }
+        return /^https?:\/\//i.test(raw) ? raw : undefined;
+      };
+
+      const ninDocumentUrl = await resolveHttpUrl(mergedDocs.ninDocumentUrl, 'kyc-nin.jpg');
+      const profilePhotoUrl = await resolveHttpUrl(mergedDocs.profilePhotoUrl, 'kyc-profile.jpg');
+      const insuranceDocumentUrl = await resolveHttpUrl(mergedDocs.insuranceDocumentUrl, 'kyc-insurance.jpg');
+      const lasdriDocumentUrl = await resolveHttpUrl(mergedDocs.lasdriDocumentUrl, 'kyc-lasdri.jpg');
+      const hackneyPermitUrl = await resolveHttpUrl(mergedDocs.hackneyPermitUrl, 'kyc-hackney.jpg');
+
       const res = await fetch(`${baseUrl}/api/v1/riders/onboard`, {
         method: 'POST',
         headers: {
@@ -1371,6 +1400,20 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
             ? { vehiclePhotoUrl }
             : {}),
           ...(mergedDocs.fleetCode ? { fleetInviteCodeOrPhone: mergedDocs.fleetCode } : {}),
+          ...(mergedDocs.nin ? { nin: mergedDocs.nin } : {}),
+          ...(mergedDocs.lasdriNumber ? { lasdriNumber: mergedDocs.lasdriNumber } : {}),
+          ...(mergedDocs.dateOfBirth ? { dateOfBirth: mergedDocs.dateOfBirth } : {}),
+          ...(mergedDocs.residentialAddress ? { residentialAddress: mergedDocs.residentialAddress } : {}),
+          ...(mergedDocs.nextOfKinName ? { nextOfKinName: mergedDocs.nextOfKinName } : {}),
+          ...(mergedDocs.nextOfKinPhone ? { nextOfKinPhone: mergedDocs.nextOfKinPhone } : {}),
+          ...(mergedDocs.vehicleModel ? { vehicleModel: mergedDocs.vehicleModel } : {}),
+          ...(mergedDocs.vehicleYear ? { vehicleYear: mergedDocs.vehicleYear } : {}),
+          ...(mergedDocs.vehicleColor ? { vehicleColor: mergedDocs.vehicleColor } : {}),
+          ...(ninDocumentUrl ? { ninDocumentUrl } : {}),
+          ...(profilePhotoUrl ? { profilePhotoUrl } : {}),
+          ...(insuranceDocumentUrl ? { insuranceDocumentUrl } : {}),
+          ...(lasdriDocumentUrl ? { lasdriDocumentUrl } : {}),
+          ...(hackneyPermitUrl ? { hackneyPermitUrl } : {}),
         }),
       });
       const data = await res.json().catch(() => ({}));

@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { ShieldAlert, ArrowRight, ArrowLeft } from 'lucide-react';
-import { getStoredAuth, isUnitTestEnv } from '../../lib/runtime';
+import { getStoredAdminAuth, getStoredAuth, isUnitTestEnv } from '../../lib/runtime';
 
 export interface PortalRoleGuardProps {
   portalName: string;
@@ -44,7 +44,8 @@ export function PortalRoleGuard({
       return;
     }
 
-    const { token, user } = getStoredAuth();
+    const isAdminPortal = allowedRoles.includes('admin');
+    const { token, user } = isAdminPortal ? getStoredAdminAuth() : getStoredAuth();
     const role = user?.role || '';
     if (token && allowedRoles.includes(role)) {
       setAuthState('authorized');

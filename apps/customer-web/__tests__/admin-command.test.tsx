@@ -43,6 +43,12 @@ import {
 import { CreateManualOrderModal, OnboardRiderModal } from '../components/admin/AdminActionModals';
 import AdminCommandCenterPage from '../app/admin/page';
 import { FleetBikeTelemetryItem } from '@logistics/shared-types';
+import {
+  getStoredAdminAuth,
+  saveStoredAdminAuth,
+  saveStoredAuth,
+  clearStoredAdminAuth,
+} from '../lib/runtime';
 
 const mockPush = vi.fn();
 vi.mock('next/navigation', () => ({
@@ -1379,6 +1385,58 @@ describe('Stage 18: Super-Admin & Fleet Owner Command Center UI', () => {
 
       expect(screen.getByTestId('staff-audit-logs-panel')).toBeInTheDocument();
       expect(screen.getByText('Created manual dispatch LGS-555555')).toBeInTheDocument();
+    });
+
+    it('isolates admin auth storage from customer login and supports 7-document KYC review modal', () => {
+      saveStoredAdminAuth('admin-jwt-123', { id: 'adm-1', role: 'admin', fullName: 'Super Admin' }, 'adm-ref');
+      saveStoredAuth('cust-jwt-999', { id: 'cust-1', role: 'customer', fullName: 'Customer' }, 'cust-ref');
+
+      const adminAuth = getStoredAdminAuth();
+      expect(adminAuth.token).toBe('admin-jwt-123');
+      expect(adminAuth.user?.role).toBe('admin');
+
+      clearStoredAdminAuth();
+      expect(localStorage.getItem('auth_token')).toBe('cust-jwt-999');
+
+      render(
+        <KycApprovalQueue
+          applicants={[
+            {
+              id: 'prof-kyc-1',
+              riderUserId: 'usr-kyc-1',
+              fullName: 'Emeka Rider',
+              phone: '+2348012345678',
+              email: 'emeka@bayniks.com',
+              plateNumber: 'KJA-888-KY',
+              ridersCardNumber: 'LASR-888',
+              ridersCardDocumentUrl: 'https://api.bayniks.test/uploads/file/card.jpg',
+              vehiclePhotoUrl: 'https://api.bayniks.test/uploads/file/bike.jpg',
+              kycDocuments: {
+                nin: '12345678901',
+                ninDocumentUrl: 'https://api.bayniks.test/uploads/file/nin.jpg',
+                profilePhotoUrl: 'https://api.bayniks.test/uploads/file/selfie.jpg',
+                insuranceDocumentUrl: 'https://api.bayniks.test/uploads/file/ins.jpg',
+                lasdriDocumentUrl: 'https://api.bayniks.test/uploads/file/lasdri.jpg',
+                hackneyPermitUrl: 'https://api.bayniks.test/uploads/file/hackney.jpg',
+                residentialAddress: '10 Allen Ave, Ikeja',
+              },
+              kycStatus: 'pending_review',
+              createdAt: '2026-12-17T10:00:00.000Z',
+            },
+          ]}
+          onReviewSuccess={vi.fn()}
+        />
+      );
+
+      const reviewBtn = screen.getByTestId('kyc-review-docs-btn-prof-kyc-1');
+      expect(reviewBtn).toHaveTextContent('Review Docs (7)');
+      fireEvent.click(reviewBtn);
+
+      const modal = screen.getByTestId('kyc-document-review-modal');
+      expect(modal).toBeInTheDocument();
+      expect(modal).toHaveTextContent('12345678901');
+      expect(modal).toHaveTextContent('10 Allen Ave, Ikeja');
+      expect(screen.getByTestId('kyc-modal-approve-btn')).toBeInTheDocument();
     });
   });
 });

@@ -5,7 +5,13 @@ import { useRouter } from 'next/navigation';
 import { useTheme } from '../ThemeProvider';
 import { ThemeToggle } from '../ThemeToggle';
 import { normalizeNigerianPhone } from './auth-utils';
-import { getStoredAuth, isFetchMocked, isUnitTestEnv, saveStoredAuth } from '../../lib/runtime';
+import {
+  getStoredAuth,
+  isFetchMocked,
+  isUnitTestEnv,
+  saveStoredAdminAuth,
+  saveStoredAuth,
+} from '../../lib/runtime';
 import { navigateBackOrHome } from '../../lib/navigation';
 import { Zap, Eye, EyeOff, User, ArrowLeft } from 'lucide-react';
 
@@ -98,9 +104,6 @@ export function SignInView({
         return;
       }
 
-      saveStoredAuth(data.accessToken, data.user, data.refreshToken);
-
-      setLoading(false);
       const isAdminRole = [
         'admin',
         'fleet_owner',
@@ -108,16 +111,24 @@ export function SignInView({
         'finance_officer',
         'support_agent',
       ].includes(data.user?.role || '');
+
+      if (isAdminVariant || isAdminPortalMode || isAdminRole) {
+        saveStoredAdminAuth(data.accessToken, data.user, data.refreshToken);
+      } else {
+        saveStoredAuth(data.accessToken, data.user, data.refreshToken);
+      }
+
+      setLoading(false);
       if (onSuccess) {
         onSuccess();
       } else if (redirectTo) {
-        router.push(redirectTo);
+        router.replace(redirectTo);
       } else if (isAdminPortalMode) {
-        router.push('/');
+        router.replace('/');
       } else if (isAdminRole) {
-        router.push('/secure/admin');
+        router.replace('/secure/admin');
       } else {
-        router.push('/');
+        router.replace('/');
       }
     } catch (err: any) {
       setLoading(false);

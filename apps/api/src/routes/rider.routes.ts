@@ -51,6 +51,20 @@ riderRouter.post(
         ridersCardDocumentUrl,
         vehiclePhotoUrl,
         fleetInviteCodeOrPhone,
+        nin,
+        lasdriNumber,
+        dateOfBirth,
+        residentialAddress,
+        nextOfKinName,
+        nextOfKinPhone,
+        vehicleModel,
+        vehicleYear,
+        vehicleColor,
+        ninDocumentUrl,
+        profilePhotoUrl,
+        insuranceDocumentUrl,
+        lasdriDocumentUrl,
+        hackneyPermitUrl,
       } = parsed.data;
 
       // 1. Check if plate number is already registered to another rider
@@ -96,6 +110,23 @@ riderRouter.post(
       }
 
       // 3. Upsert RiderProfile (resets to pending_review if previously rejected)
+      const kycDocumentsPayload = {
+        ...(nin ? { nin } : {}),
+        ...(lasdriNumber ? { lasdriNumber } : {}),
+        ...(dateOfBirth ? { dateOfBirth } : {}),
+        ...(residentialAddress ? { residentialAddress } : {}),
+        ...(nextOfKinName ? { nextOfKinName } : {}),
+        ...(nextOfKinPhone ? { nextOfKinPhone } : {}),
+        ...(vehicleModel ? { vehicleModel } : {}),
+        ...(vehicleYear ? { vehicleYear } : {}),
+        ...(vehicleColor ? { vehicleColor } : {}),
+        ...(ninDocumentUrl ? { ninDocumentUrl } : {}),
+        ...(profilePhotoUrl ? { profilePhotoUrl } : {}),
+        ...(insuranceDocumentUrl ? { insuranceDocumentUrl } : {}),
+        ...(lasdriDocumentUrl ? { lasdriDocumentUrl } : {}),
+        ...(hackneyPermitUrl ? { hackneyPermitUrl } : {}),
+      };
+
       const profile = await RiderProfile.findOneAndUpdate(
         { userId: req.user!.id },
         {
@@ -105,6 +136,7 @@ riderRouter.post(
           ridersCardNumber,
           ridersCardDocumentUrl,
           vehiclePhotoUrl,
+          kycDocuments: kycDocumentsPayload,
           fleetOwnerId,
           kycStatus: 'pending_review',
           kycRejectionReason: null,

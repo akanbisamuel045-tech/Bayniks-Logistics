@@ -6,4 +6,5 @@ export * from './FleetSplitRule';
 export * from './PayoutTransaction';
 export * from './AdminConfig';
 export * from './AdminAuditLog';
+export * from './UploadedAsset';
 

@@ -2,7 +2,19 @@
 
 import React, { useRef, useState } from 'react';
 import { useDialogAccessibility } from './useDialogAccessibility';
-import { ShieldCheck, CheckCircle2, X, FileText, Check, AlertTriangle } from 'lucide-react';
+import { RiderKycDocuments } from './adminTypes';
+import { getStoredAdminAuth, isUnitTestEnv, resolveApiOrigin } from '../../lib/runtime';
+import {
+  ShieldCheck,
+  CheckCircle2,
+  X,
+  FileText,
+  Check,
+  AlertTriangle,
+  Eye,
+  ExternalLink,
+  ZoomIn,
+} from 'lucide-react';
 
 export interface PendingKycApplicant {
   id: string; // profile id
@@ -14,6 +26,7 @@ export interface PendingKycApplicant {
   ridersCardNumber: string;
   ridersCardDocumentUrl: string;
   vehiclePhotoUrl?: string;
+  kycDocuments?: RiderKycDocuments;
   kycStatus: string;
   createdAt: string;
 }
@@ -41,11 +54,46 @@ export function KycApprovalQueue({
     null
   );
   const [rejectTarget, setRejectTarget] = useState<PendingKycApplicant | null>(null);
+  const [inspectTarget, setInspectTarget] = useState<PendingKycApplicant | null>(null);
+  const [lightboxDoc, setLightboxDoc] = useState<{ title: string; url: string } | null>(null);
+  const [verifiedChecklist, setVerifiedChecklist] = useState({
+    identityMatches: false,
+    plateMatches: false,
+    documentsLegible: false,
+  });
   const [rejectionReason, setRejectionReason] = useState<string>(PRESET_REJECTION_REASONS[0]);
   const [modalError, setModalError] = useState<string | null>(null);
   const rejectDialogRef = useRef<HTMLDivElement>(null);
+  const inspectDialogRef = useRef<HTMLDivElement>(null);
 
   useDialogAccessibility(Boolean(rejectTarget), () => setRejectTarget(null), rejectDialogRef);
+  useDialogAccessibility(
+    Boolean(inspectTarget) && !rejectTarget && !lightboxDoc,
+    () => setInspectTarget(null),
+    inspectDialogRef
+  );
+
+  const buildApplicantDocs = (applicant: PendingKycApplicant) => {
+    const docs = applicant.kycDocuments || {};
+    return [
+      { key: 'riders_card', title: "Lagos Rider's Card", url: applicant.ridersCardDocumentUrl },
+      { key: 'nin', title: 'NIN / National ID Slip', url: docs.ninDocumentUrl },
+      { key: 'profile', title: 'Rider Selfie / Portrait', url: docs.profilePhotoUrl },
+      { key: 'vehicle', title: 'Motorcycle Exterior Photo', url: applicant.vehiclePhotoUrl },
+      { key: 'insurance', title: 'Vehicle Insurance (AutoGenius)', url: docs.insuranceDocumentUrl },
+      { key: 'lasdri', title: 'LASDRI Certificate', url: docs.lasdriDocumentUrl },
+      { key: 'hackney', title: 'Hackney / Carrier Permit', url: docs.hackneyPermitUrl },
+    ];
+  };
+
+  const openInspectModal = (applicant: PendingKycApplicant) => {
+    setInspectTarget(applicant);
+    setVerifiedChecklist({
+      identityMatches: false,
+      plateMatches: false,
+      documentsLegible: false,
+    });
+  };
 
   const submitDecision = async (
     applicantId: string,
@@ -56,11 +104,11 @@ export function KycApprovalQueue({
     setFeedback(null);
 
     try {
-      const token =
-        typeof window !== 'undefined' && typeof window.localStorage !== 'undefined'
-          ? window.localStorage.getItem('auth_token')
-          : null;
-      const response = await fetch(`/api/v1/admin/kyc/${applicantId}`, {
+      const { token } = getStoredAdminAuth();
+      const kycUrl = isUnitTestEnv()
+        ? `/api/v1/admin/kyc/${applicantId}`
+        : `${resolveApiOrigin()}/api/v1/admin/kyc/${applicantId}`;
+      const response = await fetch(kycUrl, {
         method: 'PATCH',
         credentials: 'include',
         headers: {
@@ -82,6 +130,7 @@ export function KycApprovalQueue({
         message: `Rider application ${decision === 'approved' ? 'APPROVED' : 'REJECTED'} successfully!`,
       });
       setRejectTarget(null);
+      setInspectTarget(null);
       onReviewSuccess();
     } catch (err: any) {
       setFeedback({
@@ -192,33 +241,32 @@ export function KycApprovalQueue({
                       {applicant.ridersCardNumber}
                     </td>
                     <td className="py-3 px-4 font-mono text-[11px]">
-                      {applicant.ridersCardDocumentUrl ? (
-                        /cdn\.bayniks\.com/i.test(applicant.ridersCardDocumentUrl) ? (
-                          <span
-                            title={applicant.ridersCardDocumentUrl}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-100 text-slate-600 font-semibold"
-                          >
-                            <FileText className="w-3.5 h-3.5 text-slate-500" />
-                            <span>Demo Seed Doc</span>
-                          </span>
-                        ) : (
-                          <a
-                            href={applicant.ridersCardDocumentUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-bayniks-orange hover:underline flex items-center gap-1 font-semibold"
-                          >
-                            <FileText className="w-3.5 h-3.5" />
-                            <span>
-                              {/\.(pdf)(\?|$)/i.test(applicant.ridersCardDocumentUrl)
-                                ? 'View PDF'
-                                : 'View Document'}
-                            </span>
-                          </a>
-                        )
-                      ) : (
-                        <span className="text-slate-400">No file</span>
-                      )}
+                      {(() => {
+                        const docCount = buildApplicantDocs(applicant).filter((d) =>
+                          Boolean(d.url)
+                        ).length;
+                        const isSeedDoc = /cdn\.bayniks\.com/i.test(
+                          applicant.ridersCardDocumentUrl || ''
+                        );
+                        return (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              data-testid={`kyc-review-docs-btn-${applicant.id}`}
+                              onClick={() => openInspectModal(applicant)}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-orange-200 bg-orange-50 text-bayniks-orange hover:bg-orange-100 font-semibold cursor-pointer"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>Review Docs ({docCount})</span>
+                            </button>
+                            {isSeedDoc && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-semibold">
+                                Demo Seed Doc
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td className="py-3 px-4 text-right">
                       <div className="flex items-center justify-end gap-2">
@@ -250,6 +298,276 @@ export function KycApprovalQueue({
           </tbody>
         </table>
       </div>
+
+      {/* Full Document Verification Modal */}
+      {inspectTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="kyc-inspect-modal-title"
+          data-testid="kyc-document-review-modal"
+          ref={inspectDialogRef}
+          tabIndex={-1}
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setInspectTarget(null);
+          }}
+        >
+          <div className="w-full max-w-3xl max-h-[90vh] bg-white rounded-2xl border border-slate-200 shadow-2xl flex flex-col overflow-hidden text-slate-900">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-start justify-between gap-3">
+              <div>
+                <span className="text-[10px] font-mono uppercase tracking-wider font-bold text-bayniks-orange flex items-center gap-1">
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span>Rider Document Verification</span>
+                </span>
+                <h4 id="kyc-inspect-modal-title" className="text-lg font-bold text-slate-900 mt-0.5">
+                  {inspectTarget.fullName}
+                </h4>
+                <p className="text-xs font-mono text-slate-500">
+                  {inspectTarget.phone} {inspectTarget.email ? `• ${inspectTarget.email}` : ''} • Plate:{' '}
+                  <strong className="text-slate-900">{inspectTarget.plateNumber}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close document review modal"
+                onClick={() => setInspectTarget(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-800 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6 space-y-5 text-xs">
+              {/* Registration Metadata */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-4 rounded-xl bg-slate-50 border border-slate-200">
+                <div>
+                  <span className="text-[10px] uppercase text-slate-500 font-semibold">
+                    Rider&apos;s Card No.
+                  </span>
+                  <p className="font-mono font-bold text-slate-900 mt-0.5">
+                    {inspectTarget.ridersCardNumber || 'N/A'}
+                  </p>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase text-slate-500 font-semibold">NIN</span>
+                  <p className="font-mono font-bold text-slate-900 mt-0.5">
+                    {inspectTarget.kycDocuments?.nin || 'Not provided'}
+                  </p>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase text-slate-500 font-semibold">
+                    LASDRI / Vehicle
+                  </span>
+                  <p className="font-mono font-bold text-slate-900 mt-0.5">
+                    {inspectTarget.kycDocuments?.lasdriNumber ||
+                      inspectTarget.kycDocuments?.vehicleModel ||
+                      'Standard Bike'}
+                  </p>
+                </div>
+                {inspectTarget.kycDocuments?.residentialAddress && (
+                  <div className="sm:col-span-2">
+                    <span className="text-[10px] uppercase text-slate-500 font-semibold">
+                      Residential Address
+                    </span>
+                    <p className="font-medium text-slate-800 mt-0.5">
+                      {inspectTarget.kycDocuments.residentialAddress}
+                    </p>
+                  </div>
+                )}
+                {inspectTarget.kycDocuments?.nextOfKinName && (
+                  <div>
+                    <span className="text-[10px] uppercase text-slate-500 font-semibold">
+                      Next of Kin
+                    </span>
+                    <p className="font-medium text-slate-800 mt-0.5">
+                      {inspectTarget.kycDocuments.nextOfKinName}{' '}
+                      {inspectTarget.kycDocuments.nextOfKinPhone
+                        ? `(${inspectTarget.kycDocuments.nextOfKinPhone})`
+                        : ''}
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {/* All 7 Document Slots */}
+              <div>
+                <h5 className="font-bold text-slate-900 mb-2.5">
+                  Uploaded Verification Documents (Click image to inspect full screen)
+                </h5>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {buildApplicantDocs(inspectTarget).map((doc) => {
+                    const url = doc.url || '';
+                    const isPlaceholder = /cdn\.bayniks\.com/i.test(url);
+                    const isPdf = /\.(pdf)(\?|$)/i.test(url);
+                    return (
+                      <div
+                        key={doc.key}
+                        className="rounded-xl border border-slate-200 bg-white overflow-hidden flex flex-col"
+                      >
+                        {!url ? (
+                          <div className="h-32 bg-slate-50 flex flex-col items-center justify-center p-3 text-center text-slate-400">
+                            <FileText className="w-5 h-5 mb-1" />
+                            <span className="text-[10px] font-semibold">Not Uploaded</span>
+                          </div>
+                        ) : isPlaceholder ? (
+                          <div className="h-32 bg-slate-50 flex flex-col items-center justify-center p-3 text-center">
+                            <FileText className="w-5 h-5 text-bayniks-orange mb-1" />
+                            <span className="text-[10px] font-semibold text-slate-600">
+                              Demo Seed Placeholder
+                            </span>
+                          </div>
+                        ) : isPdf ? (
+                          <a
+                            href={url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="h-32 bg-slate-50 flex flex-col items-center justify-center p-3 text-center hover:bg-orange-50/50 transition"
+                          >
+                            <FileText className="w-6 h-6 text-bayniks-orange mb-1" />
+                            <span className="text-[11px] font-bold text-bayniks-orange flex items-center gap-1">
+                              <span>Open PDF</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </span>
+                          </a>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setLightboxDoc({ title: doc.title, url })}
+                            className="relative h-32 w-full bg-slate-100 group overflow-hidden cursor-zoom-in"
+                          >
+                            <img
+                              src={url}
+                              alt={doc.title}
+                              className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                            />
+                            <span className="absolute bottom-1.5 right-1.5 px-2 py-0.5 rounded bg-black/70 text-white text-[10px] font-semibold flex items-center gap-1">
+                              <ZoomIn className="w-3 h-3" />
+                              <span>Zoom</span>
+                            </span>
+                          </button>
+                        )}
+                        <div className="p-2.5 border-t border-slate-200 flex items-center justify-between gap-2 bg-white">
+                          <span className="font-semibold text-slate-800 truncate">{doc.title}</span>
+                          {url && !isPlaceholder && (
+                            <a
+                              href={url}
+                              target="_blank"
+                              rel="noreferrer"
+                              aria-label={`Open ${doc.title} in new tab`}
+                              className="text-slate-400 hover:text-bayniks-orange shrink-0"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" />
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Authenticity Checklist */}
+              <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
+                <p className="font-bold text-slate-900">Admin Authenticity Verification</p>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={verifiedChecklist.identityMatches}
+                    onChange={(e) =>
+                      setVerifiedChecklist((p) => ({ ...p, identityMatches: e.target.checked }))
+                    }
+                    className="rounded border-slate-300"
+                  />
+                  <span>Applicant name &amp; portrait match NIN / Rider&apos;s Card</span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={verifiedChecklist.plateMatches}
+                    onChange={(e) =>
+                      setVerifiedChecklist((p) => ({ ...p, plateMatches: e.target.checked }))
+                    }
+                    className="rounded border-slate-300"
+                  />
+                  <span>Motorcycle plate number matches exterior &amp; permit records</span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={verifiedChecklist.documentsLegible}
+                    onChange={(e) =>
+                      setVerifiedChecklist((p) => ({ ...p, documentsLegible: e.target.checked }))
+                    }
+                    className="rounded border-slate-300"
+                  />
+                  <span>All submitted documents are authentic, clear, and un-tampered</span>
+                </label>
+              </div>
+            </div>
+
+            <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => setInspectTarget(null)}
+                className="px-4 py-2 rounded-xl bg-white border border-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+              >
+                Close
+              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={processingId === inspectTarget.id}
+                  onClick={() => openRejectionModal(inspectTarget)}
+                  className="px-4 py-2 rounded-xl bg-white border border-rose-200 text-rose-700 hover:bg-rose-50 text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  Reject Application
+                </button>
+                <button
+                  type="button"
+                  data-testid="kyc-modal-approve-btn"
+                  disabled={processingId === inspectTarget.id}
+                  onClick={() => submitDecision(inspectTarget.id, 'approved')}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-sm flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>{processingId === inspectTarget.id ? 'Approving...' : 'Approve Rider'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Fullscreen Document Lightbox */}
+      {lightboxDoc && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={lightboxDoc.title}
+          data-testid="kyc-doc-lightbox"
+          className="fixed inset-0 z-[60] bg-black/85 flex flex-col items-center justify-center p-4"
+          onClick={() => setLightboxDoc(null)}
+        >
+          <div className="w-full max-w-4xl flex items-center justify-between text-white mb-3">
+            <span className="text-sm font-bold">{lightboxDoc.title}</span>
+            <button
+              type="button"
+              aria-label="Close document preview"
+              onClick={() => setLightboxDoc(null)}
+              className="p-2 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <img
+            src={lightboxDoc.url}
+            alt={lightboxDoc.title}
+            className="max-w-full max-h-[82vh] rounded-xl object-contain bg-white"
+            onClick={(e) => e.stopPropagation()}
+          />
+        </div>
+      )}
 
       {/* Accessible Structured Rejection Reason Modal */}
       {rejectTarget && (

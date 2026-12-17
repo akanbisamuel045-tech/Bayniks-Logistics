@@ -127,23 +127,49 @@ export const RiderKycScreen: React.FC<RiderKycScreenProps> = ({ onBack, onComple
 
     if (docType === 'nin') {
       setNinUploaded(true);
-      if (storedUrl) updateKycDocuments({ licensePhotoUrl: storedUrl, ridersCardDocumentUrl: storedUrl });
+      if (storedUrl) {
+        updateKycDocuments({
+          ninDocumentUrl: storedUrl,
+          ...(!kycDocuments.ridersCardDocumentUrl
+            ? { licensePhotoUrl: storedUrl, ridersCardDocumentUrl: storedUrl }
+            : {}),
+        });
+      }
     }
     if (docType === 'photo') {
       setPhotoUploaded(true);
-      if (storedUrl) updateKycDocuments({ passportPhotoUrl: storedUrl, vehiclePhotoUrl: storedUrl });
+      if (storedUrl) {
+        updateKycDocuments({
+          profilePhotoUrl: storedUrl,
+          passportPhotoUrl: storedUrl,
+          ...(!kycDocuments.vehiclePhotoUrl ? { vehiclePhotoUrl: storedUrl } : {}),
+        });
+      }
     }
     if (docType === 'riders_card') {
       setRidersCardUploaded(true);
-      if (storedUrl) updateKycDocuments({ licensePhotoUrl: storedUrl, ridersCardDocumentUrl: storedUrl });
+      if (storedUrl) {
+        updateKycDocuments({ licensePhotoUrl: storedUrl, ridersCardDocumentUrl: storedUrl });
+      }
     }
     if (docType === 'exterior') {
       setExteriorUploaded(true);
-      if (storedUrl) updateKycDocuments({ passportPhotoUrl: storedUrl, vehiclePhotoUrl: storedUrl });
+      if (storedUrl) {
+        updateKycDocuments({ vehiclePhotoUrl: storedUrl });
+      }
     }
-    if (docType === 'autogenius') setAutogeniusUploaded(true);
-    if (docType === 'lasdri') setLasdriUploaded(true);
-    if (docType === 'hackney') setHackneyUploaded(true);
+    if (docType === 'autogenius') {
+      setAutogeniusUploaded(true);
+      if (storedUrl) updateKycDocuments({ insuranceDocumentUrl: storedUrl });
+    }
+    if (docType === 'lasdri') {
+      setLasdriUploaded(true);
+      if (storedUrl) updateKycDocuments({ lasdriDocumentUrl: storedUrl });
+    }
+    if (docType === 'hackney') {
+      setHackneyUploaded(true);
+      if (storedUrl) updateKycDocuments({ hackneyPermitUrl: storedUrl });
+    }
 
     const kb = byteSize ? `${Math.max(1, Math.round(byteSize / 1024))}KB` : 'Verified';
     showToast(`Document uploaded (${kb})`);
@@ -256,6 +282,9 @@ export const RiderKycScreen: React.FC<RiderKycScreenProps> = ({ onBack, onComple
       nextOfKinPhone: nextOfKinPhone.trim() || (simulationMode ? '+2348034567890' : ''),
       vehicleType: 'bike',
       plateNumber: plateNumber.trim() || (simulationMode ? 'KJA-824-XY' : ''),
+      vehicleModel: vehicleModel.trim() || undefined,
+      vehicleYear: vehicleYear.trim() || undefined,
+      vehicleColor: vehicleColour.trim() || undefined,
       lasdriNumber: kycDocuments.lasdriNumber || (simulationMode ? 'LSD-2024-84910' : ''),
       ridersCardNumber:
         kycDocuments.ridersCardNumber ||

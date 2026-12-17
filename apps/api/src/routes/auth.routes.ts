@@ -151,6 +151,15 @@ authRouter.post(
         return;
       }
 
+      if (user.isSuspended) {
+        res.status(403).json({
+          error:
+            'Your account has been deactivated by administration. Please contact BAYNIKS support.',
+          code: 'ACCOUNT_SUSPENDED',
+        });
+        return;
+      }
+
       if (requestedChannel === 'email') {
         const targetEmail = (user.email || (typeof email === 'string' ? email.trim().toLowerCase() : '')).trim();
         if (!targetEmail) {
@@ -228,6 +237,15 @@ authRouter.post('/verify-otp', async (req: Request, res: Response, next: NextFun
       return;
     }
 
+    if (user.isSuspended) {
+      res.status(403).json({
+        error:
+          'Your account has been deactivated by administration. Please contact BAYNIKS support.',
+        code: 'ACCOUNT_SUSPENDED',
+      });
+      return;
+    }
+
     const tokens = await authService.createTokens({
       id: user._id.toString(),
       role: user.role,
@@ -290,6 +308,15 @@ authRouter.post('/login', async (req: Request, res: Response, next: NextFunction
       return;
     }
 
+    if (user.isSuspended) {
+      res.status(403).json({
+        error:
+          'Your account has been deactivated by administration. Please contact BAYNIKS support.',
+        code: 'ACCOUNT_SUSPENDED',
+      });
+      return;
+    }
+
     const isMatch = await authService.comparePassword(password, user.passwordHash);
     if (!isMatch) {
       res.status(401).json({ error: 'Invalid credentials' });
@@ -334,7 +361,10 @@ authRouter.post('/refresh', async (req: Request, res: Response, next: NextFuncti
     const result = await authService.refreshTokens(refreshToken);
     res.status(200).json(result);
   } catch (error: any) {
-    res.status(error.statusCode || 401).json({ error: error.message || 'Token refresh failed' });
+    res.status(error.statusCode || 401).json({
+      error: error.message || 'Token refresh failed',
+      ...(error.code ? { code: error.code } : {}),
+    });
   }
 });
 
@@ -363,6 +393,15 @@ authRouter.get('/me', requireAuth, async (req: Request, res: Response, next: Nex
     const user = await User.findById(req.user!.id).select('-passwordHash');
     if (!user) {
       res.status(404).json({ error: 'User not found' });
+      return;
+    }
+
+    if (user.isSuspended) {
+      res.status(403).json({
+        error:
+          'Your account has been deactivated by administration. Please contact BAYNIKS support.',
+        code: 'ACCOUNT_SUSPENDED',
+      });
       return;
     }
 

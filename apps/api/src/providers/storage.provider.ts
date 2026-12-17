@@ -2,6 +2,8 @@ import crypto from 'crypto';
 import fs from 'fs/promises';
 import path from 'path';
 import dotenv from 'dotenv';
+import mongoose from 'mongoose';
+import { UploadedAsset } from '../models';
 
 dotenv.config();
 
@@ -280,6 +282,20 @@ export class StorageProvider {
       options.publicOrigin ||
       'http://localhost:4000'
     ).replace(/\/$/, '');
+
+    if (options.buffer && mongoose.connection.readyState === 1) {
+      try {
+        await UploadedAsset.create({
+          key,
+          filename: sanitizedName,
+          mimeType: options.mimeType,
+          sizeBytes: actualSize,
+          data: options.buffer,
+        });
+      } catch {
+        // Non-fatal fallback to disk
+      }
+    }
 
     return {
       url: `${baseUrl}/uploads/${key}`,

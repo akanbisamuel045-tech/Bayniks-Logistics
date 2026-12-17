@@ -30,6 +30,7 @@ import {
   emitToTrackingRoom,
   emitOrderStatusToCustomer,
   emitToAdminFleet,
+  emitRiderStatusUpdate,
 } from '../socket/socket.gateway';
 
 export interface AdminActor {
@@ -99,7 +100,6 @@ export class AdminService {
 
     const [profiles, pendingKycCount, activeOrders] = await Promise.all([
       RiderProfile.find(filter)
-        .populate('userId', 'fullName phone email isVerified')
         .sort({ updatedAt: -1 })
         .lean(),
       RiderProfile.countDocuments({
@@ -113,6 +113,18 @@ export class AdminService {
         .select('_id trackingCode riderId')
         .lean(),
     ]);
+
+    const riderUserIds = Array.from(
+      new Set(profiles.map((p) => (p.userId ? String(p.userId) : '')).filter(Boolean))
+    );
+    const riderUsers =
+      riderUserIds.length > 0
+        ? await User.find({ _id: { $in: riderUserIds } })
+            .select('fullName phone email isVerified isSuspended')
+            .lean()
+        : [];
+    const riderUserById = new Map<string, any>();
+    riderUsers.forEach((u: any) => riderUserById.set(String(u._id), u));
 
     const activeOrderByRider = new Map<string, { orderId: string; trackingCode: string }>();
     activeOrders.forEach((ord: any) => {
@@ -134,8 +146,8 @@ export class AdminService {
 
     const bikes: FleetBikeTelemetryItem[] = await Promise.all(
       profiles.map(async (profile) => {
-        const riderUserId = profile.userId ? ((profile.userId as any)._id || profile.userId).toString() : '';
-        const userDoc = (profile.userId as any) || {};
+        const riderUserId = profile.userId ? String(profile.userId) : '';
+        const userDoc = (riderUserId ? riderUserById.get(riderUserId) : null) || {};
 
         const telemetryKey = `rider:telemetry:${riderUserId}`;
         const telemetry = await redis.hgetall(telemetryKey);
@@ -180,8 +192,9 @@ export class AdminService {
         }
 
         return {
+          profileId: String(profile._id),
           riderUserId,
-          fullName: userDoc.fullName || 'Dispatch Rider',
+          fullName: userDoc.fullName || `Dispatch Rider (${profile.plateNumber})`,
           phone: userDoc.phone || '+2348000000000',
           plateNumber: profile.plateNumber,
           status: profile.status as 'offline' | 'available' | 'busy',
@@ -405,6 +418,7 @@ export class AdminService {
         ridersCardNumber: p.ridersCardNumber,
         ridersCardDocumentUrl: p.ridersCardDocumentUrl,
         vehiclePhotoUrl: p.vehiclePhotoUrl,
+        kycDocuments: p.kycDocuments || {},
         kycStatus: p.kycStatus,
         createdAt: p.createdAt,
       };
@@ -783,17 +797,20 @@ export class AdminService {
     const ridersList = fleetSnapshot.bikes.map((bike) => {
       const prof = profileByUserId.get(bike.riderUserId);
       const wal = walletByUserId.get(bike.riderUserId);
+      const userDoc = userById.get(bike.riderUserId);
       return {
         ...bike,
-        profileId: prof ? String(prof._id) : '',
+        profileId: bike.profileId || (prof ? String(prof._id) : ''),
         vehicleType: prof?.vehicleType || 'bike',
         rating: typeof prof?.rating === 'number' ? prof.rating : 5.0,
         completedDeliveries: deliveredCountByRider.get(bike.riderUserId) || 0,
         walletBalanceKobo: Number(wal?.balanceKobo || 0),
         isDebtLocked: Boolean(wal?.isDebtLocked),
+        isSuspended: Boolean(userDoc?.isSuspended),
         ridersCardNumber: prof?.ridersCardNumber || '',
         ridersCardDocumentUrl: prof?.ridersCardDocumentUrl || '',
         vehiclePhotoUrl: prof?.vehiclePhotoUrl || '',
+        kycDocuments: prof?.kycDocuments || {},
         kycRejectionReason: prof?.kycRejectionReason || null,
         createdAt: prof?.createdAt ? new Date(prof.createdAt).toISOString() : new Date().toISOString(),
       };
@@ -1367,22 +1384,50 @@ export class AdminService {
     if (!Types.ObjectId.isValid(riderProfileId)) {
       throw new AdminOperationError('Invalid riderProfileId format', 400, 'INVALID_PROFILE_ID');
     }
-    const profile = await RiderProfile.findById(riderProfileId);
+    const profile =
+      (await RiderProfile.findById(riderProfileId)) ||
+      (await RiderProfile.findOne({ userId: new Types.ObjectId(riderProfileId) }));
     if (!profile) {
       throw new AdminOperationError('Rider profile not found', 404, 'PROFILE_NOT_FOUND');
     }
     const redis = getRedisClient();
+    const riderUid = profile.userId.toString();
+
     if (action === 'force_offline') {
       profile.status = 'offline';
-      await redis.zrem('riders:available:locations', profile.userId.toString());
+      await redis.zrem('riders:available:locations', riderUid);
+      await redis.hset(`rider:telemetry:${riderUid}`, {
+        status: 'offline',
+        updatedAt: String(Date.now()),
+      });
+      emitRiderStatusUpdate(riderUid, {
+        status: 'offline',
+        forcedByAdmin: true,
+        reason: 'Forced offline by Operations Admin',
+      });
     } else if (action === 'suspend') {
       profile.kycStatus = 'rejected';
       profile.kycRejectionReason = 'Account suspended by Operations Admin';
       profile.status = 'offline';
-      await redis.zrem('riders:available:locations', profile.userId.toString());
+      await redis.zrem('riders:available:locations', riderUid);
+      await redis.hset(`rider:telemetry:${riderUid}`, {
+        status: 'offline',
+        updatedAt: String(Date.now()),
+      });
+      await User.findByIdAndUpdate(profile.userId, { isSuspended: true });
+      await authService.setUserSuspendedCache(riderUid, true);
+      await authService.revokeAllUserSessions(riderUid);
+      emitRiderStatusUpdate(riderUid, {
+        status: 'offline',
+        suspended: true,
+        forcedByAdmin: true,
+        reason: 'Account suspended by Operations Admin',
+      });
     } else {
       profile.kycStatus = 'approved';
       profile.kycRejectionReason = null;
+      await User.findByIdAndUpdate(profile.userId, { isSuspended: false });
+      await authService.setUserSuspendedCache(riderUid, false);
     }
     await profile.save();
     await this.recordAuditLog({
@@ -1718,6 +1763,14 @@ export class AdminService {
     if (typeof params.isVerified === 'boolean') user.isVerified = params.isVerified;
     if (typeof params.isSuspended === 'boolean') user.isSuspended = params.isSuspended;
     await user.save();
+
+    if (typeof params.isSuspended === 'boolean') {
+      const uid = user._id.toString();
+      await authService.setUserSuspendedCache(uid, params.isSuspended);
+      if (params.isSuspended) {
+        await authService.revokeAllUserSessions(uid);
+      }
+    }
 
     await this.recordAuditLog({
       actor: params.actor,
@@ -2073,6 +2126,13 @@ export class AdminService {
       staffUser.isSuspended = params.isSuspended;
     }
     await staffUser.save();
+    if (typeof params.isSuspended === 'boolean') {
+      const uid = staffUser._id.toString();
+      await authService.setUserSuspendedCache(uid, params.isSuspended);
+      if (params.isSuspended) {
+        await authService.revokeAllUserSessions(uid);
+      }
+    }
     await this.recordAuditLog({
       actor: params.actor,
       action: 'staff_updated',

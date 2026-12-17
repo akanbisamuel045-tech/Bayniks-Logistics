@@ -1,6 +1,8 @@
 import { Router, Request, Response, NextFunction } from 'express';
+import mongoose from 'mongoose';
 import { requireAuth } from '../middleware/auth.middleware';
 import { storageProvider } from '../providers/storage.provider';
+import { UploadedAsset } from '../models';
 
 export const uploadRouter = Router();
 
@@ -122,6 +124,36 @@ uploadRouter.post(
         ok: true,
         ...result,
       });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+/**
+ * GET /api/v1/uploads/file/:id
+ * Serves persisted MongoDB image assets (<500KB KYC / POD photos).
+ */
+uploadRouter.get(
+  '/file/:id',
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const id = String(req.params.id || '');
+      if (!mongoose.Types.ObjectId.isValid(id)) {
+        res.status(404).json({ error: 'Asset not found' });
+        return;
+      }
+      const asset = await UploadedAsset.findById(id).lean();
+      if (!asset || !asset.data) {
+        res.status(404).json({ error: 'Asset not found' });
+        return;
+      }
+      const buf = Buffer.isBuffer(asset.data)
+        ? asset.data
+        : Buffer.from((asset.data as any).buffer || asset.data);
+      res.setHeader('Content-Type', asset.mimeType || 'image/jpeg');
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      res.status(200).send(buf);
     } catch (error) {
       next(error);
     }

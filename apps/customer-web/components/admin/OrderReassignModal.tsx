@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useDialogAccessibility } from './useDialogAccessibility';
 import { FleetBikeTelemetryItem } from '@logistics/shared-types';
+import { getStoredAdminAuth, resolveApiOrigin } from '../../lib/runtime';
 import { Zap, X, AlertTriangle, Bike, Info } from 'lucide-react';
 
 export interface OrderReassignModalProps {
@@ -69,10 +70,9 @@ export function OrderReassignModal({
     setErrorMessage(null);
 
     try {
-      const token = typeof window !== 'undefined' && typeof window.localStorage !== 'undefined'
-        ? window.localStorage.getItem('auth_token')
-        : null;
-      const response = await fetch(`/api/v1/admin/orders/${orderId}/reassign`, {
+      const { token } = getStoredAdminAuth();
+      const apiOrigin = resolveApiOrigin();
+      const response = await fetch(`${apiOrigin}/api/v1/admin/orders/${orderId}/reassign`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
