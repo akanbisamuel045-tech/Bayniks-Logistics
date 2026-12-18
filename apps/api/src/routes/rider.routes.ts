@@ -1151,6 +1151,7 @@ riderRouter.get(
         riderId: null,
         scheduledFor: { $ne: null },
       })
+        .populate('senderId', 'fullName phone')
         .sort({ scheduledFor: 1 })
         .limit(20)
         .lean();
@@ -1160,9 +1161,16 @@ riderRouter.get(
           orderId: o._id.toString(),
           trackingCode: o.trackingCode,
           pickupAddress: o.pickup?.address || 'Pickup Point',
+          pickupLandmark: o.pickup?.landmark || '',
           dropoffAddress: o.stops?.[0]?.dropoffAddress || 'Destination',
+          dropoffLandmark: o.stops?.[0]?.dropoffLandmark || '',
+          senderName: o.senderId?.fullName || o.pickup?.contactName || 'Customer',
+          recipientName: o.stops?.[0]?.recipientName || 'Recipient',
+          packageDescription: o.stops?.[0]?.packageDescription || 'Scheduled Parcel',
           estimatedDistanceKm: o.estimatedDistanceKm || 0,
           riderEarningKobo: o.riderEarningKobo || 0,
+          totalFareKobo: o.totalFareKobo || 0,
+          paymentStatus: o.paymentStatus || 'unpaid',
           scheduledFor: o.scheduledFor ? new Date(o.scheduledFor).toISOString() : null,
         })),
       });

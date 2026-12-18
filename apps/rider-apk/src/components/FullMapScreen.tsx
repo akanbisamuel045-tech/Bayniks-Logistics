@@ -11,6 +11,7 @@ import { useRiderStore } from '../store/riderStore';
 import { openGoogleMapsNavigation } from '../utils/navigationDeepLink';
 import { requestRealDeviceLocationWithDiagnostics } from '../utils/locationSearch';
 import { BayniksLiveMap } from './map/BayniksLiveMap';
+import { RiderMapStyleSwitcher } from './map/RiderMapStyleSwitcher';
 import { PinVerificationModal } from './PinVerificationModal';
 
 export interface FullMapScreenProps {
@@ -40,9 +41,10 @@ export const FullMapScreen: React.FC<FullMapScreenProps> = ({
     currentBearing,
     setCurrentLocation,
     dispatchRadiusKm,
+    mapStyleMode,
+    setMapStyleMode,
   } = useRiderStore();
   const [recenterNonce, setRecenterNonce] = useState(0);
-  const [mapStyleMode, setMapStyleMode] = useState<'street' | 'satellite'>('street');
   const [zoomAction, setZoomAction] = useState<{ delta: number; nonce: number }>({ delta: 0, nonce: 0 });
   const [isPinModalOpen, setIsPinModalOpen] = useState(false);
   const [pinModalMode, setPinModalMode] = useState<'pickup' | 'dropoff'>('pickup');
@@ -236,38 +238,16 @@ export const FullMapScreen: React.FC<FullMapScreenProps> = ({
           <span>Back</span>
         </button>
 
-        <div
-          className="pointer-events-auto inline-flex items-center p-1 rounded-full bg-white/95 backdrop-blur-md border border-zinc-200 shadow-md"
-          data-testid="full-map-style-toggle"
-          role="group"
-          aria-label="Map style switcher"
-        >
-          <button
-            type="button"
-            onClick={() => setMapStyleMode('street')}
-            data-testid="full-map-style-street"
-            className={`px-3 py-1.5 rounded-full text-[11px] font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
-              mapStyleMode === 'street'
-                ? 'bg-[#18181B] text-white'
-                : 'text-zinc-600 hover:text-[#18181B]'
-            }`}
-          >
-            {mapStyleMode === 'street' && <span className="w-1.5 h-1.5 rounded-full bg-[#FF5722]" />}
-            <span>Live Map</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setMapStyleMode('satellite')}
-            data-testid="full-map-style-satellite"
-            className={`px-3 py-1.5 rounded-full text-[11px] font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
-              mapStyleMode === 'satellite'
-                ? 'bg-[#18181B] text-white'
-                : 'text-zinc-600 hover:text-[#18181B]'
-            }`}
-          >
-            {mapStyleMode === 'satellite' && <span className="w-1.5 h-1.5 rounded-full bg-[#FF5722]" />}
-            <span>Satellite</span>
-          </button>
+        {/* Unified 4-Style Map Switcher (Standard / Satellite / Dark / Street) */}
+        <div className="pointer-events-auto" data-testid="full-map-style-group">
+          <RiderMapStyleSwitcher
+            value={mapStyleMode}
+            onChange={setMapStyleMode}
+            buttonTestId="full-map-style-toggle"
+            menuTestId="full-map-style-menu"
+            itemTestIdPrefix="full-map-style"
+            popoverPlacement="down-right"
+          />
         </div>
       </div>
 

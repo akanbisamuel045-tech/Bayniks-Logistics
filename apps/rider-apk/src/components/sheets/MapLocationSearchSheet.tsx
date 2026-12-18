@@ -106,9 +106,9 @@ export const MapLocationSearchSheet: React.FC<MapLocationSearchSheetProps> = ({
 
       {/* Search Results & Saved Home/Favourite Places */}
       <div className="flex-1 overflow-y-auto divide-y divide-zinc-100">
-        {isSearching && query.trim().length >= 3 && (
+        {isSearching && query.trim().length >= 2 && (
           <div className="px-5 py-3 text-[12px] text-zinc-400 font-medium">
-            Searching Nigeria places...
+            Searching street &amp; places across Nigeria...
           </div>
         )}
 

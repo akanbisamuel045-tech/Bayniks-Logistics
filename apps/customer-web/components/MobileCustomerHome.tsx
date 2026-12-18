@@ -59,7 +59,7 @@ export function MobileCustomerHome({
 }: MobileCustomerHomeProps) {
   const [isExpanded, setIsExpanded] = useState(initialExpanded);
   const [isAdjustingPin, setIsAdjustingPin] = useState(false);
-  const [selectedMapStyle, setSelectedMapStyle] = useState<CustomerMapStyleId>('street');
+  const [selectedMapStyle, setSelectedMapStyle] = useState<CustomerMapStyleId>('osm');
   const [isDesktopViewport, setIsDesktopViewport] = useState(false);
 
   const updateExpanded = (next: boolean) => {
@@ -191,12 +191,34 @@ export function MobileCustomerHome({
     };
   }, [trimmedPickupQuery, isSearchingPickup]);
 
-  const handleChoosePickupPrediction = (place: PlacePrediction) => {
-    if (place.lat === undefined || place.lng === undefined) return;
+  const handleChoosePickupPrediction = async (place: PlacePrediction) => {
+    let resolvedLoc: LatLng | undefined =
+      place.lat !== undefined && place.lng !== undefined
+        ? { lat: place.lat, lng: place.lng }
+        : undefined;
+
+    if (!resolvedLoc) {
+      try {
+        const res = await fetch(
+          `/api/v1/maps/geocode?q=${encodeURIComponent(place.description || place.mainText)}`
+        );
+        if (res.ok) {
+          const data = await res.json();
+          const hit = Array.isArray(data?.results)
+            ? data.results.find((r: any) => typeof r?.lat === 'number' && typeof r?.lng === 'number')
+            : null;
+          if (hit) resolvedLoc = { lat: hit.lat, lng: hit.lng };
+        }
+      } catch {
+        // Ignore geocode fallback error
+      }
+    }
+    if (!resolvedLoc) return;
+
     const pin: ResolvedPinAddress = {
       address: place.mainText,
       landmark: place.secondaryText || place.description || place.mainText,
-      location: { lat: place.lat, lng: place.lng },
+      location: resolvedLoc,
     };
     saveCustomerPickupPin(pin);
     setResolvedPickup(pin);
@@ -209,21 +231,39 @@ export function MobileCustomerHome({
     setTimeout(() => setToastMessage(null), 2500);
   };
 
-  const handleChooseDestination = (dest: {
+  const handleChooseDestination = async (dest: {
     address: string;
     landmark?: string;
     location?: LatLng;
   }) => {
-    if (dest.address.trim()) {
+    let resolvedDest = dest;
+    if (dest.address.trim() && !dest.location && !(isUnitTestEnv() && !isFetchMocked())) {
+      try {
+        const res = await fetch(`/api/v1/maps/geocode?q=${encodeURIComponent(dest.address)}`);
+        if (res.ok) {
+          const data = await res.json();
+          const hit = Array.isArray(data?.results)
+            ? data.results.find((r: any) => typeof r?.lat === 'number' && typeof r?.lng === 'number')
+            : null;
+          if (hit) {
+            resolvedDest = { ...dest, location: { lat: hit.lat, lng: hit.lng } };
+          }
+        }
+      } catch {
+        // Ignore geocode fallback error
+      }
+    }
+
+    if (resolvedDest.address.trim()) {
       setRecentSearches(
         saveRecentSearch({
-          mainText: dest.address.trim(),
-          secondaryText: (dest.landmark || '').trim(),
-          location: dest.location,
+          mainText: resolvedDest.address.trim(),
+          secondaryText: (resolvedDest.landmark || '').trim(),
+          location: resolvedDest.location,
         })
       );
     }
-    onSelectDestination?.(dest);
+    onSelectDestination?.(resolvedDest);
   };
 
   useEffect(() => {
@@ -477,13 +517,13 @@ export function MobileCustomerHome({
             Send a parcel reliably.
           </h1>
 
-          {/* 3-Column Dispatch Grid: Dispatch | Schedule | Bayniks Send */}
-          <div className="grid grid-cols-3 gap-2.5">
+          {/* 2-Column Dispatch Grid: Dispatch | Schedule */}
+          <div className="grid grid-cols-2 gap-3" data-testid="home-quick-actions-grid">
             {/* Tile 1: Dispatch */}
             <button
               type="button"
               onClick={() => onSelectDestination?.({ address: '' })}
-              className="bg-[#F4F4F5] hover:bg-zinc-200/70 rounded-2xl px-2 py-3 flex flex-col items-center text-center transition active:scale-[0.98]"
+              className="bg-[#F4F4F5] hover:bg-zinc-200/70 rounded-2xl px-3 py-3.5 flex flex-col items-center text-center transition active:scale-[0.98]"
             >
               <svg className="w-14 h-11 mb-1.5" viewBox="0 0 64 44" aria-hidden="true">
                 <ellipse cx="32" cy="36" rx="22" ry="4.5" fill="#E4E4E7" />
@@ -516,7 +556,7 @@ export function MobileCustomerHome({
             <button
               type="button"
               onClick={() => onOpenSchedule?.()}
-              className="bg-[#F4F4F5] hover:bg-zinc-200/70 rounded-2xl px-2 py-3 flex flex-col items-center text-center transition active:scale-[0.98]"
+              className="bg-[#F4F4F5] hover:bg-zinc-200/70 rounded-2xl px-3 py-3.5 flex flex-col items-center text-center transition active:scale-[0.98]"
             >
               <svg className="w-14 h-11 mb-1.5" viewBox="0 0 64 44" aria-hidden="true">
                 <ellipse cx="34" cy="36" rx="20" ry="4.5" fill="#E4E4E7" />
@@ -533,31 +573,6 @@ export function MobileCustomerHome({
               </svg>
               <span className="text-[13px] font-bold text-[#18181B] leading-tight">Schedule</span>
               <span className="text-[11px] text-zinc-600 mt-0.5 leading-tight">Book ahead</span>
-            </button>
-
-            {/* Tile 3: Bayniks Send */}
-            <button
-              type="button"
-              onClick={() => onOpenSend?.()}
-              className="bg-[#F4F4F5] hover:bg-zinc-200/70 rounded-2xl px-2 py-3 flex flex-col items-center text-center transition active:scale-[0.98]"
-            >
-              <svg className="w-14 h-11 mb-1.5" viewBox="0 0 64 44" aria-hidden="true">
-                <ellipse cx="32" cy="37" rx="18" ry="4" fill="#E4E4E7" />
-                {/* Isometric parcel box */}
-                <polygon points="32,7 48,14 32,21 16,14" fill="#FF8A50" />
-                <polygon points="16,14 32,21 32,35 16,28" fill="#FF5722" />
-                <polygon points="32,21 48,14 48,28 32,35" fill="#E64A19" />
-                <polygon points="29,10 35,12.6 25,18 20,15.8" fill="#18181B" opacity="0.18" />
-                {/* Up arrows */}
-                <path d="M22 25 V21 M22 21 L20.5 22.5 M22 21 L23.5 22.5" stroke="#18181B" strokeWidth="1.4" strokeLinecap="round" />
-                <path d="M26 26.5 V22.5 M26 22.5 L24.5 24 M26 22.5 L27.5 24" stroke="#18181B" strokeWidth="1.4" strokeLinecap="round" />
-              </svg>
-              <span className="text-[13px] font-bold text-[#18181B] leading-tight">
-                Bayniks Send
-              </span>
-              <span className="text-[11px] text-zinc-600 mt-0.5 leading-tight">
-                Send or receive
-              </span>
             </button>
           </div>
 

@@ -12,11 +12,13 @@ const VIEWPORT_STORAGE_KEY = 'bayniks_rider_last_map_viewport_v1';
 const STYLE_CACHE_STORAGE_KEY = 'bayniks_rider_map_style_cache_v1';
 const STYLE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
+export type RiderCachedStyleMode = 'osm' | 'satellite' | 'dark' | 'street';
+
 export interface CachedMapViewport {
   lat: number;
   lng: number;
   zoom: number;
-  styleMode?: 'street' | 'satellite';
+  styleMode?: RiderCachedStyleMode;
   updatedAt: number;
 }
 
@@ -36,11 +38,14 @@ export function loadCachedMapViewport(): CachedMapViewport | null {
     ) {
       return null;
     }
+    const validModes: RiderCachedStyleMode[] = ['osm', 'satellite', 'dark', 'street'];
     return {
       lat: parsed.lat,
       lng: parsed.lng,
       zoom: parsed.zoom,
-      styleMode: parsed.styleMode === 'satellite' ? 'satellite' : 'street',
+      styleMode: validModes.includes(parsed.styleMode as RiderCachedStyleMode)
+        ? (parsed.styleMode as RiderCachedStyleMode)
+        : 'osm',
       updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
     };
   } catch {
@@ -52,7 +57,7 @@ export function saveCachedMapViewport(viewport: {
   lat: number;
   lng: number;
   zoom: number;
-  styleMode?: 'street' | 'satellite';
+  styleMode?: RiderCachedStyleMode;
 }): void {
   if (typeof window === 'undefined' || !window.localStorage) return;
   if (

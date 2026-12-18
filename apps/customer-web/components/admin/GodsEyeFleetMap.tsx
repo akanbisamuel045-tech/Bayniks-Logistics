@@ -7,6 +7,10 @@ import type { StyleSpecification } from 'maplibre-gl';
 import { APIProvider, Map as GoogleMap, useMap } from '@vis.gl/react-google-maps';
 import { FleetBikeTelemetryItem, toGeoJsonPoint } from '@logistics/shared-types';
 import { Radio, AlertTriangle, RefreshCw, Bike, Zap, X, Layers, LocateFixed } from 'lucide-react';
+import {
+  buildAdminBikeWithLabelDataUrl,
+  buildTopDownBikeSvg,
+} from '../../lib/bikeMarkerIcon';
 
 export interface GodsEyeFleetMapProps {
   bikes: FleetBikeTelemetryItem[];
@@ -123,28 +127,14 @@ export function buildGoogleBikeMarkerSvgDataUrl(
   bike: FleetBikeTelemetryItem,
   isSelected: boolean
 ): string {
-  const bgColor = bike.isMockLocation
-    ? '#E11D48'
-    : bike.status === 'available'
-    ? '#10B981'
-    : bike.status === 'busy'
-    ? '#FF5722'
-    : '#475569';
-  const strokeColor = isSelected ? '#0F172A' : '#FFFFFF';
-  const strokeWidth = isSelected ? 2.5 : 2;
-  const bearing = Number.isFinite(bike.bearing) ? bike.bearing : 0;
-  const label = escapeXml(`${bike.plateNumber} (${bike.speed}km/h)`);
-
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="128" height="56" viewBox="0 0 128 56">
-    <rect x="49" y="4" width="30" height="30" rx="10" fill="${bgColor}" stroke="${strokeColor}" stroke-width="${strokeWidth}"/>
-    <g transform="translate(64 19) rotate(${bearing})">
-      <path d="M0 -7 L5 5 L0 2.5 L-5 5 Z" fill="#FFFFFF"/>
-    </g>
-    <rect x="8" y="37" width="112" height="16" rx="5" fill="#FFFFFF" fill-opacity="0.96" stroke="#CBD5E1" stroke-width="1"/>
-    <text x="64" y="48" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9" font-weight="700" fill="#0F172A">${label}</text>
-  </svg>`;
-
-  return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;
+  return buildAdminBikeWithLabelDataUrl({
+    plateNumber: bike.plateNumber,
+    speed: bike.speed,
+    status: bike.status,
+    isMockLocation: bike.isMockLocation,
+    bearing: bike.bearing,
+    isSelected,
+  });
 }
 
 export function computeGoogleSpiderfiedLatLng(
@@ -455,9 +445,17 @@ export function GodsEyeFleetMap({
         ? '#FF5722'
         : '#475569';
 
+      const bikeSvg = buildTopDownBikeSvg({
+        bodyColor: '#18181B',
+        accentColor: bgColor,
+        bearing: bike.bearing || 0,
+        size: 32,
+        haloColor: bgColor,
+      });
+
       el.innerHTML = `
-        <div style="width:30px;height:30px;border-radius:10px;background:${bgColor};color:#FFFFFF;border:2px solid #FFFFFF;box-shadow:0 3px 10px rgba(0,0,0,0.28);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:800;">
-          <span style="display:inline-block;transform:rotate(${bike.bearing || 0}deg);">▲</span>
+        <div style="display:flex;align-items:center;justify-content:center;filter:drop-shadow(0 3px 6px rgba(0,0,0,0.28));">
+          ${bikeSvg}
         </div>
         <div style="margin-top:2px;padding:1px 6px;border-radius:4px;background:rgba(255,255,255,0.96);border:1px solid #E2E8F0;font-size:9px;font-family:monospace;font-weight:700;color:#0F172A;white-space:nowrap;">
           ${bike.plateNumber} (${bike.speed}km/h)

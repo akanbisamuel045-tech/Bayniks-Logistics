@@ -19,6 +19,7 @@ import {
   emitOrderStatusToCustomer,
   emitOrderStatusToRider,
   emitToAdminFleet,
+  emitScheduledOrdersUpdated,
 } from '../socket/socket.gateway';
 import { SOCKET_EVENTS } from '@logistics/shared-types';
 import { walletService } from './wallet.service';
@@ -296,12 +297,20 @@ export class DispatchService {
           );
         }
 
-        // Atomically update RiderProfile to busy
+        const isScheduledOrder = Boolean(updatedOrder.scheduledFor);
+
+        // Allow approved riders to claim scheduled jobs from 'offline' OR 'available' status
         const updatedProfile = await RiderProfile.findOneAndUpdate(
-          {
-            userId: new mongoose.Types.ObjectId(riderUserId),
-            status: 'available',
-          },
+          isScheduledOrder
+            ? {
+                userId: new mongoose.Types.ObjectId(riderUserId),
+                kycStatus: 'approved',
+                status: { $in: ['available', 'offline'] },
+              }
+            : {
+                userId: new mongoose.Types.ObjectId(riderUserId),
+                status: 'available',
+              },
           {
             $set: { status: 'busy' },
           },
@@ -310,7 +319,9 @@ export class DispatchService {
 
         if (!updatedProfile) {
           throw new DispatchError(
-            'Rider is not available to accept jobs',
+            isScheduledOrder
+              ? 'Complete rider approval before accepting scheduled deliveries'
+              : 'Rider must be Online to accept instant dispatch jobs',
             409,
             'RIDER_NOT_AVAILABLE'
           );
@@ -318,6 +329,16 @@ export class DispatchService {
       });
     } finally {
       await session.endSession();
+    }
+
+    if (updatedOrder && (updatedOrder as IOrder).scheduledFor) {
+      const schedDoc: IOrder = updatedOrder;
+      emitScheduledOrdersUpdated({
+        orderId,
+        trackingCode: schedDoc.trackingCode,
+        action: 'claimed',
+        scheduledFor: schedDoc.scheduledFor ? new Date(schedDoc.scheduledFor).toISOString() : null,
+      });
     }
 
     // Clear active BullMQ timeout job

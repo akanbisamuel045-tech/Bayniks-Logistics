@@ -15,7 +15,7 @@ import {
 } from '../services/wallet.service';
 import { dispatchService } from '../services/dispatch.service';
 import { payoutService } from '../services/payout.service';
-import { emitOrderStatusToCustomer } from '../socket/socket.gateway';
+import { emitOrderStatusToCustomer, emitScheduledOrdersUpdated } from '../socket/socket.gateway';
 
 export const walletRouter = Router();
 export const webhookRouter = Router();
@@ -184,8 +184,22 @@ walletRouter.post(
         orderId: parsed.data.orderId,
       });
 
-      // Automatically trigger nearest-rider geospatial dispatch worker
-      dispatchService.dispatchOrderToNearestRiders(parsed.data.orderId).catch(() => {});
+      const isFutureSchedule =
+        Boolean(result.order.scheduledFor) &&
+        new Date(result.order.scheduledFor as any).getTime() - Date.now() > 15 * 60 * 1000;
+      if (isFutureSchedule) {
+        emitScheduledOrdersUpdated({
+          orderId: result.order._id.toString(),
+          trackingCode: result.order.trackingCode,
+          action: 'created',
+          scheduledFor: result.order.scheduledFor
+            ? new Date(result.order.scheduledFor as any).toISOString()
+            : null,
+        });
+      } else {
+        // Automatically trigger nearest-rider geospatial dispatch worker
+        dispatchService.dispatchOrderToNearestRiders(parsed.data.orderId).catch(() => {});
+      }
 
       res.status(200).json({
         message: 'Escrow locked successfully',
@@ -260,7 +274,21 @@ webhookRouter.post(
             orderId: metadata.orderId as string,
             paymentMethod: 'card_bank',
           });
-          dispatchService.dispatchOrderToNearestRiders(metadata.orderId as string).catch(() => {});
+          const isFutureSchedule =
+            Boolean(escrowResult.order.scheduledFor) &&
+            new Date(escrowResult.order.scheduledFor as any).getTime() - Date.now() > 15 * 60 * 1000;
+          if (isFutureSchedule) {
+            emitScheduledOrdersUpdated({
+              orderId: escrowResult.order._id.toString(),
+              trackingCode: escrowResult.order.trackingCode,
+              action: 'created',
+              scheduledFor: escrowResult.order.scheduledFor
+                ? new Date(escrowResult.order.scheduledFor as any).toISOString()
+                : null,
+            });
+          } else {
+            dispatchService.dispatchOrderToNearestRiders(metadata.orderId as string).catch(() => {});
+          }
           try {
             emitOrderStatusToCustomer(metadata.userId as string, {
               orderId: escrowResult.order._id.toString(),

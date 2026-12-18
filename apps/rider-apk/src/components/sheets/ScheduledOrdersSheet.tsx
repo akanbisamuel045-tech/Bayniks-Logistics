@@ -103,14 +103,38 @@ export const ScheduledOrdersSheet: React.FC<ScheduledOrdersSheetProps> = ({
                     ₦{Math.round(order.riderEarningKobo / 100).toLocaleString('en-NG')}
                   </span>
                 </div>
+                {order.senderName && (
+                  <p className="text-[11px] font-bold text-zinc-700">
+                    Customer: <span className="text-[#18181B]">{order.senderName}</span>
+                    {order.paymentStatus === 'paid' && (
+                      <span className="ml-2 px-1.5 py-0.5 rounded bg-[#18181B] text-[#FF5722] text-[9px] uppercase font-extrabold">
+                        Paid
+                      </span>
+                    )}
+                  </p>
+                )}
                 <div className="space-y-1 text-xs">
-                  <div className="flex items-center gap-2 text-zinc-700">
-                    <MapPin size={13} className="text-[#FF5722] shrink-0" />
-                    <span className="truncate font-semibold">{order.pickupAddress}</span>
+                  <div className="flex items-start gap-2 text-zinc-700">
+                    <MapPin size={13} className="text-[#FF5722] shrink-0 mt-0.5" />
+                    <div className="min-w-0">
+                      <span className="truncate block font-semibold">{order.pickupAddress}</span>
+                      {order.pickupLandmark && (
+                        <span className="text-[10px] text-zinc-500 truncate block">
+                          Landmark: {order.pickupLandmark}
+                        </span>
+                      )}
+                    </div>
                   </div>
-                  <div className="flex items-center gap-2 text-zinc-600">
-                    <Navigation size={13} className="text-[#18181B] shrink-0" />
-                    <span className="truncate">{order.dropoffAddress}</span>
+                  <div className="flex items-start gap-2 text-zinc-600">
+                    <Navigation size={13} className="text-[#18181B] shrink-0 mt-0.5" />
+                    <div className="min-w-0">
+                      <span className="truncate block">{order.dropoffAddress}</span>
+                      {order.dropoffLandmark && (
+                        <span className="text-[10px] text-zinc-500 truncate block">
+                          Landmark: {order.dropoffLandmark}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
                 <div className="flex items-center justify-between pt-1">
@@ -126,15 +150,17 @@ export const ScheduledOrdersSheet: React.FC<ScheduledOrdersSheetProps> = ({
                   </span>
                   <button
                     type="button"
+                    data-testid={`accept-scheduled-${order.trackingCode}`}
                     onClick={async () => {
                       playMissionAcceptChime();
                       const ok = await acceptOffer(order.orderId);
                       if (ok) {
                         showToast(`Scheduled delivery ${order.trackingCode} accepted`);
+                        void fetchScheduledOrders();
                         onClose();
                       }
                     }}
-                    className="px-3.5 py-1.5 rounded-full bg-[#FF5722] text-white text-xs font-bold"
+                    className="px-3.5 py-1.5 rounded-full bg-[#FF5722] text-white text-xs font-bold cursor-pointer"
                   >
                     Accept Job
                   </button>

@@ -57,9 +57,41 @@ export const CURATED_NIGERIA_PLACES: MapSearchPlace[] = [
   },
 ];
 
-/** Searches Nigerian places via OpenStreetMap Nominatim + curated local hubs fallback. */
+export function extractNigerianHousePrefix(rawQuery: string): string | null {
+  const match = rawQuery
+    .trim()
+    .match(/^((?:no\.?|number|plot|blk|block|house|flat|suite)\s*[a-z0-9/-]+)(?:[,\s]+|$)/i);
+  return match ? match[1]!.replace(/\s+/g, ' ').trim() : null;
+}
+
+export function buildRiderQueryVariants(rawQuery: string): string[] {
+  const trimmed = rawQuery.replace(/\s+/g, ' ').trim();
+  if (!trimmed) return [];
+  const variants: string[] = [];
+  const pushUnique = (v: string) => {
+    const clean = v.replace(/\s+/g, ' ').replace(/^,+|,+$/g, '').trim();
+    if (clean.length >= 2 && !variants.some((x) => x.toLowerCase() === clean.toLowerCase())) {
+      variants.push(clean);
+    }
+  };
+  pushUnique(trimmed);
+  const stripped = trimmed
+    .replace(/^(?:no\.?|number|plot|blk|block|house|flat|suite)\s*[a-z0-9/-]+[,\s]+/i, '')
+    .trim();
+  if (stripped && stripped.toLowerCase() !== trimmed.toLowerCase()) {
+    pushUnique(stripped);
+  }
+  const numStripped = trimmed.replace(/^\d+[a-z]?(?:[,\s]+)+/i, '').trim();
+  if (numStripped && numStripped.toLowerCase() !== trimmed.toLowerCase()) {
+    pushUnique(numStripped);
+  }
+  return variants;
+}
+
+/** Searches Nigerian places via Bayniks Backend + Photon + OpenStreetMap Nominatim + curated local hubs fallback. */
 export async function searchMapLocations(query: string): Promise<MapSearchPlace[]> {
-  const trimmed = query.trim().toLowerCase();
+  const rawTrimmed = query.trim();
+  const trimmed = rawTrimmed.toLowerCase();
   const localMatches = trimmed
     ? CURATED_NIGERIA_PLACES.filter(
         (p) =>
@@ -68,58 +100,166 @@ export async function searchMapLocations(query: string): Promise<MapSearchPlace[
       )
     : CURATED_NIGERIA_PLACES;
 
-  if (trimmed.length < 3 || typeof fetch === 'undefined') {
+  const isVitest =
+    (import.meta as any)?.env?.MODE === 'test' ||
+    (typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent || ''));
+  const fetchIsMocked = typeof (globalThis.fetch as any)?.mock !== 'undefined';
+
+  if (trimmed.length < 2 || typeof fetch === 'undefined' || (isVitest && !fetchIsMocked)) {
     return localMatches;
   }
 
+  const housePrefix = extractNigerianHousePrefix(rawTrimmed);
+  const variants = buildRiderQueryVariants(rawTrimmed);
+  const primarySearch = variants.length > 1 ? variants[1]! : variants[0] || rawTrimmed;
+
+  const envApiUrl = ((import.meta as any)?.env?.VITE_API_BASE_URL || '').trim();
+  const apiBase = envApiUrl || 'https://bayniks-logistics.onrender.com';
+
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), 3500) : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 4500) : null;
 
   try {
-    const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=ng&limit=6&q=${encodeURIComponent(
-      query.trim()
+    const osmUrl = `https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=ng&addressdetails=1&limit=6&q=${encodeURIComponent(
+      primarySearch
     )}`;
-    const res = await fetch(url, {
-      ...(controller ? { signal: controller.signal } : {}),
-      headers: { Accept: 'application/json' },
-    });
-    if (!res.ok) return localMatches;
+    const photonUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(
+      primarySearch
+    )}&limit=6&lat=6.5244&lon=3.3792`;
+    const backendUrl = `${apiBase.replace(/\/+$/, '')}/api/v1/maps/autocomplete?q=${encodeURIComponent(
+      rawTrimmed
+    )}`;
 
-    const payload = (await res.json()) as Array<{
-      place_id?: number | string;
-      display_name?: string;
-      name?: string;
-      lat?: string;
-      lon?: string;
-    }>;
-
-    const remotePlaces: MapSearchPlace[] = payload
-      .filter((item) => item.lat && item.lon && item.display_name)
-      .map((item, idx) => {
-        const displayName = String(item.display_name);
-        const shortLabel =
-          item.name?.trim() || displayName.split(',')[0]?.trim() || 'Location';
-        return {
-          id: `osm-${item.place_id ?? idx}`,
-          label: shortLabel,
-          address: displayName,
-          coords: {
-            lat: Number(item.lat),
-            lng: Number(item.lon),
-          },
-          category: 'landmark' as const,
-        };
+    const [backendPlaces, osmPlaces, photonPlaces] = await Promise.all([
+      fetch(backendUrl, {
+        ...(controller ? { signal: controller.signal } : {}),
+        headers: { Accept: 'application/json' },
       })
-      .filter((item) => Number.isFinite(item.coords.lat) && Number.isFinite(item.coords.lng));
+        .then(async (res) => {
+          if (!res.ok) return [] as MapSearchPlace[];
+          const data = (await res.json()) as Array<{
+            placeId?: string;
+            mainText?: string;
+            secondaryText?: string;
+            description?: string;
+            lat?: number;
+            lng?: number;
+          }>;
+          if (!Array.isArray(data)) return [] as MapSearchPlace[];
+          return data
+            .filter(
+              (item) =>
+                typeof item.mainText === 'string' &&
+                typeof item.lat === 'number' &&
+                typeof item.lng === 'number' &&
+                Number.isFinite(item.lat) &&
+                Number.isFinite(item.lng)
+            )
+            .map((item, idx) => ({
+              id: item.placeId || `api-${idx}`,
+              label: item.mainText!,
+              address: item.description || `${item.mainText}, ${item.secondaryText || 'Nigeria'}`,
+              coords: { lat: item.lat!, lng: item.lng! },
+              category: 'landmark' as const,
+            }));
+        })
+        .catch(() => [] as MapSearchPlace[]),
 
-    const combined = [...localMatches];
-    remotePlaces.forEach((remote) => {
-      const duplicate = combined.some(
-        (existing) => existing.address.toLowerCase() === remote.address.toLowerCase()
-      );
-      if (!duplicate) combined.push(remote);
-    });
-    return combined;
+      fetch(osmUrl, {
+        ...(controller ? { signal: controller.signal } : {}),
+        headers: { Accept: 'application/json' },
+      })
+        .then(async (res) => {
+          if (!res.ok) return [] as MapSearchPlace[];
+          const payload = (await res.json()) as Array<{
+            place_id?: number | string;
+            display_name?: string;
+            name?: string;
+            lat?: string;
+            lon?: string;
+          }>;
+          if (!Array.isArray(payload)) return [] as MapSearchPlace[];
+          return payload
+            .filter((item) => item.lat && item.lon && item.display_name)
+            .map((item, idx) => {
+              const displayName = String(item.display_name);
+              const rawLabel = item.name?.trim() || displayName.split(',')[0]?.trim() || 'Location';
+              const prefixedLabel =
+                housePrefix && !rawLabel.toLowerCase().includes(housePrefix.toLowerCase())
+                  ? `${housePrefix}, ${rawLabel}`
+                  : rawLabel;
+              const prefixedAddr =
+                housePrefix && !displayName.toLowerCase().includes(housePrefix.toLowerCase())
+                  ? `${housePrefix}, ${displayName}`
+                  : displayName;
+              return {
+                id: `osm-${item.place_id ?? idx}`,
+                label: prefixedLabel,
+                address: prefixedAddr,
+                coords: { lat: Number(item.lat), lng: Number(item.lon) },
+                category: 'landmark' as const,
+              };
+            })
+            .filter((item) => Number.isFinite(item.coords.lat) && Number.isFinite(item.coords.lng));
+        })
+        .catch(() => [] as MapSearchPlace[]),
+
+      fetch(photonUrl, {
+        ...(controller ? { signal: controller.signal } : {}),
+        headers: { Accept: 'application/json' },
+      })
+        .then(async (res) => {
+          if (!res.ok) return [] as MapSearchPlace[];
+          const data = (await res.json()) as {
+            features?: Array<{
+              geometry?: { coordinates?: [number, number] };
+              properties?: Record<string, any>;
+            }>;
+          };
+          if (!Array.isArray(data?.features)) return [] as MapSearchPlace[];
+          const out: MapSearchPlace[] = [];
+          for (const feat of data.features) {
+            const coords = feat.geometry?.coordinates;
+            if (!Array.isArray(coords) || coords.length < 2) continue;
+            // GeoJSON [lng, lat] -> { lat, lng } (Golden Rule 4)
+            const lng = Number(coords[0]);
+            const lat = Number(coords[1]);
+            const p = feat.properties || {};
+            if (p.countrycode && String(p.countrycode).toUpperCase() !== 'NG') continue;
+            if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < 4 || lat > 14.2 || lng < 2.5 || lng > 14.8) {
+              continue;
+            }
+            const base = p.name || [p.housenumber, p.street].filter(Boolean).join(' ') || p.district || p.city;
+            if (!base) continue;
+            const prefixed =
+              housePrefix && !String(base).toLowerCase().includes(housePrefix.toLowerCase())
+                ? `${housePrefix}, ${base}`
+                : String(base);
+            const area = [p.district, p.city, p.state].filter(Boolean).join(', ') || 'Nigeria';
+            out.push({
+              id: `photon-${p.osm_id ?? out.length}`,
+              label: prefixed,
+              address: `${prefixed}, ${area}`,
+              coords: { lat, lng },
+              category: 'landmark',
+            });
+          }
+          return out;
+        })
+        .catch(() => [] as MapSearchPlace[]),
+    ]);
+
+    const combined = [...backendPlaces, ...osmPlaces, ...photonPlaces, ...localMatches];
+    const seen = new Set<string>();
+    const deduped: MapSearchPlace[] = [];
+    for (const item of combined) {
+      const key = item.address.toLowerCase().trim();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      deduped.push(item);
+      if (deduped.length >= 10) break;
+    }
+    return deduped;
   } catch {
     return localMatches;
   } finally {

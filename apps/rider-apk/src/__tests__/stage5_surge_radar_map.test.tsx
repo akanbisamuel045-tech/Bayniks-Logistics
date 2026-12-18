@@ -76,8 +76,9 @@ describe('Stage 5: Nearby Surge Radar & Edge-to-Edge Full-View Lagos Map', () =>
       expect(screen.getByTestId('full-map-recenter-btn')).toBeDefined();
       expect(screen.getByTestId('full-map-style-toggle')).toBeDefined();
 
-      // Switch between Live Map and Satellite
-      expect(screen.getByTestId('full-map-live-canvas').getAttribute('data-map-style')).toBe('street');
+      // Switch between Standard (Classic OSM) and Satellite via unified Map Style switcher
+      expect(screen.getByTestId('full-map-live-canvas').getAttribute('data-map-style')).toBe('osm');
+      fireEvent.click(screen.getByTestId('full-map-style-toggle'));
       fireEvent.click(screen.getByTestId('full-map-style-satellite'));
       expect(screen.getByTestId('full-map-live-canvas').getAttribute('data-map-style')).toBe('satellite');
 

@@ -1,9 +1,10 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import mongoose from 'mongoose';
-import { FareEstimateRequestSchema } from '@logistics/shared-types';
+import { FareEstimateRequestSchema, toGeoJsonPoint, fromGeoJsonPoint } from '@logistics/shared-types';
 import { getMapsProvider } from '../providers/maps.provider';
 import { getPricingService } from '../services/pricing.service';
-import { AdminConfig, DEFAULT_PRICING_CONFIG, DEFAULT_SERVICE_AREAS } from '../models';
+import { AdminConfig, DEFAULT_PRICING_CONFIG, DEFAULT_SERVICE_AREAS, RiderProfile } from '../models';
+import { getRedisClient } from '../config/redis';
 
 export const mapsRouter = Router();
 export const pricingRouter = Router();
@@ -27,6 +28,131 @@ mapsRouter.get(
       const mapsProvider = getMapsProvider();
       const predictions = await mapsProvider.autocomplete(q);
       res.status(200).json(predictions);
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+/**
+ * GET /api/v1/maps/geocode?q=...
+ * Resolves a Nigerian street address string into coordinate predictions.
+ */
+mapsRouter.get(
+  '/geocode',
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const q = typeof req.query.q === 'string' ? req.query.q : '';
+      if (!q.trim()) {
+        res.status(200).json({ results: [] });
+        return;
+      }
+      const mapsProvider = getMapsProvider();
+      const results = await mapsProvider.autocomplete(q);
+      res.status(200).json({ results });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+/**
+ * GET /api/v1/maps/nearby-bikes?lat=...&lng=...&radiusKm=5
+ * Public anonymized available bikes within radiusKm for the customer home map.
+ */
+mapsRouter.get(
+  '/nearby-bikes',
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const lat = Number(req.query.lat ?? 6.5933);
+      const lng = Number(req.query.lng ?? 3.3421);
+      const radiusKm = Math.min(15, Math.max(1, Number(req.query.radiusKm ?? 5)));
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+        res.status(200).json({ bikes: [] });
+        return;
+      }
+
+      const bikes: Array<{
+        id: string;
+        lat: number;
+        lng: number;
+        bearing?: number;
+        distanceKm?: number;
+        vehicleType?: 'bike' | 'van' | 'truck';
+      }> = [];
+
+      try {
+        const redis = getRedisClient();
+        if (typeof (redis as any).geosearch === 'function') {
+          const geoResults = (await (redis as any).geosearch(
+            'riders:available:locations',
+            'FROMLONLAT',
+            lng,
+            lat,
+            'BYRADIUS',
+            radiusKm,
+            'km',
+            'ASC',
+            'COUNT',
+            15,
+            'WITHCOORD',
+            'WITHDIST'
+          )) as Array<[string, string, [string, string]]>;
+
+          if (Array.isArray(geoResults)) {
+            for (const entry of geoResults) {
+              const memberId = String(entry[0] || '');
+              const distKm = Number(entry[1]);
+              const coords = entry[2];
+              const lngNum = Number(coords?.[0]);
+              const latNum = Number(coords?.[1]);
+              if (memberId && Number.isFinite(latNum) && Number.isFinite(lngNum)) {
+                bikes.push({
+                  id: memberId,
+                  lat: latNum,
+                  lng: lngNum,
+                  bearing: 0,
+                  ...(Number.isFinite(distKm) ? { distanceKm: Number(distKm.toFixed(2)) } : {}),
+                  vehicleType: 'bike',
+                });
+              }
+            }
+          }
+        }
+      } catch {
+        // Fallback to Mongo geospatial query below
+      }
+
+      if (bikes.length === 0 && mongoose.connection.readyState === 1) {
+        const dbRiders = await RiderProfile.find({
+          status: 'available',
+          kycStatus: 'approved',
+          lastLocation: {
+            $nearSphere: {
+              $geometry: toGeoJsonPoint({ lat, lng }),
+              $maxDistance: radiusKm * 1000,
+            },
+          },
+        })
+          .limit(15)
+          .select('userId lastLocation vehicleType')
+          .lean();
+
+        for (const r of dbRiders) {
+          if (r.lastLocation) {
+            const coords = fromGeoJsonPoint(r.lastLocation as any);
+            bikes.push({
+              id: r.userId?.toString() || String(r._id),
+              lat: coords.lat,
+              lng: coords.lng,
+              bearing: 0,
+              vehicleType: (r.vehicleType as any) || 'bike',
+            });
+          }
+        }
+      }
+
+      res.status(200).json({ bikes });
     } catch (error) {
       next(error);
     }

@@ -375,6 +375,7 @@ export function App() {
         if (st.isLoggedIn && !st.simulationMode) {
           void st.fetchRiderProfile();
           void st.fetchShiftSummary();
+          void st.fetchScheduledOrders();
         }
       },
     });
@@ -554,9 +555,14 @@ export function App() {
         });
         void st.fetchRiderProfile();
         void st.fetchShiftSummary();
+        void st.fetchScheduledOrders();
       } else {
         void st.fetchRiderProfile();
       }
+    });
+
+    socket.on('scheduled_orders:updated', () => {
+      void useRiderStore.getState().fetchScheduledOrders();
     });
 
     const handleOnline = () => {
@@ -573,6 +579,7 @@ export function App() {
         if (st.isLoggedIn && !st.simulationMode) {
           void st.fetchRiderProfile();
           void st.fetchShiftSummary();
+          void st.fetchScheduledOrders();
         }
       }
     };

@@ -635,6 +635,23 @@ export function emitRiderDebtLockUpdate(riderUserId: string, payload: unknown): 
 }
 
 /**
+ * Broadcasts scheduled delivery pool updates to all connected Rider App instances.
+ */
+export function emitScheduledOrdersUpdated(payload: {
+  orderId: string;
+  trackingCode: string;
+  action: 'created' | 'claimed' | 'cancelled';
+  scheduledFor?: string | null;
+}): void {
+  try {
+    const io = getIO();
+    io.emit('scheduled_orders:updated', payload);
+  } catch {
+    // Non-fatal if gateway not active
+  }
+}
+
+/**
  * Broadcasts in-app chat message to order, tracking, customer, and assigned rider rooms.
  */
 export function emitChatMessageToOrder(

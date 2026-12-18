@@ -34,6 +34,7 @@ import { NavigationOverlayModal } from './NavigationOverlayModal';
 import { PinVerificationModal } from './PinVerificationModal';
 import { RiderChatSheet } from './RiderChatSheet';
 import { BayniksLiveMap } from './map/BayniksLiveMap';
+import { RiderMapStyleSwitcher } from './map/RiderMapStyleSwitcher';
 import { initiateNativePhoneCall, shareLiveTripDetails } from '../services/nativeDevice.service';
 import {
   CURATED_NIGERIA_PLACES,
@@ -101,6 +102,9 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
     sendChatMessage,
     riderUser,
     isLoggedIn,
+    mapStyleMode,
+    setMapStyleMode,
+    scheduledOrders,
   } = useRiderStore();
 
   const isOnline = riderStatus === 'available' || riderStatus === 'busy';
@@ -128,12 +132,12 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
   const [cancelReason, setCancelReason] = useState('Vehicle mechanical issue');
   const [cancelError, setCancelError] = useState<string | null>(null);
   const [isCancelling, setIsCancelling] = useState(false);
-  const [mapStyleMode, setMapStyleMode] = useState<'street' | 'satellite'>('street');
 
   // Hydrate live Courier Score, Rating, Confirm Rate, and Today's Earnings on Cockpit mount
   useEffect(() => {
     if (isLoggedIn && !simulationMode) {
       void useRiderStore.getState().fetchShiftSummary();
+      void useRiderStore.getState().fetchScheduledOrders();
     }
   }, [isLoggedIn, simulationMode]);
 
@@ -631,18 +635,14 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
         {!incomingOffer && (
           <>
             <div className="absolute bottom-3 left-4 z-20 flex flex-col items-start gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  playKeypadChime();
-                  setMapStyleMode((prev) => (prev === 'street' ? 'satellite' : 'street'));
-                }}
-                data-testid="cockpit-map-style-toggle"
-                className="px-2.5 py-1.5 rounded-full bg-[#18181B]/95 text-white shadow-md border border-zinc-800 flex items-center gap-1.5 text-[10.5px] font-bold cursor-pointer"
-              >
-                <span className="w-1.5 h-1.5 rounded-full bg-[#FF5722]" />
-                <span>{mapStyleMode === 'satellite' ? 'Satellite' : 'Live Map'}</span>
-              </button>
+              <RiderMapStyleSwitcher
+                value={mapStyleMode}
+                onChange={setMapStyleMode}
+                buttonTestId="cockpit-map-style-toggle"
+                menuTestId="map-style-menu"
+                itemTestIdPrefix="cockpit-map-style"
+                popoverPlacement="up-left"
+              />
               <button
                 type="button"
                 onClick={onOpenFullMap}
@@ -1060,12 +1060,33 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
                     <span className="text-xs font-bold text-[#18181B] block truncate leading-tight">
                       New Scheduled Deliveries requests
                     </span>
-                    <span className="text-[11px] text-zinc-500 block truncate mt-0.5">
-                      There are 0 open requests
+                    <span
+                      className={`text-[11px] block truncate mt-0.5 ${
+                        scheduledOrders.length > 0
+                          ? 'text-[#FF5722] font-bold'
+                          : 'text-zinc-500'
+                      }`}
+                      data-testid="scheduled-orders-summary-label"
+                    >
+                      {scheduledOrders.length === 0
+                        ? 'There are 0 open requests'
+                        : `${scheduledOrders.length} open ${
+                            scheduledOrders.length === 1 ? 'request' : 'requests'
+                          } available`}
                     </span>
                   </div>
                 </div>
-                <ChevronRight size={16} className="text-zinc-400 shrink-0 ml-2" />
+                <div className="flex items-center gap-1.5 shrink-0 ml-2">
+                  {scheduledOrders.length > 0 && (
+                    <span
+                      data-testid="scheduled-orders-count-badge"
+                      className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#FF5722] text-white text-[10px] font-black flex items-center justify-center"
+                    >
+                      {scheduledOrders.length}
+                    </span>
+                  )}
+                  <ChevronRight size={16} className="text-zinc-400" />
+                </div>
               </div>
             </div>
           )}

@@ -97,14 +97,14 @@ describe('Customer Web Mobile Redesign Suite (7 Reference Screens)', () => {
         container.querySelector('[data-map-style]')?.getAttribute('data-map-style')
       ).toBe('dark');
 
-      // Expand sheet to reveal Dispatch + Schedule + Bayniks Send
+      // Expand sheet to reveal Dispatch + Schedule (Bayniks Send removed)
       fireEvent.click(screen.getByText('Where to?'));
 
       expect(screen.getByText('Send a parcel reliably.')).toBeDefined();
       expect(screen.getByText('Verify your identity')).toBeDefined();
       expect(screen.getByText('This helps keep deliveries safe')).toBeDefined();
       expect(screen.getByText('Dispatch')).toBeDefined();
-      expect(screen.getByText('Bayniks Send')).toBeDefined();
+      expect(screen.queryByText('Bayniks Send')).toBeNull();
       expect(screen.queryByText(/^Rides$/i)).toBeNull();
       expect(screen.queryByText('Bolt Send')).toBeNull();
 
@@ -115,9 +115,9 @@ describe('Customer Web Mobile Redesign Suite (7 Reference Screens)', () => {
       fireEvent.click(screen.getByRole('button', { name: /dismiss identity verification card/i }));
       expect(screen.queryByText('Verify your identity')).toBeNull();
 
-      // Trigger Bayniks Send & search + select destination (persisted to Recent searches)
-      fireEvent.click(screen.getByText('Bayniks Send'));
-      expect(onOpenSend).toHaveBeenCalledTimes(1);
+      // Trigger Dispatch & search + select destination (persisted to Recent searches)
+      fireEvent.click(screen.getByText('Dispatch'));
+      expect(onSelectDestination).toHaveBeenCalledWith({ address: '' });
 
       const whereToInput = screen.getByLabelText('Where to destination search');
       fireEvent.change(whereToInput, { target: { value: 'Shoprite' } });

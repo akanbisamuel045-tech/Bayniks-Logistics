@@ -20,7 +20,11 @@ import { getWalletService } from '../services/wallet.service';
 import { getPaystackProvider } from '../providers/paystack.provider';
 import { createRedisRateLimiter } from '../middleware/rateLimiter.middleware';
 import { getNotificationsForOrder } from '../providers/termii.provider';
-import { emitChatMessageToOrder, emitOrderStatusToCustomer } from '../socket/socket.gateway';
+import {
+  emitChatMessageToOrder,
+  emitOrderStatusToCustomer,
+  emitScheduledOrdersUpdated,
+} from '../socket/socket.gateway';
 import mongoose from 'mongoose';
 
 export const orderRouter = Router();
@@ -152,9 +156,18 @@ orderRouter.post(
 
       await order.save();
 
-      // Automatically trigger nearest-rider dispatch if order is immediate and searching for rider
-      if (order.status === 'searching_rider' && !isFutureSchedule) {
-        dispatchService.dispatchOrderToNearestRiders(order._id.toString()).catch(() => {});
+      // Automatically trigger nearest-rider dispatch if order is immediate, or broadcast to scheduled pool
+      if (order.status === 'searching_rider') {
+        if (isFutureSchedule) {
+          emitScheduledOrdersUpdated({
+            orderId: order._id.toString(),
+            trackingCode: order.trackingCode,
+            action: 'created',
+            scheduledFor: order.scheduledFor ? new Date(order.scheduledFor).toISOString() : null,
+          });
+        } else {
+          dispatchService.dispatchOrderToNearestRiders(order._id.toString()).catch(() => {});
+        }
       }
 
       // Dispatches transactional creation alert to sender and sends Delivery PIN to receiver(s)
@@ -1133,7 +1146,21 @@ orderRouter.post(
         paymentMethod: 'card_bank',
       });
 
-      dispatchService.dispatchOrderToNearestRiders(order._id.toString()).catch(() => {});
+      const isFutureSchedule =
+        Boolean(escrowResult.order.scheduledFor) &&
+        new Date(escrowResult.order.scheduledFor as any).getTime() - Date.now() > 15 * 60 * 1000;
+      if (isFutureSchedule) {
+        emitScheduledOrdersUpdated({
+          orderId: escrowResult.order._id.toString(),
+          trackingCode: escrowResult.order.trackingCode,
+          action: 'created',
+          scheduledFor: escrowResult.order.scheduledFor
+            ? new Date(escrowResult.order.scheduledFor as any).toISOString()
+            : null,
+        });
+      } else {
+        dispatchService.dispatchOrderToNearestRiders(order._id.toString()).catch(() => {});
+      }
       try {
         emitOrderStatusToCustomer(order.senderId.toString(), {
           orderId: escrowResult.order._id.toString(),

@@ -94,6 +94,22 @@ export async function fetchRoadRoute(origin: LatLng, destination: LatLng): Promi
   return fallback;
 }
 
+export type RiderMapStyleId = 'osm' | 'satellite' | 'dark' | 'street';
+
+export const RIDER_MAP_STYLE_STORAGE_KEY = 'bayniks-rider-map-style';
+
+export const RIDER_MAP_STYLE_OPTIONS: Array<{
+  id: RiderMapStyleId;
+  label: string;
+  subtitle: string;
+  swatchBg: string;
+}> = [
+  { id: 'osm', label: 'Standard', subtitle: 'Classic OSM', swatchBg: 'bg-[#F5F2EB]' },
+  { id: 'satellite', label: 'Satellite', subtitle: 'Aerial imagery', swatchBg: 'bg-[#1E2923]' },
+  { id: 'dark', label: 'Dark', subtitle: 'Night navigation', swatchBg: 'bg-[#18181B]' },
+  { id: 'street', label: 'Street', subtitle: 'Clean light roads', swatchBg: 'bg-[#F2F3F5]' },
+];
+
 /** Light monochrome Google Maps style calibrated beneath Black & Atomic Orange overlays. */
 export const BAYNIKS_GOOGLE_LIGHT_STYLE: Array<Record<string, unknown>> = [
   { elementType: 'geometry', stylers: [{ color: '#f4f4f5' }] },
@@ -106,7 +122,64 @@ export const BAYNIKS_GOOGLE_LIGHT_STYLE: Array<Record<string, unknown>> = [
   { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#d4d4d8' }] },
 ];
 
+/** Night navigation Google Maps style. */
+export const BAYNIKS_GOOGLE_DARK_STYLE: Array<Record<string, unknown>> = [
+  { elementType: 'geometry', stylers: [{ color: '#18181b' }] },
+  { elementType: 'labels.text.fill', stylers: [{ color: '#a1a1aa' }] },
+  { elementType: 'labels.text.stroke', stylers: [{ color: '#18181b' }] },
+  { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#27272a' }] },
+  { featureType: 'road.highway', elementType: 'geometry', stylers: [{ color: '#3f3f46' }] },
+  { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#09090b' }] },
+];
+
 export const OPENFREEMAP_POSITRON_STYLE_URL = 'https://tiles.openfreemap.org/styles/positron';
+
+/** Classic Standard OpenStreetMap raster style for MapLibre. */
+export const OSM_STANDARD_STYLE: StyleSpecification = {
+  version: 8,
+  sources: {
+    'osm-standard-tiles': {
+      type: 'raster',
+      tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
+      tileSize: 256,
+      attribution: '© OpenStreetMap contributors',
+    },
+  },
+  layers: [
+    {
+      id: 'osm-standard-layer',
+      type: 'raster',
+      source: 'osm-standard-tiles',
+      minzoom: 0,
+      maxzoom: 19,
+    },
+  ],
+};
+
+/** Dark navigation raster tiles via Carto Dark Matter for MapLibre. */
+export const DARK_RASTER_STYLE: StyleSpecification = {
+  version: 8,
+  sources: {
+    'carto-dark-tiles': {
+      type: 'raster',
+      tiles: [
+        'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
+        'https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
+      ],
+      tileSize: 256,
+      attribution: '© CARTO © OpenStreetMap',
+    },
+  },
+  layers: [
+    {
+      id: 'carto-dark-layer',
+      type: 'raster',
+      source: 'carto-dark-tiles',
+      minzoom: 0,
+      maxzoom: 19,
+    },
+  ],
+};
 
 /** Satellite imagery style using Esri World Imagery raster tiles for MapLibre. */
 export const ESRI_SATELLITE_STYLE: StyleSpecification = {

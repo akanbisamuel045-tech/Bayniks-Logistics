@@ -155,9 +155,11 @@ describe('Dual Real Map Integration (#1 Google Maps + #2 MapLibre GL JS)', () =>
 
     render(<FullMapScreen isOpen={true} onClose={vi.fn()} />);
     expect(screen.getByTestId('full-map-live-canvas')).toBeDefined();
-    expect(screen.getByTestId('full-map-live-canvas').getAttribute('data-map-style')).toBe('street');
+    expect(screen.getByTestId('full-map-live-canvas').getAttribute('data-map-style')).toBe('osm');
+    fireEvent.click(screen.getByTestId('full-map-style-toggle'));
     fireEvent.click(screen.getByTestId('full-map-style-satellite'));
     expect(screen.getByTestId('full-map-live-canvas').getAttribute('data-map-style')).toBe('satellite');
+    fireEvent.click(screen.getByTestId('full-map-style-toggle'));
     fireEvent.click(screen.getByTestId('full-map-style-street'));
     expect(screen.getByTestId('full-map-live-canvas').getAttribute('data-map-style')).toBe('street');
 

@@ -14,6 +14,7 @@ import {
   lerpBearingShortestArc,
   OrderStatus,
 } from '@logistics/shared-types';
+import { buildTopDownBikeDataUrl, buildTopDownBikeSvg } from '../lib/bikeMarkerIcon';
 
 export interface LiveTelemetryPoint {
   lat: number;
@@ -154,30 +155,26 @@ function createDeliveryPinElement(etaLabel?: string | null): HTMLElement {
   return wrap;
 }
 
-function createBikeIconElement(isAssignedRider: boolean): HTMLElement {
+function createBikeIconElement(isAssignedRider: boolean, bearing = 0): HTMLElement {
   const el = document.createElement('div');
   el.setAttribute('data-testid', isAssignedRider ? 'assigned-rider-marker' : 'nearby-bike-marker');
-  el.style.width = isAssignedRider ? '38px' : '30px';
-  el.style.height = isAssignedRider ? '38px' : '30px';
-  el.style.borderRadius = '9999px';
-  el.style.background = isAssignedRider ? '#FF5722' : '#18181B';
-  el.style.border = isAssignedRider ? '2.5px solid #ffffff' : '2px solid #FF5722';
-  el.style.boxShadow = isAssignedRider
-    ? '0 6px 16px rgba(255,87,34,0.4)'
-    : '0 3px 10px rgba(24,24,27,0.28)';
+  const size = isAssignedRider ? 36 : 30;
+  el.style.width = `${size}px`;
+  el.style.height = `${size}px`;
   el.style.display = 'flex';
   el.style.alignItems = 'center';
   el.style.justifyContent = 'center';
+  el.style.filter = isAssignedRider
+    ? 'drop-shadow(0 4px 10px rgba(255,87,34,0.42))'
+    : 'drop-shadow(0 2px 6px rgba(24,24,27,0.28))';
 
-  const strokeColor = isAssignedRider ? '#ffffff' : '#FF5722';
-  el.innerHTML = `
-    <svg width="${isAssignedRider ? 20 : 16}" height="${isAssignedRider ? 20 : 16}" viewBox="0 0 24 24" fill="none" stroke="${strokeColor}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-      <circle cx="18.5" cy="17.5" r="3.5"/>
-      <circle cx="5.5" cy="17.5" r="3.5"/>
-      <circle cx="15" cy="5" r="1"/>
-      <path d="M12 17.5V14l-3-3 4-3 2 3h2"/>
-    </svg>
-  `;
+  el.innerHTML = buildTopDownBikeSvg({
+    bodyColor: '#18181B',
+    accentColor: '#FF5722',
+    bearing,
+    size,
+    haloColor: isAssignedRider ? '#FF5722' : undefined,
+  });
   return el;
 }
 
@@ -300,12 +297,14 @@ const GoogleTrackingOverlays: React.FC<{
           position: { lat: bike.lat, lng: bike.lng },
           title: 'Nearby Courier',
           icon: {
-            path: google.maps.SymbolPath.CIRCLE,
-            scale: 6,
-            fillColor: '#18181B',
-            fillOpacity: 0.9,
-            strokeColor: '#FF5722',
-            strokeWeight: 2,
+            url: buildTopDownBikeDataUrl({
+              bodyColor: '#18181B',
+              accentColor: '#FF5722',
+              bearing: (bike as any).bearing ?? 0,
+              size: 30,
+            }),
+            scaledSize: new google.maps.Size(30, 30),
+            anchor: new google.maps.Point(15, 15),
           },
         })
       );
@@ -318,12 +317,15 @@ const GoogleTrackingOverlays: React.FC<{
         position: { lat: riderTelemetry.lat, lng: riderTelemetry.lng },
         title: 'Assigned Courier',
         icon: {
-          path: google.maps.SymbolPath.CIRCLE,
-          scale: 9,
-          fillColor: '#18181B',
-          fillOpacity: 1,
-          strokeColor: '#FF5722',
-          strokeWeight: 3,
+          url: buildTopDownBikeDataUrl({
+            bodyColor: '#18181B',
+            accentColor: '#FF5722',
+            bearing: riderTelemetry.bearing ?? 0,
+            size: 38,
+            haloColor: '#FF5722',
+          }),
+          scaledSize: new google.maps.Size(38, 38),
+          anchor: new google.maps.Point(19, 19),
         },
       });
     }
@@ -723,7 +725,7 @@ export function LiveTrackingMap({
     nearbyMarkersRef.current.forEach((m) => m.remove());
     nearbyMarkersRef.current = nearbyBikes.map((bike) =>
       new maplibregl.Marker({
-        element: createBikeIconElement(false),
+        element: createBikeIconElement(false, (bike as any).bearing ?? 0),
         anchor: 'center',
       })
         .setLngLat([bike.lng, bike.lat])
@@ -742,7 +744,7 @@ export function LiveTrackingMap({
 
     if (!riderMarkerRef.current) {
       riderMarkerRef.current = new maplibregl.Marker({
-        element: createBikeIconElement(true),
+        element: createBikeIconElement(true, riderTelemetry.bearing ?? 0),
         anchor: 'center',
       })
         .setLngLat([riderTelemetry.lng, riderTelemetry.lat])

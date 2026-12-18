@@ -249,11 +249,11 @@ describe('Customer Location Accuracy (TA Lagbaja), Recent Searches & Previous-Pa
   it('5. BookingPage top-left Back button restores the previous view and expanded search sheet instead of collapsing to map', () => {
     render(<BookingPage />);
 
-    // Start on mobile home -> expand "Where to?" sheet -> open Bayniks Send -> Booking view
+    // Start on mobile home -> expand "Where to?" sheet -> open Dispatch -> Booking view
     fireEvent.click(screen.getByText('Where to?'));
     expect(screen.getByTestId('mobile-home-expanded-sheet')).toBeDefined();
 
-    fireEvent.click(screen.getByText('Bayniks Send'));
+    fireEvent.click(screen.getByText('Dispatch'));
     const backBtn = screen.getByTestId('booking-back-btn');
     fireEvent.click(backBtn);
 

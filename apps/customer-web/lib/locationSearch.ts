@@ -272,7 +272,8 @@ export const CURATED_NIGERIA_PLACES: CuratedNigeriaPlace[] = [
   },
 ];
 
-let backendAutocompleteUnavailable = false;
+let backendAutocompleteFailedAt = 0;
+const BACKEND_AUTOCOMPLETE_COOLDOWN_MS = 30_000;
 
 interface NominatimAddress {
   road?: string;
@@ -297,6 +298,37 @@ function normalizeSearchText(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
+export function extractHousePrefix(rawQuery: string): string | null {
+  const match = rawQuery
+    .trim()
+    .match(/^((?:no\.?|number|plot|blk|block|house|flat|suite)\s*[a-z0-9/-]+)(?:[,\s]+|$)/i);
+  return match ? match[1]!.replace(/\s+/g, ' ').trim() : null;
+}
+
+export function buildCustomerQueryVariants(rawQuery: string): string[] {
+  const trimmed = rawQuery.replace(/\s+/g, ' ').trim();
+  if (!trimmed) return [];
+  const variants: string[] = [];
+  const pushUnique = (v: string) => {
+    const clean = v.replace(/\s+/g, ' ').replace(/^,+|,+$/g, '').trim();
+    if (clean.length >= 2 && !variants.some((x) => x.toLowerCase() === clean.toLowerCase())) {
+      variants.push(clean);
+    }
+  };
+  pushUnique(trimmed);
+  const stripped = trimmed
+    .replace(/^(?:no\.?|number|plot|blk|block|house|flat|suite)\s*[a-z0-9/-]+[,\s]+/i, '')
+    .trim();
+  if (stripped && stripped.toLowerCase() !== trimmed.toLowerCase()) {
+    pushUnique(stripped);
+  }
+  const numStripped = trimmed.replace(/^\d+[a-z]?(?:[,\s]+)+/i, '').trim();
+  if (numStripped && numStripped.toLowerCase() !== trimmed.toLowerCase()) {
+    pushUnique(numStripped);
+  }
+  return variants;
+}
+
 export function matchCuratedPlaces(query: string): CuratedNigeriaPlace[] {
   const normalized = normalizeSearchText(query);
   if (!normalized) return [];
@@ -308,7 +340,7 @@ export function matchCuratedPlaces(query: string): CuratedNigeriaPlace[] {
   });
 }
 
-function mapNominatimToPrediction(item: NominatimItem): PlacePrediction | null {
+function mapNominatimToPrediction(item: NominatimItem, housePrefix: string | null = null): PlacePrediction | null {
   const lat = Number(item.lat);
   const lng = Number(item.lon);
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
@@ -318,7 +350,11 @@ function mapNominatimToPrediction(item: NominatimItem): PlacePrediction | null {
     .map((p) => p.trim())
     .filter(Boolean);
 
-  const mainText = (item.name && item.name.trim()) || parts[0] || item.display_name;
+  const rawMain = (item.name && item.name.trim()) || parts[0] || item.display_name;
+  const mainText =
+    housePrefix && !rawMain.toLowerCase().includes(housePrefix.toLowerCase())
+      ? `${housePrefix}, ${rawMain}`
+      : rawMain;
   const secondaryParts = parts.filter((part, idx) => idx > 0 && part.toLowerCase() !== 'nigeria');
   const secondaryText =
     secondaryParts.slice(0, 3).join(', ') ||
@@ -331,7 +367,10 @@ function mapNominatimToPrediction(item: NominatimItem): PlacePrediction | null {
     placeId: `osm_${item.place_id}`,
     mainText,
     secondaryText,
-    description: item.display_name,
+    description:
+      housePrefix && !item.display_name.toLowerCase().includes(housePrefix.toLowerCase())
+        ? `${housePrefix}, ${item.display_name}`
+        : item.display_name,
     lat,
     lng,
   };
@@ -350,6 +389,135 @@ function mergePredictions(primary: PlacePrediction[], secondary: PlacePrediction
   }
 
   return merged;
+}
+
+async function searchGoogleClientServices(query: string, housePrefix: string | null): Promise<PlacePrediction[]> {
+  if (typeof window === 'undefined') return [];
+  const g = (window as any).google;
+  if (!g?.maps) return [];
+
+  try {
+    if (g.maps.places?.AutocompleteService) {
+      const service = new g.maps.places.AutocompleteService();
+      const predictions: any[] = await new Promise((resolve) => {
+        service.getPlacePredictions(
+          { input: query, componentRestrictions: { country: 'ng' } },
+          (res: any[], status: string) => {
+            if (status === 'OK' && Array.isArray(res)) resolve(res);
+            else resolve([]);
+          }
+        );
+      });
+      if (predictions.length > 0) {
+        const geocoder = g.maps.Geocoder ? new g.maps.Geocoder() : null;
+        return await Promise.all(
+          predictions.slice(0, 5).map(async (p, idx) => {
+            let lat: number | undefined;
+            let lng: number | undefined;
+            if (idx < 2 && geocoder && p.place_id) {
+              try {
+                const geoRes: any = await geocoder.geocode({ placeId: p.place_id });
+                const loc = geoRes?.results?.[0]?.geometry?.location;
+                if (loc) {
+                  lat = typeof loc.lat === 'function' ? loc.lat() : Number(loc.lat);
+                  lng = typeof loc.lng === 'function' ? loc.lng() : Number(loc.lng);
+                }
+              } catch {
+                // Non-fatal
+              }
+            }
+            return {
+              placeId: p.place_id || `gp_${idx}`,
+              mainText: p.structured_formatting?.main_text || p.description,
+              secondaryText: p.structured_formatting?.secondary_text || 'Nigeria',
+              description: p.description,
+              ...(lat !== undefined && lng !== undefined ? { lat, lng } : {}),
+            };
+          })
+        );
+      }
+    }
+
+    if (g.maps.Geocoder) {
+      const geocoder = new g.maps.Geocoder();
+      const geoRes: any = await geocoder.geocode({
+        address: query,
+        componentRestrictions: { country: 'NG' },
+      });
+      const results = Array.isArray(geoRes?.results) ? geoRes.results : [];
+      return results.slice(0, 4).map((r: any, idx: number) => {
+        const formatted = String(r.formatted_address || query);
+        const main = formatted.split(',')[0]?.trim() || formatted;
+        const loc = r.geometry?.location;
+        const lat = loc ? (typeof loc.lat === 'function' ? loc.lat() : Number(loc.lat)) : undefined;
+        const lng = loc ? (typeof loc.lng === 'function' ? loc.lng() : Number(loc.lng)) : undefined;
+        return {
+          placeId: r.place_id || `gg_${idx}`,
+          mainText:
+            housePrefix && !main.toLowerCase().includes(housePrefix.toLowerCase())
+              ? `${housePrefix}, ${main}`
+              : main,
+          secondaryText: formatted.split(',').slice(1, 3).join(',').trim() || 'Nigeria',
+          description: formatted,
+          ...(lat !== undefined && lng !== undefined ? { lat, lng } : {}),
+        };
+      });
+    }
+  } catch {
+    // Non-fatal Google Maps JS SDK fallback
+  }
+  return [];
+}
+
+async function queryPhotonPredictions(
+  queryVariant: string,
+  housePrefix: string | null,
+  signal: AbortSignal
+): Promise<PlacePrediction[]> {
+  try {
+    const res = await fetch(
+      `https://photon.komoot.io/api/?q=${encodeURIComponent(queryVariant)}&limit=6&lat=6.5244&lon=3.3792`,
+      { signal, headers: { Accept: 'application/json' } }
+    );
+    if (!res.ok) return [];
+    const data = (await res.json()) as {
+      features?: Array<{
+        geometry?: { coordinates?: [number, number] };
+        properties?: Record<string, any>;
+      }>;
+    };
+    if (!Array.isArray(data?.features)) return [];
+    const list: PlacePrediction[] = [];
+    for (const feat of data.features) {
+      const coords = feat.geometry?.coordinates;
+      if (!Array.isArray(coords) || coords.length < 2) continue;
+      // GeoJSON [lng, lat] -> { lat, lng } (Golden Rule 4)
+      const lng = Number(coords[0]);
+      const lat = Number(coords[1]);
+      const p = feat.properties || {};
+      if (p.countrycode && String(p.countrycode).toUpperCase() !== 'NG') continue;
+      if (!isWithinNigeriaBounds({ lat, lng })) continue;
+      const baseName =
+        p.name || [p.housenumber, p.street].filter(Boolean).join(' ') || p.district || p.city;
+      if (!baseName) continue;
+      const mainText =
+        housePrefix && !String(baseName).toLowerCase().includes(housePrefix.toLowerCase())
+          ? `${housePrefix}, ${baseName}`
+          : String(baseName);
+      const secondaryText = [p.district, p.city, p.state].filter(Boolean).join(', ') || 'Nigeria';
+      list.push({
+        placeId: `photon_${p.osm_id ?? list.length}`,
+        mainText,
+        secondaryText,
+        description: `${mainText}, ${secondaryText}`,
+        lat,
+        lng,
+      });
+    }
+    return list;
+  } catch {
+    return [];
+  }
 }
 
 export async function searchCustomerLocations(
@@ -372,10 +540,12 @@ export async function searchCustomerLocations(
   }
 
   const remotePredictions: PlacePrediction[] = [];
+  const housePrefix = extractHousePrefix(trimmed);
+  const queryVariants = buildCustomerQueryVariants(trimmed);
+  const primarySearchQuery = queryVariants.length > 1 ? queryVariants[1]! : queryVariants[0] || trimmed;
 
-  // 1. Live OpenStreetMap Nominatim search scoped to Nigeria (no API key or local backend required)
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 3500);
+  const timeout = setTimeout(() => controller.abort(), 4500);
   const onExternalAbort = () => controller.abort();
   if (externalSignal) {
     if (externalSignal.aborted) controller.abort();
@@ -383,49 +553,76 @@ export async function searchCustomerLocations(
   }
 
   try {
-    const osmUrl = `https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=ng&addressdetails=1&limit=6&q=${encodeURIComponent(trimmed)}`;
-    const osmRes = await fetch(osmUrl, {
-      signal: controller.signal,
-      headers: { Accept: 'application/json' },
-    });
-    if (osmRes.ok) {
-      const osmData: NominatimItem[] = await osmRes.json();
-      if (Array.isArray(osmData)) {
-        for (const item of osmData) {
-          const parsed = mapNominatimToPrediction(item);
-          if (parsed) remotePredictions.push(parsed);
-        }
-      }
+    // 1. Live Nominatim (with normalized street query so "no 8, ajegunle street..." resolves) + Photon + Backend in parallel
+    const backendCanTry = Date.now() - backendAutocompleteFailedAt > BACKEND_AUTOCOMPLETE_COOLDOWN_MS;
+    const osmUrl = `https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=ng&addressdetails=1&limit=6&q=${encodeURIComponent(
+      primarySearchQuery
+    )}`;
+
+    const [googleJsHits, backendHits, osmHits, photonHits] = await Promise.all([
+      searchGoogleClientServices(trimmed, housePrefix),
+      backendCanTry
+        ? fetch(`/api/v1/maps/autocomplete?q=${encodeURIComponent(trimmed)}`, {
+            signal: controller.signal,
+          })
+            .then(async (r) => {
+              if (!r.ok) {
+                backendAutocompleteFailedAt = Date.now();
+                return [] as PlacePrediction[];
+              }
+              const data = await r.json();
+              return Array.isArray(data)
+                ? (data.filter((item) => item && typeof item.mainText === 'string') as PlacePrediction[])
+                : ([] as PlacePrediction[]);
+            })
+            .catch(() => {
+              backendAutocompleteFailedAt = Date.now();
+              return [] as PlacePrediction[];
+            })
+        : Promise.resolve([] as PlacePrediction[]),
+      fetch(osmUrl, {
+        signal: controller.signal,
+        headers: { Accept: 'application/json' },
+      })
+        .then(async (r) => {
+          if (!r.ok) return [] as PlacePrediction[];
+          const osmData: NominatimItem[] = await r.json();
+          return Array.isArray(osmData)
+            ? osmData
+                .map((item) => mapNominatimToPrediction(item, housePrefix))
+                .filter((p): p is PlacePrediction => Boolean(p))
+            : [];
+        })
+        .catch(() => [] as PlacePrediction[]),
+      queryPhotonPredictions(primarySearchQuery, housePrefix, controller.signal),
+    ]);
+
+    remotePredictions.push(...googleJsHits, ...backendHits, ...osmHits, ...photonHits);
+
+    // Fallback to raw / shorter comma variants if nothing resolved yet
+    if (remotePredictions.length === 0 && !controller.signal.aborted && primarySearchQuery !== trimmed) {
+      const [rawOsm, rawPhoton] = await Promise.all([
+        fetch(
+          `https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=ng&addressdetails=1&limit=5&q=${encodeURIComponent(
+            trimmed
+          )}`,
+          { signal: controller.signal, headers: { Accept: 'application/json' } }
+        )
+          .then(async (r) => (r.ok ? ((await r.json()) as NominatimItem[]) : []))
+          .then((items) =>
+            items
+              .map((item) => mapNominatimToPrediction(item, housePrefix))
+              .filter((p): p is PlacePrediction => Boolean(p))
+          )
+          .catch(() => [] as PlacePrediction[]),
+        queryPhotonPredictions(trimmed, housePrefix, controller.signal),
+      ]);
+      remotePredictions.push(...rawOsm, ...rawPhoton);
     }
-  } catch {
-    // Aborted or offline — keep falling through cleanly
   } finally {
     clearTimeout(timeout);
     if (externalSignal) {
       externalSignal.removeEventListener('abort', onExternalAbort);
-    }
-  }
-
-  // 2. Optionally check backend /api/v1/maps/autocomplete when online and backend has not errored
-  if (!externalSignal?.aborted && remotePredictions.length < 2 && !backendAutocompleteUnavailable) {
-    try {
-      const apiRes = await fetch(`/api/v1/maps/autocomplete?q=${encodeURIComponent(trimmed)}`, {
-        signal: externalSignal,
-      });
-      if (apiRes.ok) {
-        const apiData = await apiRes.json();
-        if (Array.isArray(apiData)) {
-          for (const item of apiData) {
-            if (item && typeof item.mainText === 'string') {
-              remotePredictions.push(item as PlacePrediction);
-            }
-          }
-        }
-      } else {
-        backendAutocompleteUnavailable = true;
-      }
-    } catch {
-      backendAutocompleteUnavailable = true;
     }
   }
 

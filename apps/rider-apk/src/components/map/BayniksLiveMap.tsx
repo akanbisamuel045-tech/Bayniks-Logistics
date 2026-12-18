@@ -4,14 +4,18 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import { APIProvider, Map as GoogleMap, useMap } from '@vis.gl/react-google-maps';
 import { useRiderStore } from '../../store/riderStore';
 import {
+  BAYNIKS_GOOGLE_DARK_STYLE,
   BAYNIKS_GOOGLE_LIGHT_STYLE,
   buildFallbackRoutePath,
   buildRadarCircleCoordinates,
+  DARK_RASTER_STYLE,
   ESRI_SATELLITE_STYLE,
   OSM_FALLBACK_STYLE,
+  OSM_STANDARD_STYLE,
   fetchRoadRoute,
   LatLng,
   OPENFREEMAP_POSITRON_STYLE_URL,
+  RiderMapStyleId,
   toLngLatArray,
 } from '../../utils/routeGeometry';
 import {
@@ -40,7 +44,7 @@ export interface BayniksLiveMapProps {
   interactive?: boolean;
   recenterNonce?: number;
   fitRouteBounds?: boolean;
-  mapStyleMode?: 'street' | 'satellite';
+  mapStyleMode?: RiderMapStyleId;
   zoomAction?: { delta: number; nonce: number };
   googleApiKeyOverride?: string;
   className?: string;
@@ -410,7 +414,7 @@ const MapLibreVectorCanvas: React.FC<{
   interactive: boolean;
   recenterNonce: number;
   fitRouteBounds: boolean;
-  mapStyleMode: 'street' | 'satellite';
+  mapStyleMode: RiderMapStyleId;
   zoomAction?: { delta: number; nonce: number };
 }> = ({
   riderLocation,
@@ -444,7 +448,7 @@ const MapLibreVectorCanvas: React.FC<{
   const prevRecenterNonceRef = useRef(recenterNonce);
   const prevFocusKeyRef = useRef('');
   const prevZoomActionNonceRef = useRef(zoomAction?.nonce ?? 0);
-  const prevMapStyleModeRef = useRef<'street' | 'satellite'>(mapStyleMode);
+  const prevMapStyleModeRef = useRef<RiderMapStyleId>(mapStyleMode);
 
   const webGLAvailable = useMemo(() => hasWebGLSupport(), []);
 
@@ -463,9 +467,14 @@ const MapLibreVectorCanvas: React.FC<{
       } catch {
         // Ignore if worker URL configuration is unsupported
       }
+      const mode = prevMapStyleModeRef.current;
       const resolvedStyle =
-        prevMapStyleModeRef.current === 'satellite'
+        mode === 'satellite'
           ? ESRI_SATELLITE_STYLE
+          : mode === 'dark'
+          ? DARK_RASTER_STYLE
+          : mode === 'osm'
+          ? OSM_STANDARD_STYLE
           : await loadSanitizedRiderStyle(OPENFREEMAP_POSITRON_STYLE_URL);
       if (isDisposed || !containerRef.current) return;
 
@@ -797,7 +806,7 @@ const MapLibreVectorCanvas: React.FC<{
     }
   }, [zoomAction]);
 
-  // Switch between Live Map (street vector) and Satellite raster imagery cleanly
+  // Switch between Standard (Classic OSM), Satellite, Dark, and Street cleanly
   useEffect(() => {
     const map = mapRef.current;
     if (!map || mapStyleMode === prevMapStyleModeRef.current) return;
@@ -810,6 +819,10 @@ const MapLibreVectorCanvas: React.FC<{
         const nextStyle =
           mapStyleMode === 'satellite'
             ? ESRI_SATELLITE_STYLE
+            : mapStyleMode === 'dark'
+            ? DARK_RASTER_STYLE
+            : mapStyleMode === 'osm'
+            ? OSM_STANDARD_STYLE
             : await loadSanitizedRiderStyle(OPENFREEMAP_POSITRON_STYLE_URL);
         if (!cancelled) {
           map.setStyle(nextStyle);
@@ -828,14 +841,28 @@ const MapLibreVectorCanvas: React.FC<{
   }, [mapStyleMode]);
 
   if (!webGLAvailable) {
+    const bgFill =
+      mapStyleMode === 'satellite'
+        ? '#1E293B'
+        : mapStyleMode === 'dark'
+        ? '#18181B'
+        : mapStyleMode === 'osm'
+        ? '#F5F2EB'
+        : '#F2F3F5';
+    const roadFill =
+      mapStyleMode === 'satellite'
+        ? '#334155'
+        : mapStyleMode === 'dark'
+        ? '#3F3F46'
+        : '#FFFFFF';
     return (
       <div
         className="w-full h-full bg-[#F2F3F5] relative overflow-hidden"
         data-testid="maplibre-headless-fallback"
       >
         <svg viewBox="0 0 400 260" className="w-full h-full" preserveAspectRatio="xMidYMid slice">
-          <rect width="400" height="260" fill={mapStyleMode === 'satellite' ? '#1E293B' : '#F2F3F5'} />
-          <path d="M0 70 L400 60 M0 150 L400 140 M110 0 L100 260 M280 0 L265 260" stroke={mapStyleMode === 'satellite' ? '#334155' : '#FFFFFF'} strokeWidth="10" />
+          <rect width="400" height="260" fill={bgFill} />
+          <path d="M0 70 L400 60 M0 150 L400 140 M110 0 L100 260 M280 0 L265 260" stroke={roadFill} strokeWidth="10" />
           {showRadar && (
             <circle cx="200" cy="130" r="64" fill="rgba(24,24,27,0.06)" stroke="#18181B" strokeWidth="1.5" strokeDasharray="5 4" />
           )}
@@ -875,7 +902,7 @@ export const BayniksLiveMap: React.FC<BayniksLiveMapProps> = ({
   interactive = true,
   recenterNonce = 0,
   fitRouteBounds = false,
-  mapStyleMode = 'street',
+  mapStyleMode = 'osm',
   zoomAction,
   googleApiKeyOverride,
   className = '',
@@ -950,7 +977,13 @@ export const BayniksLiveMap: React.FC<BayniksLiveMapProps> = ({
             gestureHandling={interactive ? 'greedy' : 'none'}
             disableDefaultUI={true}
             mapTypeId={mapStyleMode === 'satellite' ? 'hybrid' : 'roadmap'}
-            styles={mapStyleMode === 'satellite' ? undefined : (BAYNIKS_GOOGLE_LIGHT_STYLE as any)}
+            styles={
+              mapStyleMode === 'satellite' || mapStyleMode === 'osm'
+                ? undefined
+                : mapStyleMode === 'dark'
+                ? (BAYNIKS_GOOGLE_DARK_STYLE as any)
+                : (BAYNIKS_GOOGLE_LIGHT_STYLE as any)
+            }
             className="w-full h-full"
           >
             <GoogleMapsOverlays

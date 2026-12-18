@@ -15,8 +15,10 @@ import {
   loadSavedPickupPin,
   saveCustomerPickupPin,
 } from '../lib/locationSearch';
+import { buildTopDownBikeDataUrl, buildTopDownBikeSvg } from '../lib/bikeMarkerIcon';
+import { isUnitTestEnv, isFetchMocked } from '../lib/runtime';
 
-export type CustomerMapStyleId = 'street' | 'satellite' | 'dark' | 'osm';
+export type CustomerMapStyleId = 'osm' | 'satellite' | 'dark' | 'street';
 
 export interface MobileCustomerMapProps {
   center?: LatLng;
@@ -137,10 +139,10 @@ const MAP_STYLE_OPTIONS: Array<{
   subtitle: string;
   swatchBg: string;
 }> = [
-  { id: 'street', label: 'Street', subtitle: 'Clean light roads', swatchBg: 'bg-[#F2F3F5]' },
+  { id: 'osm', label: 'Standard', subtitle: 'Classic OSM', swatchBg: 'bg-[#F5F2EB]' },
   { id: 'satellite', label: 'Satellite', subtitle: 'Aerial imagery', swatchBg: 'bg-[#1E2923]' },
   { id: 'dark', label: 'Dark', subtitle: 'Night navigation', swatchBg: 'bg-[#18181B]' },
-  { id: 'osm', label: 'Standard', subtitle: 'Classic OSM', swatchBg: 'bg-[#F5F2EB]' },
+  { id: 'street', label: 'Street', subtitle: 'Clean light roads', swatchBg: 'bg-[#F2F3F5]' },
 ];
 
 function rewriteShieldFilterNode(node: any): any {
@@ -279,12 +281,20 @@ const GOOGLE_DARK_STYLE: Array<Record<string, unknown>> = [
   { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#09090b' }] },
 ];
 
+interface HomeNearbyBike {
+  id: string;
+  lat: number;
+  lng: number;
+  bearing?: number;
+}
+
 const GoogleCustomerMapOverlay: React.FC<{
   userCoords: LatLng;
+  nearbyBikes: HomeNearbyBike[];
   isAdjustingPin: boolean;
   googleMapRef: React.MutableRefObject<google.maps.Map | null>;
   onPinDragIdle: (coords: LatLng) => void;
-}> = ({ userCoords, isAdjustingPin, googleMapRef, onPinDragIdle }) => {
+}> = ({ userCoords, nearbyBikes, isAdjustingPin, googleMapRef, onPinDragIdle }) => {
   const map = useMap();
 
   useEffect(() => {
@@ -297,24 +307,51 @@ const GoogleCustomerMapOverlay: React.FC<{
   }, [map, googleMapRef]);
 
   useEffect(() => {
-    if (!map || typeof google === 'undefined' || !google.maps || isAdjustingPin) return;
-    const marker = new google.maps.Marker({
-      map,
-      position: userCoords,
-      title: 'Pickup Location',
-      icon: {
-        path: google.maps.SymbolPath.CIRCLE,
-        scale: 9,
-        fillColor: '#FF5722',
-        fillOpacity: 1,
-        strokeColor: '#FFFFFF',
-        strokeWeight: 3,
-      },
+    if (!map || typeof google === 'undefined' || !google.maps) return;
+    const markers: google.maps.Marker[] = [];
+
+    if (!isAdjustingPin) {
+      markers.push(
+        new google.maps.Marker({
+          map,
+          position: userCoords,
+          title: 'Pickup Location',
+          icon: {
+            path: google.maps.SymbolPath.CIRCLE,
+            scale: 9,
+            fillColor: '#FF5722',
+            fillOpacity: 1,
+            strokeColor: '#FFFFFF',
+            strokeWeight: 3,
+          },
+        })
+      );
+    }
+
+    nearbyBikes.forEach((bike) => {
+      markers.push(
+        new google.maps.Marker({
+          map,
+          position: { lat: bike.lat, lng: bike.lng },
+          title: 'Available Bayniks Courier',
+          icon: {
+            url: buildTopDownBikeDataUrl({
+              bodyColor: '#18181B',
+              accentColor: '#FF5722',
+              bearing: bike.bearing ?? 0,
+              size: 30,
+            }),
+            scaledSize: new google.maps.Size(30, 30),
+            anchor: new google.maps.Point(15, 15),
+          },
+        })
+      );
     });
+
     return () => {
-      marker.setMap(null);
+      markers.forEach((m) => m.setMap(null));
     };
-  }, [map, userCoords.lat, userCoords.lng, isAdjustingPin]);
+  }, [map, userCoords.lat, userCoords.lng, isAdjustingPin, nearbyBikes]);
 
   useEffect(() => {
     if (!map || !isAdjustingPin || typeof google === 'undefined' || !google.maps) return;
@@ -336,7 +373,7 @@ export function MobileCustomerMap({
   onLocationChange,
   onResolvedPinChange,
   onRequestPickupSearch,
-  initialMapStyle = 'street',
+  initialMapStyle = 'osm',
   onMapStyleChange,
   isAdjustingPin = false,
   onConfirmAdjustedPin,
@@ -347,6 +384,8 @@ export function MobileCustomerMap({
   const mapRef = useRef<maplibregl.Map | null>(null);
   const googleMapRef = useRef<google.maps.Map | null>(null);
   const markerRef = useRef<maplibregl.Marker | null>(null);
+  const bikeMarkersRef = useRef<maplibregl.Marker[]>([]);
+  const [nearbyBikes, setNearbyBikes] = useState<HomeNearbyBike[]>([]);
   const isAdjustingPinRef = useRef<boolean>(isAdjustingPin);
   const hasSavedPinRef = useRef<boolean>(false);
   const [userCoords, setUserCoords] = useState<LatLng>(
@@ -602,6 +641,61 @@ export function MobileCustomerMap({
     }
   }, [userCoords]);
 
+  // Fetch anonymized nearby available bikes within 5km to render top-down bike icons on Customer Home Map
+  useEffect(() => {
+    if (isUnitTestEnv() && !isFetchMocked()) return;
+    let active = true;
+    const loadNearby = async () => {
+      try {
+        const res = await fetch(
+          `/api/v1/maps/nearby-bikes?lat=${userCoords.lat}&lng=${userCoords.lng}&radiusKm=5`
+        );
+        if (!res.ok) return;
+        const data = await res.json();
+        if (active && Array.isArray(data?.bikes)) {
+          setNearbyBikes(data.bikes);
+        }
+      } catch {
+        // Non-fatal
+      }
+    };
+    void loadNearby();
+    const timer = setInterval(loadNearby, 20000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [userCoords.lat, userCoords.lng]);
+
+  // Sync MapLibre nearby top-down bike markers
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || useGoogleEngine) return;
+    bikeMarkersRef.current.forEach((m) => m.remove());
+    bikeMarkersRef.current = nearbyBikes.map((bike) => {
+      const el = document.createElement('div');
+      el.setAttribute('data-testid', 'home-nearby-bike-marker');
+      el.style.width = '28px';
+      el.style.height = '28px';
+      el.style.display = 'flex';
+      el.style.alignItems = 'center';
+      el.style.justifyContent = 'center';
+      el.innerHTML = buildTopDownBikeSvg({
+        bodyColor: '#18181B',
+        accentColor: '#FF5722',
+        bearing: bike.bearing ?? 0,
+        size: 28,
+      });
+      return new maplibregl.Marker({ element: el, anchor: 'center' })
+        .setLngLat([bike.lng, bike.lat])
+        .addTo(map);
+    });
+    return () => {
+      bikeMarkersRef.current.forEach((m) => m.remove());
+      bikeMarkersRef.current = [];
+    };
+  }, [nearbyBikes, useGoogleEngine]);
+
   const handleRecenter = () => {
     setIsLocating(true);
     if (typeof navigator !== 'undefined' && navigator.geolocation) {
@@ -795,6 +889,7 @@ export function MobileCustomerMap({
             >
               <GoogleCustomerMapOverlay
                 userCoords={userCoords}
+                nearbyBikes={nearbyBikes}
                 isAdjustingPin={isAdjustingPin}
                 googleMapRef={googleMapRef}
                 onPinDragIdle={(coords) => {

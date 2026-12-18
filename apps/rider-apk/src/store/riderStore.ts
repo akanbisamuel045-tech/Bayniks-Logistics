@@ -12,6 +12,21 @@ import {
   playKeypadChime,
   playErrorChime,
 } from '../utils/audioChimes';
+import type { RiderMapStyleId } from '../utils/routeGeometry';
+import { RIDER_MAP_STYLE_STORAGE_KEY } from '../utils/routeGeometry';
+
+function loadSavedRiderMapStyle(): RiderMapStyleId {
+  if (typeof window === 'undefined' || !window.localStorage) return 'osm';
+  try {
+    const saved = window.localStorage.getItem(RIDER_MAP_STYLE_STORAGE_KEY) as RiderMapStyleId | null;
+    if (saved && ['osm', 'satellite', 'dark', 'street'].includes(saved)) {
+      return saved;
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return 'osm';
+}
 
 let sharedRiderSocket: Socket | null = null;
 
@@ -64,9 +79,16 @@ export interface ScheduledOrderItem {
   orderId: string;
   trackingCode: string;
   pickupAddress: string;
+  pickupLandmark?: string;
   dropoffAddress: string;
+  dropoffLandmark?: string;
+  senderName?: string;
+  recipientName?: string;
+  packageDescription?: string;
   estimatedDistanceKm: number;
   riderEarningKobo: number;
+  totalFareKobo?: number;
+  paymentStatus?: string;
   scheduledFor: string | null;
 }
 
@@ -440,6 +462,8 @@ export interface RiderStoreState {
   setAutoConfirm: (enabled: boolean) => void;
   preferredMapEngine: 'google' | 'maplibre';
   setPreferredMapEngine: (engine: 'google' | 'maplibre') => void;
+  mapStyleMode: RiderMapStyleId;
+  setMapStyleMode: (style: RiderMapStyleId) => void;
   dispatchRadiusKm: number;
   setDispatchRadiusKm: (radius: number) => void;
   waitingSecondsLeft: number;
@@ -1554,6 +1578,17 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
       ? 'maplibre'
       : 'google',
   setPreferredMapEngine: (engine: 'google' | 'maplibre') => set({ preferredMapEngine: engine }),
+  mapStyleMode: loadSavedRiderMapStyle(),
+  setMapStyleMode: (style: RiderMapStyleId) => {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(RIDER_MAP_STYLE_STORAGE_KEY, style);
+      }
+    } catch {
+      // Ignore storage write errors
+    }
+    set({ mapStyleMode: style });
+  },
   dispatchRadiusKm: 2,
   setDispatchRadiusKm: (radius: number) => set({ dispatchRadiusKm: radius }),
   waitingSecondsLeft: 300,
@@ -2092,19 +2127,24 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
         });
 
         if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          if (errData?.error) {
+            showToast(errData.error);
+          }
           set({ isSubmitting: false });
           return false;
         }
 
         const data = await res.json();
-        set({
+        set((state) => ({
           riderStatus: 'busy',
           tripPhase: 'arriving_pickup',
           incomingOffer: null,
           offerSecondsLeft: 0,
           activeOrder: data.order,
+          scheduledOrders: state.scheduledOrders.filter((s) => s.orderId !== orderId),
           isSubmitting: false,
-        });
+        }));
 
         // Launch background geolocation foreground service with live Socket.io & explicit API URL fallback
         backgroundLocationService.startForegroundDeliveryTracking({
