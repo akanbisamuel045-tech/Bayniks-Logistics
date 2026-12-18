@@ -32,7 +32,7 @@ describe('Stage R3: Mobile Booking Parity, Paystack Unpaid Guard, Shipment Subro
     sessionStorage.clear();
   });
 
-  it('renders mobile Parcel Size, Payment Method, and Fare summary on < lg and preserves choices in sessionStorage draft', async () => {
+  it('renders Fare summary without Parcel Size selector and locks payment exclusively to Paystack in sessionStorage draft', async () => {
     global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 404 }) as unknown as typeof fetch;
 
     const { container } = render(
@@ -42,18 +42,14 @@ describe('Stage R3: Mobile Booking Parity, Paystack Unpaid Guard, Shipment Subro
       />
     );
 
-    const mobileSize = container.querySelector('[data-testid="mobile-package-size-selector"]');
+    expect(container.querySelector('[data-testid="mobile-package-size-selector"]')).toBeNull();
     const mobilePayFare = container.querySelector('[data-testid="mobile-payment-fare-summary"]');
-    expect(mobileSize).not.toBeNull();
     expect(mobilePayFare).not.toBeNull();
-    expect(mobileSize?.className).not.toContain('lg:hidden');
     expect(mobilePayFare?.className).not.toContain('lg:hidden');
 
     const exactBadge = screen.getByTestId('exact-pinpoint-badge');
     expect(exactBadge.className).toContain('whitespace-nowrap');
 
-    // Select Document parcel size; payment is locked exclusively to Paystack (card_bank)
-    fireEvent.click(mobileSize!.querySelectorAll('button')[0]!);
     expect(screen.queryByText(/Pay on Pickup/i)).toBeNull();
     expect(screen.queryByText(/Escrow Wallet/i)).toBeNull();
     expect(screen.queryByText(/Pay on Delivery/i)).toBeNull();
@@ -62,8 +58,6 @@ describe('Stage R3: Mobile Booking Parity, Paystack Unpaid Guard, Shipment Subro
 
     expect(mockPush).toHaveBeenCalledWith('/shipment/confirm');
     const draft = JSON.parse(sessionStorage.getItem('bayniks-active-draft-shipment')!);
-    expect(draft.packageSize).toBe('small');
-    expect(draft.packageSizeCategory).toBe('document');
     expect(draft.paymentMethod).toBe('card_bank');
   });
 

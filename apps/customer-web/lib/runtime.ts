@@ -333,11 +333,24 @@ export async function logoutCustomerSession(): Promise<void> {
 }
 
 export function resolveApiOrigin(): string {
+  const configured = (process.env.NEXT_PUBLIC_API_ORIGIN || '').trim().replace(/\/+$/, '');
+  if (configured) return configured;
+
   if (typeof window === 'undefined') {
-    return process.env.NEXT_PUBLIC_API_ORIGIN || 'http://127.0.0.1:4000';
+    return 'http://127.0.0.1:4000';
   }
-  return (
-    process.env.NEXT_PUBLIC_API_ORIGIN ||
-    `${window.location.protocol}//${window.location.hostname}:4000`
-  );
+
+  const host = window.location.hostname || '';
+  const isLocalHost =
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host.startsWith('192.168.') ||
+    host.startsWith('10.') ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host);
+
+  if (isLocalHost) {
+    return `${window.location.protocol}//${host}:4000`;
+  }
+
+  return 'https://bayniks-logistics.onrender.com';
 }

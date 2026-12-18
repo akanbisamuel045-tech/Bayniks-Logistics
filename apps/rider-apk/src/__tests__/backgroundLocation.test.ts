@@ -123,7 +123,7 @@ describe('Stage 12: CapacitorJS Android Packaging & Background Geolocation Servi
           backgroundMessage: 'Streaming live GPS to customer — Keep service active',
           requestPermissions: true,
           stale: false,
-          distanceFilter: 15,
+          distanceFilter: 5,
         }),
         expect.any(Function)
       );

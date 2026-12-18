@@ -22,7 +22,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { useRiderStore } from '../store/riderStore';
+import { useRiderStore, resolveApiBaseUrl } from '../store/riderStore';
 import { playKeypadChime, playMissionAcceptChime } from '../utils/audioChimes';
 import { DestinationModeSheet } from './sheets/DestinationModeSheet';
 import { SurgePromptModal } from './sheets/SurgePromptModal';
@@ -255,10 +255,11 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
     ? { lat: 6.578, lng: 3.356 }
     : activeOrder?.stops?.[0]?.dropoffLocation || { lat: 6.5655, lng: 3.368 };
   const showActiveRoute = hasActiveDelivery || Boolean(incomingOffer);
-  const routeOriginCoord =
-    tripPhase === 'in_transit' || tripPhase === 'at_dropoff'
-      ? pickupCoord
-      : currentLocation;
+  const routeOriginCoord = hasActiveDelivery
+    ? currentLocation
+    : incomingOffer
+    ? pickupCoord
+    : currentLocation;
   const routeTargetCoord =
     tripPhase === 'in_transit' || tripPhase === 'at_dropoff'
       ? dropoffCoord
@@ -439,6 +440,7 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
           recenterNonce={recenterNonce}
           fitRouteBounds={Boolean(!showActiveRoute && searchedPlace)}
           mapStyleMode={mapStyleMode}
+          apiBaseUrl={resolveApiBaseUrl()}
           zoom={showActiveRoute || searchedPlace ? 14 : 13.5}
           testId="cockpit-live-map"
         />

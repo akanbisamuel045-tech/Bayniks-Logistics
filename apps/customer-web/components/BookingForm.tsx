@@ -24,23 +24,35 @@ import {
   haversineDistanceMeters,
 } from '@logistics/shared-types';
 import {
-  FileText,
-  Package,
-  Box,
   MapPin,
   Plus,
   Trash2,
   AlertCircle,
   Crosshair,
+  Calendar,
+  Clock,
+  Search,
 } from 'lucide-react';
 
 export interface BookingFormProps {
+  mode?: 'dispatch' | 'schedule';
   onRouteUpdated: (
     pickup: { address: string; landmark?: string; location: LatLng },
     stops: Array<{ address: string; landmark?: string; location: LatLng; recipientName?: string }>,
     estimate?: FareEstimateResponse
   ) => void;
-  onOpenQrPass?: (order: { trackingCode: string; pickupPin?: string; deliveryPin?: string }) => void;
+  onOpenQrPass?: (order: { trackingCode: string; pickupPin?: string; pickupLocation?: LatLng; deliveryPin?: string }) => void;
+  onConfirmSchedule?: (reservation: {
+    id: string;
+    scheduledFor: string;
+    dateLabel: string;
+    timeSlot: string;
+    pickupAddress: string;
+    pickupLandmark: string;
+    dropoffAddress: string;
+    dropoffLandmark: string;
+    totalKobo: number;
+  }) => void;
   initialDropoff?: {
     address: string;
     landmark?: string;
@@ -52,6 +64,24 @@ export interface BookingFormProps {
     location: LatLng;
   };
   initialPickupLocation?: LatLng;
+}
+
+function formatDateInputValue(offsetDays: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function buildScheduleDateChips(): Array<{ label: string; isoDate: string }> {
+  return [
+    { label: 'Today', isoDate: formatDateInputValue(0) },
+    { label: 'Tomorrow', isoDate: formatDateInputValue(1) },
+    { label: '+2 Days', isoDate: formatDateInputValue(2) },
+    { label: '+3 Days', isoDate: formatDateInputValue(3) },
+  ];
 }
 
 interface StopFormItem {
@@ -77,18 +107,27 @@ const PRESET_HUBS: Array<{ name: string; landmark: string; location: LatLng }> =
 ];
 
 export function BookingForm({
+  mode = 'dispatch',
   onRouteUpdated,
   onOpenQrPass,
+  onConfirmSchedule,
   initialDropoff,
   initialPickup,
   initialPickupLocation,
 }: BookingFormProps) {
   const router = useRouter();
   const isTest = isUnitTestEnv();
+  const isScheduleMode = mode === 'schedule';
   // Vehicle Selection (Exclusively bike for parcel logistics)
   const [vehicleType] = useState<VehicleType>('bike');
-  const [packageSize, setPackageSize] = useState<PackageSizeCategory>('standard');
   const paymentMethod: PaymentMethod = 'card_bank';
+
+  // Schedule Date & Time State (only used when mode === 'schedule')
+  const [scheduledDate, setScheduledDate] = useState<string>(() => formatDateInputValue(1));
+  const [scheduledTime, setScheduledTime] = useState<string>('11:00');
+  const [scheduleDropoffQuery, setScheduleDropoffQuery] = useState<string>(
+    initialDropoff?.address || ''
+  );
 
   // Pickup details (uses customer's exact pinpoint when provided/resolved; editable by customer)
   const resolvedInitialCoords = initialPickup?.location || initialPickupLocation || {
@@ -410,13 +449,19 @@ export function BookingForm({
         landmark: prediction.secondaryText || prediction.mainText,
         location,
       });
-    } else if (activeSearchField?.startsWith('stop-')) {
-      const stopId = activeSearchField.replace('stop-', '');
+    } else if (activeSearchField === 'schedule-dropoff' || activeSearchField?.startsWith('stop-')) {
+      const stopId =
+        activeSearchField === 'schedule-dropoff'
+          ? stops[0]?.id || 'stop-1'
+          : activeSearchField.replace('stop-', '');
       saveRecentSearch({
         mainText: prediction.mainText,
         secondaryText: prediction.secondaryText || '',
         location,
       });
+      if (stopId === stops[0]?.id) {
+        setScheduleDropoffQuery(prediction.mainText);
+      }
       setStops((prev) =>
         prev.map((s) =>
           s.id === stopId
@@ -629,8 +674,18 @@ export function BookingForm({
     setIsSubmitting(true);
     const activeEstimate = fareEstimate || buildOfflineEstimate();
     const firstStop = stops[0]!;
-    const mappedPackageSize =
-      packageSize === 'document' ? 'small' : packageSize === 'bulky' ? 'large' : 'medium';
+    const mappedPackageSize = 'medium';
+
+    let scheduledForIso: string | undefined;
+    if (isScheduleMode) {
+      const combined = new Date(`${scheduledDate}T${scheduledTime || '11:00'}:00`);
+      if (Number.isNaN(combined.getTime())) {
+        setIsSubmitting(false);
+        setFormError('Please select a valid delivery date and time.');
+        return;
+      }
+      scheduledForIso = combined.toISOString();
+    }
 
     try {
       if (typeof window !== 'undefined' && typeof sessionStorage !== 'undefined') {
@@ -650,12 +705,18 @@ export function BookingForm({
             deliveryNotes: stops.length > 1 ? `Multi-stop route (${stops.length} stops)` : '',
             packageDescription: firstStop.packageDescription.trim() || 'General Goods / Parcel',
             packageSize: mappedPackageSize,
-            packageSizeCategory: packageSize,
             paymentMethod,
             isFragile: false,
             isPriority: false,
             hasCargoCover: true,
             totalFareKobo: activeEstimate.totalFareKobo,
+            ...(scheduledForIso
+              ? {
+                  scheduledFor: scheduledForIso,
+                  scheduledDateLabel: scheduledDate,
+                  scheduledTimeLabel: scheduledTime,
+                }
+              : {}),
             stops: stops.map((s) => ({
               recipientName: s.recipientName.trim(),
               recipientPhone: s.recipientPhone.trim() || senderPhone.trim(),
@@ -666,6 +727,20 @@ export function BookingForm({
             })),
           })
         );
+      }
+
+      if (isScheduleMode && onConfirmSchedule && scheduledForIso) {
+        onConfirmSchedule({
+          id: `SCH-${Date.now().toString().slice(-6)}`,
+          scheduledFor: scheduledForIso,
+          dateLabel: scheduledDate,
+          timeSlot: scheduledTime,
+          pickupAddress: pickupAddress.trim(),
+          pickupLandmark: pickupLandmark.trim(),
+          dropoffAddress: firstStop.dropoffAddress.trim(),
+          dropoffLandmark: firstStop.dropoffLandmark.trim(),
+          totalKobo: activeEstimate.totalFareKobo,
+        });
       }
 
       router.push('/shipment/confirm');
@@ -687,43 +762,163 @@ export function BookingForm({
           </div>
         )}
 
-        {/* Parcel Size Selector (Mobile & Tablet) */}
-        <div className="space-y-2" data-testid="mobile-package-size-selector">
-          <div className="flex items-center justify-between">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-              Parcel Size
+        {/* Schedule Delivery Date & Time + Drop-off Search (Schedule Mode Only) */}
+        {isScheduleMode && (
+          <div className="space-y-4">
+            <div
+              data-testid="schedule-datetime-card"
+              className="clay-card rounded-2xl p-4 space-y-3 bg-white border border-slate-200 shadow-sm"
+            >
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-xs font-bold text-[#18181B]">
+                  <Calendar className="w-4 h-4 text-[#FF5722]" />
+                  <h2 className="tracking-wider uppercase font-mono">DELIVERY DATE &amp; TIME</h2>
+                </div>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-orange-50 text-[#C2410C] border border-orange-200">
+                  Pre-Booked
+                </span>
+              </div>
+
+              <div className="grid grid-cols-4 gap-1.5">
+                {buildScheduleDateChips().map((chip) => {
+                  const active = scheduledDate === chip.isoDate;
+                  return (
+                    <button
+                      key={chip.isoDate}
+                      type="button"
+                      onClick={() => setScheduledDate(chip.isoDate)}
+                      className={`py-2 px-2 rounded-xl text-[11px] font-bold border transition cursor-pointer ${
+                        active
+                          ? 'bg-[#18181B] text-white border-[#18181B]'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {chip.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label
+                    htmlFor="schedule-delivery-date"
+                    className="text-[11px] text-slate-700 font-medium block mb-1"
+                  >
+                    Delivery Date
+                  </label>
+                  <input
+                    id="schedule-delivery-date"
+                    aria-label="Delivery Date"
+                    type="date"
+                    min={formatDateInputValue(0)}
+                    value={scheduledDate}
+                    onChange={(e) => setScheduledDate(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-bayniks-orange focus:bg-white transition"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="schedule-delivery-time"
+                    className="text-[11px] text-slate-700 font-medium block mb-1 flex items-center gap-1"
+                  >
+                    <Clock className="w-3 h-3 text-[#FF5722]" />
+                    <span>Delivery Time</span>
+                  </label>
+                  <input
+                    id="schedule-delivery-time"
+                    aria-label="Delivery Time"
+                    type="time"
+                    value={scheduledTime}
+                    onChange={(e) => setScheduledTime(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-bayniks-orange focus:bg-white transition"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-4 gap-1.5">
+                {['09:00', '12:00', '15:00', '18:00'].map((slot) => (
+                  <button
+                    key={slot}
+                    type="button"
+                    onClick={() => setScheduledTime(slot)}
+                    className={`py-1.5 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
+                      scheduledTime === slot
+                        ? 'bg-orange-50 text-[#C2410C] border-bayniks-orange'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    {slot}
+                  </button>
+                ))}
+              </div>
             </div>
-            <span className="text-[11px] font-semibold text-slate-600">Express Bike</span>
-          </div>
-          <div className="grid grid-cols-3 gap-2">
-            {[
-              { id: 'document' as PackageSizeCategory, label: 'Document', weight: 'Up to 2kg', icon: FileText },
-              { id: 'standard' as PackageSizeCategory, label: 'Standard', weight: 'Up to 10kg', icon: Package },
-              { id: 'bulky' as PackageSizeCategory, label: 'Bulky', weight: 'Up to 25kg', icon: Box },
-            ].map((cat) => {
-              const IconComp = cat.icon;
-              const selected = packageSize === cat.id;
-              return (
-                <button
-                  key={cat.id}
-                  type="button"
-                  onClick={() => setPackageSize(cat.id)}
-                  className={`px-2.5 py-2.5 rounded-xl border text-left transition-all ${
-                    selected
-                      ? 'bg-orange-50 border-bayniks-orange text-slate-900 ring-1 ring-bayniks-orange shadow-xs'
-                      : 'bg-white border-slate-200 text-slate-700'
-                  }`}
-                >
-                  <div className="flex items-center gap-1.5">
-                    <IconComp className="w-3.5 h-3.5 text-bayniks-orange shrink-0" />
-                    <span className="text-xs font-bold leading-tight">{cat.label}</span>
+
+            {/* Search Delivery Drop-off Location Bar */}
+            <div className="relative">
+              <label
+                htmlFor="schedule-dropoff-search-input"
+                className="text-[11px] font-bold uppercase tracking-wider text-slate-700 block mb-1.5"
+              >
+                Search Delivery Drop-off Location
+              </label>
+              <div className="relative flex items-center">
+                <Search className="w-4 h-4 text-[#FF5722] absolute left-3.5 pointer-events-none" />
+                <input
+                  id="schedule-dropoff-search-input"
+                  data-testid="schedule-dropoff-search-input"
+                  type="text"
+                  value={scheduleDropoffQuery}
+                  onChange={(e) => {
+                    setScheduleDropoffQuery(e.target.value);
+                    if (stops[0]) {
+                      handleUpdateStop(stops[0].id, 'dropoffAddress', e.target.value);
+                    }
+                    handleSearchPlaces('schedule-dropoff', e.target.value);
+                  }}
+                  onFocus={() => handleSearchPlaces('schedule-dropoff', scheduleDropoffQuery)}
+                  onBlur={() =>
+                    setTimeout(
+                      () =>
+                        setActiveSearchField((curr) =>
+                          curr === 'schedule-dropoff' ? null : curr
+                        ),
+                      160
+                    )
+                  }
+                  placeholder="Search delivery drop-off address..."
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl pl-10 pr-3.5 py-2.5 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-bayniks-orange focus:bg-white transition"
+                />
+              </div>
+
+              {activeSearchField === 'schedule-dropoff' &&
+                (isSearchingPlaces || autocompletePredictions.length > 0) && (
+                  <div className="absolute left-0 right-0 top-full mt-1 bg-white border border-slate-200 rounded-xl shadow-xl z-40 max-h-52 overflow-y-auto">
+                    {isSearchingPlaces && autocompletePredictions.length === 0 && (
+                      <div className="px-3.5 py-2.5 text-[11px] text-slate-500">
+                        Searching places across Nigeria...
+                      </div>
+                    )}
+                    {autocompletePredictions.map((p) => (
+                      <button
+                        key={p.placeId}
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          handleSelectPrediction(p);
+                        }}
+                        onClick={() => handleSelectPrediction(p)}
+                        className="w-full text-left px-3.5 py-2 text-xs hover:bg-slate-50 border-b border-slate-100 last:border-0"
+                      >
+                        <div className="font-semibold text-slate-900">{p.mainText}</div>
+                        <div className="text-[10px] text-slate-500">{p.secondaryText}</div>
+                      </button>
+                    ))}
                   </div>
-                  <div className="text-[10px] text-slate-600 mt-0.5">{cat.weight}</div>
-                </button>
-              );
-            })}
+                )}
+            </div>
           </div>
-        </div>
+        )}
 
         {/* 3. Pickup Section */}
         <div className="clay-card rounded-2xl p-4 space-y-3 bg-white border border-slate-200 shadow-sm">
@@ -1042,7 +1237,7 @@ export function BookingForm({
             <span>Preparing Checkout...</span>
           ) : (
             <>
-              <span>Continue Payment</span>
+              <span>{isScheduleMode ? 'Continue to Scheduled Checkout' : 'Continue Payment'}</span>
               <span>→</span>
             </>
           )}

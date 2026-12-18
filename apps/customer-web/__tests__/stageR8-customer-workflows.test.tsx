@@ -102,17 +102,9 @@ describe('Stage R8: Live Deliveries, Schedule, Saved Addresses, Profile Persiste
     expect(screen.queryByText('Tariq Danladi')).toBeNull();
   });
 
-  it('2. ScheduleDeliveryView generates dynamic dates, clears mobile nav with pb-32, and submits scheduledFor order', async () => {
-    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
-      if (init?.method === 'POST') {
-        return new Response(
-          JSON.stringify({ order: { trackingCode: 'LGS-SCH88', totalFareKobo: 320000 } }),
-          { status: 201 }
-        );
-      }
-      return new Response('{}', { status: 200 });
-    });
-    global.fetch = fetchMock as any;
+  it('2. ScheduleDeliveryView uses unified BookingForm with scheduledFor draft & mobile nav clearance', async () => {
+    global.fetch = vi.fn().mockResolvedValue(new Response('{}', { status: 200 })) as any;
+    sessionStorage.clear();
 
     const { container } = render(
       <ThemeProvider>
@@ -120,20 +112,17 @@ describe('Stage R8: Live Deliveries, Schedule, Saved Addresses, Profile Persiste
       </ThemeProvider>
     );
 
-    expect(container.firstElementChild?.className).toContain('pb-32');
-    expect(screen.queryByText('October / November 2026')).toBeNull();
+    expect(container.firstElementChild?.className).toContain('pb-28');
+    expect(screen.getByTestId('schedule-datetime-card')).toBeDefined();
+    expect(screen.getByTestId('schedule-dropoff-search-input')).toBeDefined();
 
-    fireEvent.click(screen.getByTestId('confirm-schedule-btn'));
+    fireEvent.click(screen.getByRole('button', { name: /Continue to Scheduled Checkout/i }));
 
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledWith(
-        '/api/v1/orders',
-        expect.objectContaining({
-          method: 'POST',
-          body: expect.stringContaining('"scheduledFor":'),
-        })
-      );
-      expect(screen.getByText('#LGS-SCH88')).toBeDefined();
+      const rawDraft = sessionStorage.getItem('bayniks-active-draft-shipment');
+      expect(rawDraft).not.toBeNull();
+      const draft = JSON.parse(rawDraft!);
+      expect(draft.scheduledFor).toBeDefined();
     });
   });
 

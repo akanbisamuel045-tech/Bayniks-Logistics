@@ -160,6 +160,76 @@ mapsRouter.get(
 );
 
 /**
+ * GET /api/v1/maps/directions?originLat=...&originLng=...&destLat=...&destLng=...
+ * Returns Google Maps road-following directions polyline and turn-by-turn steps (with OSRM fallback).
+ */
+mapsRouter.get(
+  '/directions',
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const originLat = Number(req.query.originLat);
+      const originLng = Number(req.query.originLng);
+      const destLat = Number(req.query.destLat);
+      const destLng = Number(req.query.destLng);
+
+      if (
+        !Number.isFinite(originLat) ||
+        !Number.isFinite(originLng) ||
+        !Number.isFinite(destLat) ||
+        !Number.isFinite(destLng)
+      ) {
+        res.status(400).json({ error: 'Valid originLat, originLng, destLat, destLng are required' });
+        return;
+      }
+
+      const waypoints: Array<{ lat: number; lng: number }> = [];
+      if (typeof req.query.waypoints === 'string' && req.query.waypoints.trim()) {
+        for (const pair of req.query.waypoints.split('|')) {
+          const [latStr, lngStr] = pair.split(',');
+          const lat = Number(latStr);
+          const lng = Number(lngStr);
+          if (Number.isFinite(lat) && Number.isFinite(lng)) {
+            waypoints.push({ lat, lng });
+          }
+        }
+      }
+
+      const cacheKey = `maps:directions:${originLat.toFixed(4)},${originLng.toFixed(4)}->${destLat.toFixed(4)},${destLng.toFixed(4)}|${waypoints.map((w) => `${w.lat.toFixed(4)},${w.lng.toFixed(4)}`).join(';')}`;
+      try {
+        const redis = getRedisClient();
+        const cached = await redis.get(cacheKey);
+        if (cached) {
+          res.status(200).json(JSON.parse(cached));
+          return;
+        }
+      } catch {
+        // Non-fatal if Redis is unavailable
+      }
+
+      const mapsProvider = getMapsProvider();
+      const result = await mapsProvider.getDirections(
+        { lat: originLat, lng: originLng },
+        { lat: destLat, lng: destLng },
+        waypoints
+      );
+
+      if (result.provider !== 'fallback') {
+        try {
+          const redis = getRedisClient();
+          await redis.set(cacheKey, JSON.stringify(result), 'EX', 45);
+        } catch {
+          // Non-fatal
+        }
+      }
+
+      res.status(200).json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+/**
  * POST /api/v1/pricing/estimate
  * Validates FareEstimateRequestSchema and returns dynamic multi-stop FareEstimateResponse.
  */

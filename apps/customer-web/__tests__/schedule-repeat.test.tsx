@@ -24,7 +24,7 @@ describe('Stage 10: Schedule Delivery & Repeat Order Suite', () => {
   });
 
   describe('1. ScheduleDeliveryView Component', () => {
-    it('renders hero guarantee card and default Lagos landmark route specs', () => {
+    it('renders unified Dispatch Booking layout with Delivery Date & Time and Drop-off Search (no parcel size)', () => {
       render(
         <ThemeProvider>
           <ScheduleDeliveryView
@@ -36,98 +36,16 @@ describe('Stage 10: Schedule Delivery & Repeat Order Suite', () => {
         </ThemeProvider>
       );
 
-      expect(screen.getByText(/Scheduled Courier Guarantee/i)).toBeDefined();
-      expect(screen.getByText(/94% Slots Open/i)).toBeDefined();
-      expect(screen.getByText(/₦500k Cargo Cover/i)).toBeDefined();
-
-      // Landmarks
-      expect(screen.getByText(/Near Ozone Cinemas/i)).toBeDefined();
-      expect(screen.getByText(/Opposite Eko Hotel Roundabout/i)).toBeDefined();
+      expect(screen.getByText(/Schedule Delivery/i)).toBeDefined();
+      expect(screen.getByTestId('schedule-datetime-card')).toBeDefined();
+      expect(screen.getByLabelText(/Delivery Date/i)).toBeDefined();
+      expect(screen.getByLabelText(/Delivery Time/i)).toBeDefined();
+      expect(screen.getByTestId('schedule-dropoff-search-input')).toBeDefined();
+      expect(screen.queryByTestId('mobile-package-size-selector')).toBeNull();
+      expect(screen.queryByLabelText(/Package Size Tier/i)).toBeNull();
     });
 
-    it('switches timing mode between Pickup and Guaranteed Drop-off Window', () => {
-      render(
-        <ThemeProvider>
-          <ScheduleDeliveryView />
-        </ThemeProvider>
-      );
-
-      const dropoffBtn = screen.getByRole('button', { name: /Guaranteed Drop-off Window/i });
-      fireEvent.click(dropoffBtn);
-
-      expect(
-        screen.getByText(/Parcel will be safely delivered at the destination within this guaranteed window/i)
-      ).toBeDefined();
-
-      const pickupBtn = screen.getByRole('button', { name: /Schedule Pickup Time/i });
-      fireEvent.click(pickupBtn);
-
-      expect(
-        screen.getByText(/Courier arrives at pickup address within the selected timeframe/i)
-      ).toBeDefined();
-    });
-
-    it('allows selecting a future date and updates selected date label', () => {
-      render(
-        <ThemeProvider>
-          <ScheduleDeliveryView />
-        </ThemeProvider>
-      );
-
-      // Default is Tomorrow (Oct 27)
-      expect(screen.getByText('Tomorrow, Oct 27')).toBeDefined();
-
-      // Click Weekend (Oct 31)
-      const satCard = screen.getByText('Weekend').closest('button')!;
-      fireEvent.click(satCard);
-
-      expect(screen.getByText('Saturday, Oct 31')).toBeDefined();
-    });
-
-    it('updates Kobo fare breakdown when selecting evening rush slot and large tier', () => {
-      render(
-        <ThemeProvider>
-          <ScheduleDeliveryView />
-        </ThemeProvider>
-      );
-
-      // Base: ₦3,500 + Medium: ₦700 + Slot: ₦500 = ₦4,700
-      expect(screen.getByText('₦4,700')).toBeDefined();
-
-      // Select Evening Rush slot (+₦200)
-      const eveningSlot = screen.getByText('05:00 PM – 08:00 PM').closest('[role="button"]')!;
-      fireEvent.click(eveningSlot);
-
-      expect(screen.getByText(/Evening Rush Surcharge/i)).toBeDefined();
-      expect(screen.getByText('₦4,900')).toBeDefined();
-
-      // Change Package Tier to Large Cargo (+₦1,800 instead of ₦700 => +₦1,100 => ₦6,000)
-      const select = screen.getByLabelText(/Package Size Tier/i);
-      fireEvent.change(select, { target: { value: 'large' } });
-
-      expect(screen.getByText('₦6,000')).toBeDefined();
-    });
-
-    it('toggles recurring delivery options and frequency pills', () => {
-      render(
-        <ThemeProvider>
-          <ScheduleDeliveryView />
-        </ThemeProvider>
-      );
-
-      const toggle = screen.getByLabelText(/Recurring Delivery Toggle/i);
-      expect(screen.queryByText('Repeat Frequency')).toBeNull();
-
-      // Turn ON recurring
-      fireEvent.click(toggle);
-      expect(screen.getByText('Repeat Frequency')).toBeDefined();
-      expect(screen.getByRole('button', { name: 'Weekdays' })).toBeDefined();
-
-      // Select Weekdays
-      fireEvent.click(screen.getByRole('button', { name: 'Weekdays' }));
-    });
-
-    it('submits scheduled reservation and invokes callback with details', () => {
+    it('allows changing delivery date and time slot and submits scheduled reservation', () => {
       const onConfirmMock = vi.fn();
 
       render(
@@ -136,17 +54,21 @@ describe('Stage 10: Schedule Delivery & Repeat Order Suite', () => {
         </ThemeProvider>
       );
 
-      const confirmBtn = screen.getByRole('button', { name: /Confirm & Lock Schedule Slot/i });
-      fireEvent.click(confirmBtn);
+      fireEvent.change(screen.getByLabelText(/Delivery Date/i), {
+        target: { value: '2026-12-28' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: '15:00' }));
+
+      const submitBtn = screen.getByRole('button', { name: /Continue to Scheduled Checkout/i });
+      fireEvent.click(submitBtn);
 
       expect(onConfirmMock).toHaveBeenCalledTimes(1);
       const reservation = onConfirmMock.mock.calls[0]![0];
-      expect(reservation.timingMode).toBe('pickup');
-      expect(reservation.timeSlot).toBe('11:00 AM – 02:00 PM');
-      expect(reservation.totalKobo).toBe(470000);
-
-      // Modal appears
-      expect(screen.getByText(/Reservation Locked!/i)).toBeDefined();
+      expect(reservation.dateLabel).toBe('2026-12-28');
+      expect(reservation.timeSlot).toBe('15:00');
+      expect(reservation.scheduledFor).toBeDefined();
+      expect(reservation.totalKobo).toBeGreaterThan(0);
+      expect(mockPush).toHaveBeenCalledWith('/shipment/confirm');
     });
   });
 

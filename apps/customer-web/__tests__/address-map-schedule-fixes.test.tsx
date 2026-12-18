@@ -146,7 +146,7 @@ describe('Customer & Admin Fixes: Street Search, Map Styles, Bike Icons, Schedul
     expect(container).toBeDefined();
   });
 
-  it('allows searching pickup/dropoff locations directly inside redesigned ScheduleDeliveryView', async () => {
+  it('allows searching delivery drop-off locations directly inside unified ScheduleDeliveryView', async () => {
     global.fetch = vi.fn(async () => new Response('[]', { status: 200 })) as any;
 
     render(
@@ -155,13 +155,12 @@ describe('Customer & Admin Fixes: Street Search, Map Styles, Bike Icons, Schedul
       </ThemeProvider>
     );
 
-    expect(screen.getByTestId('schedule-google-map-preview')).toBeDefined();
-    const pickupInput = screen.getByTestId('schedule-pickup-search-input');
-    fireEvent.change(pickupInput, { target: { value: 'Alausa' } });
+    expect(screen.getByTestId('schedule-datetime-card')).toBeDefined();
+    const dropoffInput = screen.getByTestId('schedule-dropoff-search-input');
+    fireEvent.change(dropoffInput, { target: { value: 'Alausa' } });
 
     await waitFor(() => {
-      expect(screen.getByTestId('schedule-pickup-predictions')).toBeDefined();
-      expect(screen.getByText(/Alausa Secretariat, Ikeja/i)).toBeDefined();
+      expect(screen.getByText(/Alausa Secretariat/i)).toBeDefined();
     });
   });
 });

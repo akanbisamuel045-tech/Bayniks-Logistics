@@ -234,7 +234,7 @@ describe('Stage 9: High-Frequency Redis Telemetry Ingestion & HTTP Fallback Endp
       // 6. Verify Redis Hash rider:telemetry:<id> has TTL <= 60s
       const ttl = await redis.ttl(`rider:telemetry:${riderUserId}`);
       expect(ttl).toBeGreaterThan(0);
-      expect(ttl).toBeLessThanOrEqual(60);
+      expect(ttl).toBeLessThanOrEqual(600);
 
       // 7. Verify Redis Hash fields
       const storedTelemetry = await redis.hgetall(`rider:telemetry:${riderUserId}`);
@@ -351,24 +351,25 @@ describe('Stage 9: High-Frequency Redis Telemetry Ingestion & HTTP Fallback Endp
 
   // SUITE 3: GPS Jitter, Speed Spike & Mock Location Filtering
   describe('Suite 3: GPS Jitter, Speed Spike & Mock Location Filtering', () => {
-    it('rejects low GPS accuracy (> 50m) and preserves previous clean coordinate', async () => {
-      // 1. Establish clean position
-      await telemetryService.ingestRiderPing(riderUserId, {
+    it('accepts urban Android/Wi-Fi GPS fixes up to 500m and rejects > 500m junk preserving previous clean coordinate', async () => {
+      // 1. Establish clean position with urban 120m accuracy
+      const urbanResult = await telemetryService.ingestRiderPing(riderUserId, {
         orderId: testOrderId,
         trackingCode: testTrackingCode,
         lat: 6.5200,
         lng: 3.3700,
         bearing: 90,
         speed: 25,
-        accuracy: 12, // Good signal (12m)
+        accuracy: 120, // Urban Android/Wi-Fi fix
         timestamp: Date.now(),
       });
+      expect(urbanResult.accepted).toBe(true);
 
       const cleanTelemetry = await telemetryService.getRiderLiveTelemetry(riderUserId);
       expect(cleanTelemetry?.lat).toBe(6.5200);
       expect(cleanTelemetry?.lng).toBe(3.3700);
 
-      // 2. Transmit degraded ping with accuracy = 85m (> 50m limit)
+      // 2. Transmit severely degraded ping with accuracy = 650m (> 500m limit)
       const degradedResult = await telemetryService.ingestRiderPing(riderUserId, {
         orderId: testOrderId,
         trackingCode: testTrackingCode,
@@ -376,7 +377,7 @@ describe('Stage 9: High-Frequency Redis Telemetry Ingestion & HTTP Fallback Endp
         lng: 3.3900,
         bearing: 180,
         speed: 25,
-        accuracy: 85, // Bad signal
+        accuracy: 650, // Cell tower junk
         timestamp: Date.now(),
       });
 

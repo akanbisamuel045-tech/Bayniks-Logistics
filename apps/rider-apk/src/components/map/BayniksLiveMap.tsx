@@ -12,8 +12,10 @@ import {
   ESRI_SATELLITE_STYLE,
   OSM_FALLBACK_STYLE,
   OSM_STANDARD_STYLE,
-  fetchRoadRoute,
+  fetchGoogleNavigationRoute,
+  haversineMeters,
   LatLng,
+  NavigationRouteData,
   OPENFREEMAP_POSITRON_STYLE_URL,
   RiderMapStyleId,
   toLngLatArray,
@@ -47,6 +49,8 @@ export interface BayniksLiveMapProps {
   mapStyleMode?: RiderMapStyleId;
   zoomAction?: { delta: number; nonce: number };
   googleApiKeyOverride?: string;
+  apiBaseUrl?: string;
+  onNavigationDataChange?: (data: NavigationRouteData | null) => void;
   className?: string;
   testId?: string;
 }
@@ -905,6 +909,8 @@ export const BayniksLiveMap: React.FC<BayniksLiveMapProps> = ({
   mapStyleMode = 'osm',
   zoomAction,
   googleApiKeyOverride,
+  apiBaseUrl = '',
+  onNavigationDataChange,
   className = '',
   testId = 'bayniks-live-map',
 }) => {
@@ -912,6 +918,10 @@ export const BayniksLiveMap: React.FC<BayniksLiveMapProps> = ({
   const [googleAuthFailed, setGoogleAuthFailed] = useState(false);
 
   const envApiKey = ((import.meta as any).env?.VITE_GOOGLE_MAPS_API_KEY || '').trim();
+  const envApiBaseUrl = (
+    ((import.meta as any).env?.VITE_API_BASE_URL as string | undefined) || ''
+  ).trim();
+  const resolvedApiBaseUrl = (apiBaseUrl || envApiBaseUrl).trim();
   const googleApiKey = (googleApiKeyOverride ?? envApiKey).trim();
 
   useEffect(() => {
@@ -935,30 +945,68 @@ export const BayniksLiveMap: React.FC<BayniksLiveMapProps> = ({
   const [routePath, setRoutePath] = useState<LatLng[]>(() =>
     resolvedTarget ? buildFallbackRoutePath(resolvedOrigin, resolvedTarget) : []
   );
+  const lastTargetKeyRef = useRef<string>('');
+  const lastFetchedOriginRef = useRef<LatLng | null>(null);
+  const lastFetchAtRef = useRef<number>(0);
+  const hasRealRoadRouteRef = useRef<boolean>(false);
 
   useEffect(() => {
     if (!resolvedTarget) {
+      lastTargetKeyRef.current = '';
+      lastFetchedOriginRef.current = null;
+      hasRealRoadRouteRef.current = false;
       setRoutePath([]);
+      onNavigationDataChange?.(null);
       return;
     }
 
-    let cancelled = false;
-    setRoutePath(buildFallbackRoutePath(resolvedOrigin, resolvedTarget));
+    const targetKey = `${resolvedTarget.lat.toFixed(4)},${resolvedTarget.lng.toFixed(4)}`;
+    const targetChanged = targetKey !== lastTargetKeyRef.current;
 
-    fetchRoadRoute(resolvedOrigin, resolvedTarget).then((points) => {
-      if (!cancelled) {
-        setRoutePath(points);
+    if (targetChanged) {
+      lastTargetKeyRef.current = targetKey;
+      hasRealRoadRouteRef.current = false;
+      setRoutePath((prev) =>
+        prev.length >= 2 ? prev : buildFallbackRoutePath(resolvedOrigin, resolvedTarget)
+      );
+    } else if (hasRealRoadRouteRef.current && lastFetchedOriginRef.current) {
+      const movedMeters = haversineMeters(lastFetchedOriginRef.current, resolvedOrigin);
+      const elapsedMs = Date.now() - lastFetchAtRef.current;
+      // Preserve sticky road geometry and only re-route after meaningful movement
+      if (movedMeters < 45 || elapsedMs < 8000) {
+        return;
       }
-    });
+    }
+
+    let cancelled = false;
+    lastFetchedOriginRef.current = resolvedOrigin;
+    lastFetchAtRef.current = Date.now();
+
+    fetchGoogleNavigationRoute(resolvedOrigin, resolvedTarget, resolvedApiBaseUrl).then(
+      (navData) => {
+        if (cancelled) return;
+        // Never overwrite an established real road polyline with a straight fallback line
+        if (navData.provider === 'fallback' && hasRealRoadRouteRef.current) {
+          return;
+        }
+        if (navData.provider !== 'fallback') {
+          hasRealRoadRouteRef.current = true;
+        }
+        setRoutePath(navData.path);
+        onNavigationDataChange?.(navData);
+      }
+    );
 
     return () => {
       cancelled = true;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     resolvedOrigin.lat,
     resolvedOrigin.lng,
     resolvedTarget?.lat,
     resolvedTarget?.lng,
+    resolvedApiBaseUrl,
   ]);
 
   return (

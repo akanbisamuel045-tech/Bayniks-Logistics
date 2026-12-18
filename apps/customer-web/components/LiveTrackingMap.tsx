@@ -5,7 +5,15 @@ import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { StyleSpecification } from 'maplibre-gl';
 import { APIProvider, Map as GoogleMap, useMap } from '@vis.gl/react-google-maps';
-import { Crosshair } from 'lucide-react';
+import {
+  Check,
+  Crosshair,
+  Layers,
+  Maximize2,
+  Minus,
+  Plus,
+  X,
+} from 'lucide-react';
 import {
   LatLng,
   NearbyBikeItem,
@@ -13,8 +21,12 @@ import {
   lerpLatLng,
   lerpBearingShortestArc,
   OrderStatus,
+  haversineDistanceMeters,
 } from '@logistics/shared-types';
 import { buildTopDownBikeDataUrl, buildTopDownBikeSvg } from '../lib/bikeMarkerIcon';
+import { resolveApiOrigin } from '../lib/runtime';
+
+export type TrackingMapStyleId = 'osm' | 'satellite' | 'dark' | 'street';
 
 export interface LiveTelemetryPoint {
   lat: number;
@@ -50,7 +62,88 @@ export interface LiveTrackingMapProps {
   isSimulating?: boolean;
 }
 
+const TRACKING_MAP_STYLE_STORAGE_KEY = 'bayniks-tracking-map-style';
 const OPENFREEMAP_POSITRON_STYLE_URL = 'https://tiles.openfreemap.org/styles/positron';
+
+const MAP_STYLE_OPTIONS: Array<{
+  id: TrackingMapStyleId;
+  label: string;
+  subtitle: string;
+  swatchBg: string;
+}> = [
+  { id: 'osm', label: 'Standard', subtitle: 'Classic OSM', swatchBg: 'bg-[#F5F2EB]' },
+  { id: 'satellite', label: 'Satellite', subtitle: 'Aerial imagery', swatchBg: 'bg-[#1E2923]' },
+  { id: 'dark', label: 'Dark', subtitle: 'Night navigation', swatchBg: 'bg-[#18181B]' },
+  { id: 'street', label: 'Street', subtitle: 'Clean light roads', swatchBg: 'bg-[#F2F3F5]' },
+];
+
+const OSM_STANDARD_STYLE: StyleSpecification = {
+  version: 8,
+  sources: {
+    'osm-standard-tiles': {
+      type: 'raster',
+      tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
+      tileSize: 256,
+      attribution: '© OpenStreetMap contributors',
+    },
+  },
+  layers: [
+    {
+      id: 'osm-standard-layer',
+      type: 'raster',
+      source: 'osm-standard-tiles',
+      minzoom: 0,
+      maxzoom: 19,
+    },
+  ],
+};
+
+const SATELLITE_STYLE: StyleSpecification = {
+  version: 8,
+  sources: {
+    'esri-world-imagery': {
+      type: 'raster',
+      tiles: [
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+      ],
+      tileSize: 256,
+      attribution: 'Tiles © Esri',
+    },
+  },
+  layers: [
+    {
+      id: 'esri-world-imagery-layer',
+      type: 'raster',
+      source: 'esri-world-imagery',
+      minzoom: 0,
+      maxzoom: 19,
+    },
+  ],
+};
+
+const DARK_RASTER_STYLE: StyleSpecification = {
+  version: 8,
+  sources: {
+    'carto-dark-tiles': {
+      type: 'raster',
+      tiles: [
+        'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
+        'https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
+      ],
+      tileSize: 256,
+      attribution: '© CARTO © OpenStreetMap',
+    },
+  },
+  layers: [
+    {
+      id: 'carto-dark-layer',
+      type: 'raster',
+      source: 'carto-dark-tiles',
+      minzoom: 0,
+      maxzoom: 19,
+    },
+  ],
+};
 
 const OSM_FALLBACK_STYLE: StyleSpecification = {
   version: 8,
@@ -90,7 +183,6 @@ function hasWebGLSupport(): boolean {
   }
 }
 
-/** Builds a geodesic GeoJSON polygon approximating a circle of `radiusKm` around `center`. */
 function buildRadiusPolygon(center: LatLng, radiusKm: number, steps = 64): number[][] {
   const coords: number[][] = [];
   const earthRadiusKm = 6371;
@@ -178,10 +270,6 @@ function createBikeIconElement(isAssignedRider: boolean, bearing = 0): HTMLEleme
   return el;
 }
 
-/**
- * Detects straight / linearly-interpolated polylines (like offline 5-point fallbacks)
- * so the map fetches true road-following OSRM driving geometry instead.
- */
 function isNearlyStraightPolyline(points: LatLng[]): boolean {
   if (points.length < 10) return true;
   const start = points[0]!;
@@ -201,6 +289,92 @@ function isNearlyStraightPolyline(points: LatLng[]): boolean {
   return maxDev < 0.00015;
 }
 
+async function fetchTrackingRoadRoute(
+  origin: LatLng,
+  destination: LatLng,
+  waypoints: LatLng[] = [],
+  signal?: AbortSignal
+): Promise<LatLng[] | null> {
+  // 1. Client Google Maps JS DirectionsService if loaded
+  const gMaps = typeof window !== 'undefined' ? (window as any).google?.maps : undefined;
+  if (gMaps?.DirectionsService) {
+    try {
+      const res = await Promise.race<any>([
+        new Promise((resolve, reject) => {
+          const svc = new gMaps.DirectionsService();
+          svc.route(
+            {
+              origin,
+              destination,
+              waypoints: waypoints.map((w) => ({ location: w, stopover: true })),
+              travelMode: gMaps.TravelMode?.DRIVING ?? 'DRIVING',
+            },
+            (result: any, status: string) => {
+              if (status === 'OK' && result?.routes?.[0]) resolve(result);
+              else reject(new Error(status));
+            }
+          );
+        }),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 3500)),
+      ]);
+      const pts: LatLng[] = [];
+      for (const leg of res?.routes?.[0]?.legs || []) {
+        for (const step of leg.steps || []) {
+          for (const pt of step.path || []) {
+            const lat = typeof pt.lat === 'function' ? pt.lat() : Number(pt.lat);
+            const lng = typeof pt.lng === 'function' ? pt.lng() : Number(pt.lng);
+            if (Number.isFinite(lat) && Number.isFinite(lng)) pts.push({ lat, lng });
+          }
+        }
+      }
+      if (pts.length >= 2) return pts;
+    } catch {
+      // Fall through to backend directions endpoint
+    }
+  }
+
+  // 2. Backend Google Directions API proxy (works on Standard Classic OSM too)
+  try {
+    const apiOrigin = resolveApiOrigin().replace(/\/+$/, '');
+    const wpParam =
+      waypoints.length > 0
+        ? `&waypoints=${encodeURIComponent(waypoints.map((w) => `${w.lat},${w.lng}`).join('|'))}`
+        : '';
+    const res = await fetch(
+      `${apiOrigin}/api/v1/maps/directions?originLat=${origin.lat}&originLng=${origin.lng}&destLat=${destination.lat}&destLng=${destination.lng}${wpParam}`,
+      { signal }
+    );
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.provider !== 'fallback' && Array.isArray(data?.path) && data.path.length >= 2) {
+        return data.path;
+      }
+    }
+  } catch {
+    // Fall through to OSRM
+  }
+
+  // 3. Public OSRM fallback
+  try {
+    const all = [origin, ...waypoints, destination];
+    const waypointKey = all.map((pt) => `${pt.lng.toFixed(5)},${pt.lat.toFixed(5)}`).join(';');
+    const res = await fetch(
+      `https://router.project-osrm.org/route/v1/driving/${waypointKey}?overview=full&geometries=geojson`,
+      { signal }
+    );
+    if (res.ok) {
+      const data = await res.json();
+      const coords = data?.routes?.[0]?.geometry?.coordinates;
+      if (Array.isArray(coords) && coords.length >= 2) {
+        return coords.map((c: [number, number]) => ({ lat: Number(c[1]), lng: Number(c[0]) }));
+      }
+    }
+  } catch {
+    // Ignore
+  }
+  return null;
+}
+
 const TRACKING_GOOGLE_LIGHT_STYLE: Array<Record<string, unknown>> = [
   { elementType: 'geometry', stylers: [{ color: '#f4f4f5' }] },
   { elementType: 'labels.icon', stylers: [{ visibility: 'off' }] },
@@ -210,6 +384,15 @@ const TRACKING_GOOGLE_LIGHT_STYLE: Array<Record<string, unknown>> = [
   { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#ffffff' }] },
   { featureType: 'road.highway', elementType: 'geometry', stylers: [{ color: '#e4e4e7' }] },
   { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#d4d4d8' }] },
+];
+
+const TRACKING_GOOGLE_DARK_STYLE: Array<Record<string, unknown>> = [
+  { elementType: 'geometry', stylers: [{ color: '#18181b' }] },
+  { elementType: 'labels.text.fill', stylers: [{ color: '#a1a1aa' }] },
+  { elementType: 'labels.text.stroke', stylers: [{ color: '#18181b' }] },
+  { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#27272a' }] },
+  { featureType: 'road.highway', elementType: 'geometry', stylers: [{ color: '#3f3f46' }] },
+  { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#09090b' }] },
 ];
 
 const GoogleTrackingOverlays: React.FC<{
@@ -371,17 +554,31 @@ const GoogleTrackingOverlays: React.FC<{
   return null;
 };
 
-export function LiveTrackingMap({
+interface TrackingMapViewportProps extends LiveTrackingMapProps {
+  mapStyle: TrackingMapStyleId;
+  onChangeMapStyle: (styleId: TrackingMapStyleId) => void;
+  activeRoutePoints: LatLng[];
+  isFullScreen?: boolean;
+  onOpenFullScreen?: () => void;
+  onCloseFullScreen?: () => void;
+}
+
+const TrackingMapViewport: React.FC<TrackingMapViewportProps> = ({
   pickup,
   stops,
-  encodedPolyline,
   riderTelemetry,
   nearbyBikes = [],
   pickupEtaMinutes,
   deliveryEtaLabel,
   status,
+  mapStyle,
+  onChangeMapStyle,
+  activeRoutePoints,
+  isFullScreen = false,
+  onOpenFullScreen,
+  onCloseFullScreen,
   className = '',
-}: LiveTrackingMapProps) {
+}) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const googleMapRef = useRef<google.maps.Map | null>(null);
@@ -390,15 +587,21 @@ export function LiveTrackingMap({
   const riderMarkerRef = useRef<maplibregl.Marker | null>(null);
   const nearbyMarkersRef = useRef<maplibregl.Marker[]>([]);
   const styleFallbackedRef = useRef(false);
+  const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
 
   const [followRider, setFollowRider] = useState(false);
-  const [roadRouteCoords, setRoadRouteCoords] = useState<LatLng[]>([]);
+  const [isStyleMenuOpen, setIsStyleMenuOpen] = useState(false);
   const [webGlAvailable] = useState<boolean>(() => hasWebGLSupport());
   const [clientMounted, setClientMounted] = useState(false);
   const [googleAuthFailed, setGoogleAuthFailed] = useState(false);
 
   const googleMapsApiKey = (process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || '').trim();
-  const useGoogleEngine = clientMounted && Boolean(googleMapsApiKey) && !googleAuthFailed;
+  // Classic OSM ('osm') uses real OpenStreetMap tiles; other styles use Google Maps when configured
+  const useGoogleEngine =
+    clientMounted &&
+    mapStyle !== 'osm' &&
+    Boolean(googleMapsApiKey) &&
+    !googleAuthFailed;
 
   useEffect(() => {
     setClientMounted(true);
@@ -409,70 +612,9 @@ export function LiveTrackingMap({
     };
   }, []);
 
-  // 1. Decode backend polyline if rich & road-following, else fall back to pickup -> stops
-  const baseRoutePoints = useMemo(() => {
-    if (encodedPolyline && encodedPolyline.trim().length > 0) {
-      try {
-        const pts = decodeGooglePolyline(encodedPolyline);
-        if (pts.length > 0) return pts;
-      } catch {
-        // Fallback below
-      }
-    }
-    return [pickup.location, ...stops.map((s) => s.dropoffLocation)];
-  }, [encodedPolyline, pickup.location, stops]);
-
-  const waypointKey = useMemo(() => {
-    const pts = [pickup.location, ...stops.map((s) => s.dropoffLocation)];
-    return pts.map((pt) => `${pt.lng.toFixed(5)},${pt.lat.toFixed(5)}`).join(';');
-  }, [pickup.location.lat, pickup.location.lng, stops]);
-
-  const hasTrueRoadPolyline = useMemo(
-    () => baseRoutePoints.length >= 10 && !isNearlyStraightPolyline(baseRoutePoints),
-    [baseRoutePoints]
-  );
-
-  // 2. Fetch real road geometry from OSRM whenever stored polyline is missing or straight
-  useEffect(() => {
-    if (hasTrueRoadPolyline) {
-      setRoadRouteCoords(baseRoutePoints);
-      return;
-    }
-
-    if (!waypointKey || !waypointKey.includes(';')) {
-      setRoadRouteCoords(baseRoutePoints);
-      return;
-    }
-
-    const controller = new AbortController();
-    fetch(
-      `https://router.project-osrm.org/route/v1/driving/${waypointKey}?overview=full&geometries=geojson`,
-      { signal: controller.signal }
-    )
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        const coords = data?.routes?.[0]?.geometry?.coordinates;
-        if (Array.isArray(coords) && coords.length >= 2) {
-          setRoadRouteCoords(
-            coords.map((c: [number, number]) => ({ lat: Number(c[1]), lng: Number(c[0]) }))
-          );
-        } else {
-          setRoadRouteCoords(baseRoutePoints);
-        }
-      })
-      .catch(() => {
-        setRoadRouteCoords(baseRoutePoints);
-      });
-
-    return () => controller.abort();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [waypointKey, hasTrueRoadPolyline]);
-
-  const activeRoutePoints = roadRouteCoords.length >= 2 ? roadRouteCoords : baseRoutePoints;
   const activeRoutePointsRef = useRef<LatLng[]>(activeRoutePoints);
   activeRoutePointsRef.current = activeRoutePoints;
 
-  // 3. Smooth 60fps interpolation refs for assigned rider marker
   const currentRenderPosRef = useRef<LatLng>(
     riderTelemetry ? { lat: riderTelemetry.lat, lng: riderTelemetry.lng } : pickup.location
   );
@@ -500,7 +642,38 @@ export function LiveTrackingMap({
     animStartRef.current = performance.now();
   }, [riderTelemetry?.lat, riderTelemetry?.lng, riderTelemetry?.bearing]);
 
-  // 4. Initialize real MapLibre GL JS street map fallback when Google Maps is inactive
+  const resolveMapLibreStyle = (styleId: TrackingMapStyleId): string | StyleSpecification => {
+    if (styleId === 'osm') return OSM_STANDARD_STYLE;
+    if (styleId === 'satellite') return SATELLITE_STYLE;
+    if (styleId === 'dark') return DARK_RASTER_STYLE;
+    return OPENFREEMAP_POSITRON_STYLE_URL;
+  };
+
+  const fitMapToBounds = (mapInstance?: maplibregl.Map | null) => {
+    const map = mapInstance || mapRef.current;
+    if (!map) return;
+
+    const bounds = new maplibregl.LngLatBounds();
+    bounds.extend([pickup.location.lng, pickup.location.lat]);
+    stops.forEach((s) => bounds.extend([s.dropoffLocation.lng, s.dropoffLocation.lat]));
+    activeRoutePoints.forEach((pt) => bounds.extend([pt.lng, pt.lat]));
+    nearbyBikes.slice(0, 6).forEach((b) => bounds.extend([b.lng, b.lat]));
+    if (riderTelemetry) {
+      bounds.extend([riderTelemetry.lng, riderTelemetry.lat]);
+    }
+
+    try {
+      map.fitBounds(bounds, {
+        padding: { top: 88, right: 56, bottom: 56, left: 56 },
+        maxZoom: 14.5,
+        duration: 550,
+      });
+    } catch {
+      // Ignore single-point fit failure
+    }
+  };
+
+  // Initialize MapLibre when active
   useEffect(() => {
     if (useGoogleEngine || !webGlAvailable || !containerRef.current || mapRef.current) return;
 
@@ -508,7 +681,7 @@ export function LiveTrackingMap({
 
     const map = new maplibregl.Map({
       container: containerRef.current,
-      style: OPENFREEMAP_POSITRON_STYLE_URL,
+      style: resolveMapLibreStyle(mapStyle),
       center: [pickup.location.lng, pickup.location.lat],
       zoom: 13.2,
       attributionControl: false,
@@ -595,7 +768,7 @@ export function LiveTrackingMap({
       } else {
         map.addSource('delivery-route', { type: 'geojson', data: routeGeoJson });
         map.addLayer({
-          id: 'delivery-route-line',
+          id: 'delivery-route-casing',
           type: 'line',
           source: 'delivery-route',
           layout: {
@@ -604,8 +777,22 @@ export function LiveTrackingMap({
           },
           paint: {
             'line-color': '#18181B',
-            'line-width': 4.5,
-            'line-opacity': 0.92,
+            'line-width': 7,
+            'line-opacity': 0.9,
+          },
+        });
+        map.addLayer({
+          id: 'delivery-route-line',
+          type: 'line',
+          source: 'delivery-route',
+          layout: {
+            'line-join': 'round',
+            'line-cap': 'round',
+          },
+          paint: {
+            'line-color': '#FF5722',
+            'line-width': 3.5,
+            'line-opacity': 1,
           },
         });
       }
@@ -629,32 +816,15 @@ export function LiveTrackingMap({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [webGlAvailable, useGoogleEngine]);
 
-  // Helper to fit route + pickup + stops cleanly in view
-  const fitMapToBounds = (mapInstance?: maplibregl.Map | null) => {
-    const map = mapInstance || mapRef.current;
-    if (!map) return;
+  // Apply MapLibre style changes live
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || useGoogleEngine) return;
+    styleFallbackedRef.current = false;
+    map.setStyle(resolveMapLibreStyle(mapStyle));
+  }, [mapStyle, useGoogleEngine]);
 
-    const bounds = new maplibregl.LngLatBounds();
-    bounds.extend([pickup.location.lng, pickup.location.lat]);
-    stops.forEach((s) => bounds.extend([s.dropoffLocation.lng, s.dropoffLocation.lat]));
-    activeRoutePoints.forEach((pt) => bounds.extend([pt.lng, pt.lat]));
-    nearbyBikes.slice(0, 6).forEach((b) => bounds.extend([b.lng, b.lat]));
-    if (riderTelemetry) {
-      bounds.extend([riderTelemetry.lng, riderTelemetry.lat]);
-    }
-
-    try {
-      map.fitBounds(bounds, {
-        padding: { top: 88, right: 56, bottom: 56, left: 56 },
-        maxZoom: 14.5,
-        duration: 600,
-      });
-    } catch {
-      // Ignore single-point fit failure
-    }
-  };
-
-  // Update GeoJSON route/radius layers whenever route updates
+  // Update GeoJSON route layer whenever route updates
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !map.isStyleLoaded()) return;
@@ -677,14 +847,14 @@ export function LiveTrackingMap({
               ]
             : [],
       });
-      if (activeRoutePoints.length >= 10) {
+      if (activeRoutePoints.length >= 10 && !followRider) {
         fitMapToBounds(map);
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeRoutePoints]);
 
-  // 5. Sync Pickup & Dropoff Markers with Image-2 Pill Badges
+  // Sync Pickup & Dropoff Markers
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -717,7 +887,7 @@ export function LiveTrackingMap({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pickup.location.lat, pickup.location.lng, stops, pickupEtaMinutes, deliveryEtaLabel]);
 
-  // 6. Sync 5km Nearby Bikes Markers
+  // Sync Nearby Bikes Markers
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -733,7 +903,7 @@ export function LiveTrackingMap({
     );
   }, [nearbyBikes]);
 
-  // 7. Smooth 60fps RAF loop for live assigned rider marker
+  // Smooth 60fps RAF loop for live assigned rider marker
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !riderTelemetry) {
@@ -785,11 +955,68 @@ export function LiveTrackingMap({
     return () => cancelAnimationFrame(animId);
   }, [riderTelemetry, followRider]);
 
+  const handleZoom = (delta: number) => {
+    if (googleMapRef.current) {
+      const currentZoom = googleMapRef.current.getZoom() ?? 13;
+      googleMapRef.current.setZoom(currentZoom + delta);
+    }
+    if (mapRef.current) {
+      if (delta > 0) mapRef.current.zoomIn({ duration: 250 });
+      else mapRef.current.zoomOut({ duration: 250 });
+    }
+  };
+
+  const handleRecenter = () => {
+    if (riderTelemetry) {
+      const nextFollow = !followRider;
+      setFollowRider(nextFollow);
+      if (!nextFollow) {
+        fitMapToBounds();
+      } else {
+        if (googleMapRef.current) {
+          googleMapRef.current.panTo({ lat: riderTelemetry.lat, lng: riderTelemetry.lng });
+          googleMapRef.current.setZoom(15);
+        }
+        if (mapRef.current) {
+          mapRef.current.flyTo({
+            center: [riderTelemetry.lng, riderTelemetry.lat],
+            zoom: 15,
+            duration: 500,
+          });
+        }
+      }
+    } else {
+      fitMapToBounds();
+    }
+  };
+
+  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement)?.closest('button')) return;
+    pointerDownPosRef.current = { x: e.clientX, y: e.clientY };
+  };
+
+  const handleCanvasPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (isFullScreen || !onOpenFullScreen) return;
+    if ((e.target as HTMLElement)?.closest('button')) return;
+    const start = pointerDownPosRef.current;
+    pointerDownPosRef.current = null;
+    if (!start) return;
+    const dist = Math.hypot(e.clientX - start.x, e.clientY - start.y);
+    if (dist < 6) {
+      onOpenFullScreen();
+    }
+  };
+
   return (
     <div
-      data-testid="live-tracking-map"
+      data-testid={isFullScreen ? 'live-tracking-fullscreen-canvas' : 'live-tracking-map'}
       data-map-engine={useGoogleEngine ? 'google' : 'maplibre'}
-      className={`relative w-full h-full bg-[#EEF2F5] overflow-hidden select-none ${className}`}
+      data-map-style={mapStyle}
+      onPointerDown={handleCanvasPointerDown}
+      onPointerUp={handleCanvasPointerUp}
+      className={`relative w-full h-full bg-[#EEF2F5] overflow-hidden select-none ${
+        !isFullScreen && onOpenFullScreen ? 'cursor-pointer' : ''
+      } ${className}`}
     >
       {useGoogleEngine ? (
         <div data-testid="live-tracking-google-canvas" className="w-full h-full">
@@ -799,7 +1026,14 @@ export function LiveTrackingMap({
               defaultZoom={13}
               gestureHandling="greedy"
               disableDefaultUI={true}
-              styles={TRACKING_GOOGLE_LIGHT_STYLE as any}
+              mapTypeId={mapStyle === 'satellite' ? 'hybrid' : 'roadmap'}
+              styles={
+                mapStyle === 'satellite'
+                  ? undefined
+                  : mapStyle === 'dark'
+                  ? (TRACKING_GOOGLE_DARK_STYLE as any)
+                  : (TRACKING_GOOGLE_LIGHT_STYLE as any)
+              }
               className="w-full h-full"
             >
               <GoogleTrackingOverlays
@@ -819,6 +1053,7 @@ export function LiveTrackingMap({
       ) : (
         <div
           data-testid="live-tracking-map-fallback"
+          onClick={() => !isFullScreen && onOpenFullScreen?.()}
           className="w-full h-full flex flex-col items-center justify-center bg-[#EEF2F5] text-slate-600 text-xs font-mono p-4 text-center"
         >
           <span>
@@ -830,54 +1065,361 @@ export function LiveTrackingMap({
         </div>
       )}
 
-      {/* Nearby 5km Bikes Pill (bottom-left) */}
+      {/* Top-Right Controls: Map Style Switcher & Full-Screen Expand / Close */}
+      <div className="absolute top-3.5 right-3.5 z-20 flex items-center gap-2">
+        <button
+          type="button"
+          data-testid="tracking-map-style-btn"
+          aria-label="Map style options"
+          onClick={(e) => {
+            e.stopPropagation();
+            setIsStyleMenuOpen((o) => !o);
+          }}
+          className="h-10 px-3 rounded-full bg-white/95 backdrop-blur-md border border-zinc-200 shadow-md text-zinc-900 text-[11px] font-bold flex items-center gap-1.5 hover:bg-zinc-50 cursor-pointer"
+        >
+          <Layers className="w-4 h-4 text-[#FF5722]" />
+          <span>{MAP_STYLE_OPTIONS.find((m) => m.id === mapStyle)?.label || 'Standard'}</span>
+        </button>
+
+        {!isFullScreen && onOpenFullScreen && (
+          <button
+            type="button"
+            data-testid="tracking-map-expand-btn"
+            aria-label="Open full map view"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenFullScreen();
+            }}
+            className="w-10 h-10 rounded-full bg-[#18181B] text-white border border-zinc-800 shadow-md flex items-center justify-center hover:bg-zinc-800 cursor-pointer"
+          >
+            <Maximize2 className="w-4 h-4 text-[#FF5722]" />
+          </button>
+        )}
+
+        {isFullScreen && onCloseFullScreen && (
+          <button
+            type="button"
+            aria-label="Close full map"
+            onClick={(e) => {
+              e.stopPropagation();
+              onCloseFullScreen();
+            }}
+            className="w-10 h-10 rounded-full bg-[#18181B] text-white border border-zinc-800 shadow-md flex items-center justify-center hover:bg-zinc-800 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        )}
+      </div>
+
+      {/* MAP STYLE Popover Menu */}
+      {isStyleMenuOpen && (
+        <div
+          data-testid="tracking-map-style-menu"
+          onClick={(e) => e.stopPropagation()}
+          className="absolute top-16 right-3.5 z-30 w-60 rounded-2xl bg-white/95 backdrop-blur-md border border-zinc-200 shadow-2xl p-3 space-y-2"
+        >
+          <div className="flex items-center justify-between px-1">
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-zinc-500">
+              MAP STYLE
+            </span>
+            <span className="text-[11px] font-bold text-[#FF5722]">
+              {MAP_STYLE_OPTIONS.find((m) => m.id === mapStyle)?.label}
+            </span>
+          </div>
+          <div className="space-y-1.5">
+            {MAP_STYLE_OPTIONS.map((opt) => {
+              const selected = mapStyle === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  data-testid={`tracking-map-style-option-${opt.id}`}
+                  onClick={() => {
+                    onChangeMapStyle(opt.id);
+                    setIsStyleMenuOpen(false);
+                  }}
+                  className={`w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-xl border text-left transition cursor-pointer ${
+                    selected
+                      ? 'bg-orange-50/70 border-[#FF5722] text-zinc-900'
+                      : 'bg-white border-zinc-100 text-zinc-700 hover:bg-zinc-50'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span
+                      className={`w-7 h-7 rounded-lg border border-zinc-200 shrink-0 ${opt.swatchBg}`}
+                    />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold leading-tight">{opt.label}</div>
+                      <div className="text-[10px] text-zinc-500 truncate">{opt.subtitle}</div>
+                    </div>
+                  </div>
+                  {selected && <Check className="w-4 h-4 text-[#FF5722] shrink-0" />}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Nearby 5km Bikes / Live Tracking Pill (bottom-left) */}
       <div
         data-testid="nearby-bikes-badge"
         className="absolute bottom-4 left-4 z-20 px-3 py-1.5 rounded-full bg-[#18181B]/95 backdrop-blur-md border border-zinc-800 shadow-sm text-[11px] font-semibold text-white flex items-center gap-1.5"
       >
         <span className="w-2 h-2 rounded-full bg-[#FF5722]" />
         <span>
-          {nearbyBikes.length > 0
+          {riderTelemetry
+            ? 'Live Rider GPS • Tap map to expand'
+            : nearbyBikes.length > 0
             ? `${nearbyBikes.length} bike${nearbyBikes.length === 1 ? '' : 's'} within 5km`
             : '5km radius around pickup'}
         </span>
       </div>
 
-      {/* Bottom-Right Circular GPS Recenter Button */}
-      <button
-        type="button"
-        onClick={() => {
-          if (riderTelemetry) {
-            const nextFollow = !followRider;
-            setFollowRider(nextFollow);
-            if (!nextFollow) {
-              fitMapToBounds();
-            } else {
-              if (googleMapRef.current) {
-                googleMapRef.current.panTo({ lat: riderTelemetry.lat, lng: riderTelemetry.lng });
-                googleMapRef.current.setZoom(15);
-              }
-              if (mapRef.current) {
-                mapRef.current.flyTo({
-                  center: [riderTelemetry.lng, riderTelemetry.lat],
-                  zoom: 15,
-                  duration: 500,
-                });
-              }
-            }
-          } else {
-            fitMapToBounds();
-          }
-        }}
-        aria-label="Recenter map"
-        className={`absolute bottom-4 right-4 z-20 w-11 h-11 rounded-full shadow-md border flex items-center justify-center transition active:scale-95 cursor-pointer ${
-          followRider
-            ? 'bg-[#18181B] text-[#FF5722] border-[#18181B]'
-            : 'bg-white text-zinc-900 border-zinc-200 hover:bg-zinc-50'
-        }`}
-      >
-        <Crosshair className="w-5 h-5" />
-      </button>
+      {/* Bottom-Right Zoom & GPS Recenter Controls */}
+      <div className="absolute bottom-4 right-4 z-20 flex flex-col items-center gap-2">
+        {isFullScreen && (
+          <div className="flex flex-col rounded-2xl overflow-hidden border border-zinc-200 shadow-md bg-white">
+            <button
+              type="button"
+              aria-label="Zoom in"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleZoom(1);
+              }}
+              className="w-10 h-10 flex items-center justify-center text-zinc-900 hover:bg-zinc-50 border-b border-zinc-200 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              aria-label="Zoom out"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleZoom(-1);
+              }}
+              className="w-10 h-10 flex items-center justify-center text-zinc-900 hover:bg-zinc-50 cursor-pointer"
+            >
+              <Minus className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            handleRecenter();
+          }}
+          aria-label="Recenter map"
+          className={`w-11 h-11 rounded-full shadow-md border flex items-center justify-center transition active:scale-95 cursor-pointer ${
+            followRider
+              ? 'bg-[#18181B] text-[#FF5722] border-[#18181B]'
+              : 'bg-white text-zinc-900 border-zinc-200 hover:bg-zinc-50'
+          }`}
+        >
+          <Crosshair className="w-5 h-5" />
+        </button>
+      </div>
     </div>
+  );
+};
+
+export function LiveTrackingMap(props: LiveTrackingMapProps) {
+  const { pickup, stops, encodedPolyline, riderTelemetry, status } = props;
+
+  const [mapStyle, setMapStyle] = useState<TrackingMapStyleId>(() => {
+    if (typeof window === 'undefined') return 'osm';
+    try {
+      const saved = localStorage.getItem(TRACKING_MAP_STYLE_STORAGE_KEY);
+      if (saved === 'osm' || saved === 'satellite' || saved === 'dark' || saved === 'street') {
+        return saved;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return 'osm';
+  });
+
+  const [isFullScreen, setIsFullScreen] = useState(false);
+  const [roadRouteCoords, setRoadRouteCoords] = useState<LatLng[]>([]);
+  const lastRoutedOriginRef = useRef<LatLng | null>(null);
+  const lastRoutedTargetKeyRef = useRef<string>('');
+  const lastRoutedAtRef = useRef<number>(0);
+
+  const handleStyleChange = (styleId: TrackingMapStyleId) => {
+    setMapStyle(styleId);
+    try {
+      localStorage.setItem(TRACKING_MAP_STYLE_STORAGE_KEY, styleId);
+    } catch {
+      // Ignore
+    }
+  };
+
+  useEffect(() => {
+    if (!isFullScreen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsFullScreen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isFullScreen]);
+
+  const baseRoutePoints = useMemo(() => {
+    if (encodedPolyline && encodedPolyline.trim().length > 0) {
+      try {
+        const pts = decodeGooglePolyline(encodedPolyline);
+        if (pts.length > 0) return pts;
+      } catch {
+        // Fallback below
+      }
+    }
+    return [pickup.location, ...stops.map((s) => s.dropoffLocation)];
+  }, [encodedPolyline, pickup.location, stops]);
+
+  const activeStop = useMemo(
+    () => stops.find((s) => s.status !== 'delivered') || stops[stops.length - 1],
+    [stops]
+  );
+
+  // Determine live route origin/destination/waypoints based on rider position & order phase
+  const liveRouteEndpoints = useMemo(() => {
+    const dest = activeStop?.dropoffLocation || pickup.location;
+    if (riderTelemetry && (status === 'in_transit' || status === 'arrived_dropoff')) {
+      return {
+        origin: { lat: riderTelemetry.lat, lng: riderTelemetry.lng },
+        destination: dest,
+        waypoints: [] as LatLng[],
+      };
+    }
+    if (riderTelemetry && (status === 'rider_assigned' || status === 'arrived_pickup')) {
+      return {
+        origin: { lat: riderTelemetry.lat, lng: riderTelemetry.lng },
+        destination: dest,
+        waypoints: [pickup.location],
+      };
+    }
+    return {
+      origin: pickup.location,
+      destination: dest,
+      waypoints: stops
+        .slice(0, -1)
+        .filter((s) => s.status !== 'delivered')
+        .map((s) => s.dropoffLocation),
+    };
+  }, [riderTelemetry, status, pickup.location, activeStop, stops]);
+
+  const hasTrueBasePolyline = useMemo(
+    () =>
+      !riderTelemetry &&
+      baseRoutePoints.length >= 10 &&
+      !isNearlyStraightPolyline(baseRoutePoints),
+    [riderTelemetry, baseRoutePoints]
+  );
+
+  // Fetch true Google Maps / OSRM road route and keep previous road route sticky across live ticks
+  useEffect(() => {
+    if (hasTrueBasePolyline) {
+      setRoadRouteCoords(baseRoutePoints);
+      return;
+    }
+
+    const targetKey = `${liveRouteEndpoints.destination.lat.toFixed(4)},${liveRouteEndpoints.destination.lng.toFixed(4)}|${status}`;
+    const targetChanged = targetKey !== lastRoutedTargetKeyRef.current;
+
+    if (!targetChanged && lastRoutedOriginRef.current && roadRouteCoords.length >= 10) {
+      const movedMeters = haversineDistanceMeters(
+        lastRoutedOriginRef.current,
+        liveRouteEndpoints.origin
+      );
+      const elapsed = Date.now() - lastRoutedAtRef.current;
+      if (movedMeters < 60 || elapsed < 10000) {
+        return;
+      }
+    }
+
+    lastRoutedTargetKeyRef.current = targetKey;
+    lastRoutedOriginRef.current = liveRouteEndpoints.origin;
+    lastRoutedAtRef.current = Date.now();
+
+    const controller = new AbortController();
+    fetchTrackingRoadRoute(
+      liveRouteEndpoints.origin,
+      liveRouteEndpoints.destination,
+      liveRouteEndpoints.waypoints,
+      controller.signal
+    ).then((pts) => {
+      if (!controller.signal.aborted && pts && pts.length >= 2) {
+        setRoadRouteCoords(pts);
+      }
+    });
+
+    return () => controller.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    hasTrueBasePolyline,
+    liveRouteEndpoints.origin.lat,
+    liveRouteEndpoints.origin.lng,
+    liveRouteEndpoints.destination.lat,
+    liveRouteEndpoints.destination.lng,
+    status,
+  ]);
+
+  const activeRoutePoints = roadRouteCoords.length >= 2 ? roadRouteCoords : baseRoutePoints;
+
+  return (
+    <>
+      <TrackingMapViewport
+        {...props}
+        mapStyle={mapStyle}
+        onChangeMapStyle={handleStyleChange}
+        activeRoutePoints={activeRoutePoints}
+        isFullScreen={false}
+        onOpenFullScreen={() => setIsFullScreen(true)}
+      />
+
+      {isFullScreen && (
+        <div
+          data-testid="tracking-full-map-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Full screen live delivery map"
+          className="fixed inset-0 z-50 bg-white flex flex-col"
+        >
+          <div className="px-4 py-3 bg-[#18181B] text-white flex items-center justify-between border-b border-zinc-800 shrink-0">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#FF5722] shrink-0" />
+              <div className="min-w-0">
+                <div className="text-xs font-extrabold uppercase tracking-wider truncate">
+                  Live Delivery Map
+                </div>
+                <div className="text-[11px] text-zinc-400 truncate">
+                  {pickup.address} → {activeStop?.dropoffAddress || 'Destination'}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsFullScreen(false)}
+              className="px-3 py-1.5 rounded-full bg-zinc-800 hover:bg-zinc-700 text-xs font-bold text-white cursor-pointer shrink-0"
+            >
+              Done
+            </button>
+          </div>
+
+          <div className="flex-1 relative">
+            <TrackingMapViewport
+              {...props}
+              className="h-full"
+              mapStyle={mapStyle}
+              onChangeMapStyle={handleStyleChange}
+              activeRoutePoints={activeRoutePoints}
+              isFullScreen={true}
+              onCloseFullScreen={() => setIsFullScreen(false)}
+            />
+          </div>
+        </div>
+      )}
+    </>
   );
 }

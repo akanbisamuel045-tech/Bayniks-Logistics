@@ -256,17 +256,15 @@ describe('Customer Web Mobile Redesign Suite (7 Reference Screens)', () => {
       expect(container.querySelector('[data-testid="desktop-only-dispatch-meta"]')).toBeNull();
     });
 
-    it('renders compact mobile/tablet Parcel Size & Paystack Fare controls without desktop-only blocks', async () => {
+    it('renders Paystack Fare summary without Parcel Size selector or desktop-only blocks', async () => {
       global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 404 });
       const { container } = render(<BookingForm onRouteUpdated={vi.fn()} />);
 
       expect(container.querySelector('[data-testid="desktop-only-payment-fare"]')).toBeNull();
+      expect(container.querySelector('[data-testid="mobile-package-size-selector"]')).toBeNull();
 
-      const mobileSizeBlock = container.querySelector('[data-testid="mobile-package-size-selector"]');
       const mobilePayFareBlock = container.querySelector('[data-testid="mobile-payment-fare-summary"]');
-      expect(mobileSizeBlock).not.toBeNull();
       expect(mobilePayFareBlock).not.toBeNull();
-      expect(mobileSizeBlock?.className).not.toContain('lg:hidden');
       expect(mobilePayFareBlock?.className).not.toContain('lg:hidden');
 
       const continueBtn = screen.getByRole('button', { name: /continue payment/i }) as HTMLButtonElement;
@@ -280,7 +278,6 @@ describe('Customer Web Mobile Redesign Suite (7 Reference Screens)', () => {
       const parsed = JSON.parse(stored!);
       expect(parsed.totalFareKobo).toBeGreaterThan(0);
       expect(parsed.paymentMethod).toBe('card_bank');
-      expect(parsed.packageSize).toBe('medium');
     });
 
     it('matches SSR initial markup in MobileCustomerMap without hydration mismatch', () => {

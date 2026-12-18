@@ -238,6 +238,9 @@ export function CheckoutConfirmationView({
         body: JSON.stringify({
           vehicleType: 'bike',
           paymentMethod: apiPaymentMethod,
+          ...(effectiveShipmentData.scheduledFor
+            ? { scheduledFor: effectiveShipmentData.scheduledFor }
+            : {}),
           pickup: {
             address: effectiveShipmentData.pickupAddress,
             landmark: effectiveShipmentData.pickupLandmark,
@@ -524,53 +527,23 @@ export function CheckoutConfirmationView({
               </div>
             </div>
           </div>
+          {effectiveShipmentData.scheduledFor && (
+            <div
+              data-testid="checkout-scheduled-badge"
+              className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between text-xs"
+            >
+              <span className="font-bold text-[#FF5722] uppercase tracking-wider text-[10px]">
+                Scheduled Delivery
+              </span>
+              <span className="font-semibold text-slate-900">
+                {effectiveShipmentData.scheduledDateLabel || new Date(effectiveShipmentData.scheduledFor).toLocaleDateString()}
+                {effectiveShipmentData.scheduledTimeLabel ? ` • ${effectiveShipmentData.scheduledTimeLabel}` : ''}
+              </span>
+            </div>
+          )}
         </div>
 
-        {/* 2. Package Specifications Card */}
-        <div className="p-4 rounded-3xl border flex items-center justify-between bg-white border-slate-200 shadow-sm">
-          <div>
-            <span className="text-[10px] font-mono uppercase text-slate-500 block">
-              Item & Specifications
-            </span>
-            <div className="text-xs font-extrabold text-slate-900 mt-0.5">
-              {effectiveShipmentData.packageDescription}
-            </div>
-            <div className="text-[11px] text-slate-500 font-mono mt-0.5 capitalize">
-              Size: {effectiveShipmentData.packageSize} •{' '}
-              {effectiveShipmentData.isFragile && 'Fragile • '}
-              {effectiveShipmentData.isPriority && 'Priority SLA • '}
-              {effectiveShipmentData.hasCargoCover && '₦500k Insured'}
-            </div>
-          </div>
-
-          <div className="w-10 h-10 rounded-2xl bg-bayniks-orange/15 text-bayniks-orange flex items-center justify-center shrink-0">
-            <Package className="w-5 h-5" />
-          </div>
-        </div>
-
-        {/* 3. Paystack Only Payment Banner */}
-        <div
-          data-testid="checkout-paystack-only-card"
-          className="p-4 rounded-2xl border border-zinc-200 bg-[#18181B] text-white flex items-center justify-between gap-3"
-        >
-          <div className="flex items-center space-x-3">
-            <div className="w-9 h-9 rounded-xl bg-white/10 text-[#FF5722] flex items-center justify-center">
-              <CreditCard className="w-4 h-4" />
-            </div>
-            <div>
-              <div className="text-xs font-extrabold text-white">Pay with Paystack</div>
-              <div className="text-[11px] text-zinc-400 mt-0.5">
-                Card, Bank Transfer, or USSD • Instant Dispatch
-              </div>
-            </div>
-          </div>
-
-          <span className="text-[10px] font-mono font-bold text-[#FF5722] uppercase">
-            Paystack
-          </span>
-        </div>
-
-        {/* 4. Total Fare Calculation Banner */}
+        {/* Total Fare Calculation Banner */}
         <div className="p-4 rounded-2xl bg-orange-50/80 border border-orange-200 flex items-center justify-between">
           <div>
             <span className="text-[10px] font-mono uppercase text-slate-500 block font-semibold">

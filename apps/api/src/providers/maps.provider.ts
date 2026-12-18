@@ -14,9 +14,71 @@ export interface RouteCalculationResult {
   legs: RouteLeg[];
 }
 
+export interface NavigationStep {
+  instruction: string;
+  distanceMeters: number;
+  distanceText: string;
+  durationSeconds: number;
+  durationText: string;
+  maneuver?: string;
+  startLocation: LatLng;
+  endLocation: LatLng;
+}
+
+export interface NavigationDirectionsResult {
+  provider: 'google' | 'osrm' | 'fallback';
+  distanceKm: number;
+  durationMinutes: number;
+  distanceText: string;
+  durationText: string;
+  encodedPolyline: string;
+  path: LatLng[];
+  steps: NavigationStep[];
+}
+
 export interface IMapsProvider {
   autocomplete(query: string): Promise<PlacePrediction[]>;
   calculateRoute(pickup: LatLng, stops: LatLng[]): Promise<RouteCalculationResult>;
+  getDirections(
+    origin: LatLng,
+    destination: LatLng,
+    waypoints?: LatLng[]
+  ): Promise<NavigationDirectionsResult>;
+}
+
+function stripHtmlInstructions(html: string): string {
+  return html
+    .replace(/<div[^>]*>/gi, '. ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function formatDistanceText(meters: number): string {
+  if (meters >= 1000) {
+    return `${(meters / 1000).toFixed(1)} km`;
+  }
+  return `${Math.max(10, Math.round(meters / 10) * 10)} m`;
+}
+
+function formatDurationText(seconds: number): string {
+  const mins = Math.max(1, Math.round(seconds / 60));
+  return `${mins} min${mins === 1 ? '' : 's'}`;
+}
+
+function appendUniquePathPoints(target: LatLng[], incoming: LatLng[]): void {
+  for (const pt of incoming) {
+    const last = target[target.length - 1];
+    if (
+      !last ||
+      Math.abs(last.lat - pt.lat) > 1e-6 ||
+      Math.abs(last.lng - pt.lng) > 1e-6
+    ) {
+      target.push(pt);
+    }
+  }
 }
 
 /**
@@ -711,6 +773,124 @@ export class OfflineMapsProvider implements IMapsProvider {
       lng: item.lng,
     };
   }
+
+  async getDirections(
+    origin: LatLng,
+    destination: LatLng,
+    waypoints: LatLng[] = []
+  ): Promise<NavigationDirectionsResult> {
+    const allWaypoints = [origin, ...waypoints, destination];
+
+    if (
+      process.env.NODE_ENV !== 'test' &&
+      !process.env.VITEST &&
+      typeof fetch === 'function'
+    ) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 4500);
+      try {
+        const coordStr = allWaypoints.map((pt) => `${pt.lng},${pt.lat}`).join(';');
+        const url = `https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=full&geometries=geojson&steps=true`;
+        const res = await fetch(url, { signal: controller.signal });
+        if (res.ok) {
+          const data = (await res.json()) as {
+            code?: string;
+            routes?: Array<{
+              distance?: number;
+              duration?: number;
+              geometry?: { coordinates?: Array<[number, number]> };
+              legs?: Array<{
+                steps?: Array<{
+                  distance?: number;
+                  duration?: number;
+                  name?: string;
+                  maneuver?: {
+                    type?: string;
+                    modifier?: string;
+                    location?: [number, number];
+                  };
+                }>;
+              }>;
+            }>;
+          };
+          const best = data?.routes?.[0];
+          const rawCoords = best?.geometry?.coordinates;
+          if (data?.code === 'Ok' && Array.isArray(rawCoords) && rawCoords.length >= 2) {
+            const path: LatLng[] = rawCoords.map(([lng, lat]) => ({
+              lat: Number(lat.toFixed(6)),
+              lng: Number(lng.toFixed(6)),
+            }));
+            const totalMeters = best?.distance || 0;
+            const totalSeconds = best?.duration || 0;
+            const steps: NavigationStep[] = [];
+            for (const leg of best?.legs || []) {
+              for (const step of leg.steps || []) {
+                const distM = Math.round(step.distance || 0);
+                const durS = Math.round(step.duration || 0);
+                const type = step.maneuver?.type || 'continue';
+                const mod = step.maneuver?.modifier ? ` ${step.maneuver.modifier}` : '';
+                const road = step.name ? ` onto ${step.name}` : '';
+                const loc = step.maneuver?.location;
+                const startLoc: LatLng = loc ? { lat: loc[1], lng: loc[0] } : origin;
+                steps.push({
+                  instruction: `${type.charAt(0).toUpperCase() + type.slice(1)}${mod}${road}`.trim(),
+                  distanceMeters: distM,
+                  distanceText: formatDistanceText(distM),
+                  durationSeconds: durS,
+                  durationText: formatDurationText(durS),
+                  maneuver: step.maneuver?.modifier
+                    ? `${type}-${step.maneuver.modifier}`
+                    : type,
+                  startLocation: startLoc,
+                  endLocation: startLoc,
+                });
+              }
+            }
+            return {
+              provider: 'osrm',
+              distanceKm: Number((totalMeters / 1000).toFixed(2)),
+              durationMinutes: Math.max(1, Math.round(totalSeconds / 60)),
+              distanceText: formatDistanceText(totalMeters),
+              durationText: formatDurationText(totalSeconds),
+              encodedPolyline: encodePolyline(path),
+              path,
+              steps,
+            };
+          }
+        }
+      } catch {
+        // Fall through to deterministic offline fallback
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    const fallback = await this.calculateRoute(origin, [...waypoints, destination]);
+    const path = decodePolyline(fallback.encodedPolyline);
+    const totalMeters = Math.round(fallback.distanceKm * 1000);
+    const totalSeconds = Math.max(60, Math.round(fallback.durationMinutes * 60));
+    return {
+      provider: 'fallback',
+      distanceKm: fallback.distanceKm,
+      durationMinutes: fallback.durationMinutes,
+      distanceText: formatDistanceText(totalMeters),
+      durationText: formatDurationText(totalSeconds),
+      encodedPolyline: fallback.encodedPolyline,
+      path: path.length >= 2 ? path : [origin, destination],
+      steps: [
+        {
+          instruction: 'Head toward destination',
+          distanceMeters: totalMeters,
+          distanceText: formatDistanceText(totalMeters),
+          durationSeconds: totalSeconds,
+          durationText: formatDurationText(totalSeconds),
+          maneuver: 'straight',
+          startLocation: origin,
+          endLocation: destination,
+        },
+      ],
+    };
+  }
 }
 
 /**
@@ -891,6 +1071,110 @@ export class GoogleMapsProvider implements IMapsProvider {
       };
     } catch {
       return this.fallbackProvider.calculateRoute(pickup, stops);
+    }
+  }
+
+  async getDirections(
+    origin: LatLng,
+    destination: LatLng,
+    waypoints: LatLng[] = []
+  ): Promise<NavigationDirectionsResult> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const wpParam =
+        waypoints.length > 0
+          ? `&waypoints=${waypoints.map((w) => `${w.lat},${w.lng}`).join('|')}`
+          : '';
+      const url = `https://maps.googleapis.com/maps/api/directions/json?origin=${origin.lat},${origin.lng}&destination=${destination.lat},${destination.lng}${wpParam}&mode=driving&units=metric&key=${this.apiKey}`;
+      const response = await fetch(url, { signal: controller.signal });
+      if (!response.ok) {
+        return this.fallbackProvider.getDirections(origin, destination, waypoints);
+      }
+
+      const data = (await response.json()) as {
+        status?: string;
+        routes?: Array<{
+          overview_polyline?: { points?: string };
+          legs?: Array<{
+            distance?: { value?: number; text?: string };
+            duration?: { value?: number; text?: string };
+            steps?: Array<{
+              html_instructions?: string;
+              maneuver?: string;
+              distance?: { value?: number; text?: string };
+              duration?: { value?: number; text?: string };
+              start_location?: { lat?: number; lng?: number };
+              end_location?: { lat?: number; lng?: number };
+              polyline?: { points?: string };
+            }>;
+          }>;
+        }>;
+      };
+
+      const route = data.routes?.[0];
+      if (data.status !== 'OK' || !route) {
+        return this.fallbackProvider.getDirections(origin, destination, waypoints);
+      }
+
+      let totalMeters = 0;
+      let totalSeconds = 0;
+      const steps: NavigationStep[] = [];
+      const detailedPath: LatLng[] = [];
+
+      for (const leg of route.legs || []) {
+        totalMeters += leg.distance?.value || 0;
+        totalSeconds += leg.duration?.value || 0;
+        for (const step of leg.steps || []) {
+          const stepMeters = step.distance?.value || 0;
+          const stepSeconds = step.duration?.value || 0;
+          const startLoc: LatLng = {
+            lat: Number(step.start_location?.lat ?? origin.lat),
+            lng: Number(step.start_location?.lng ?? origin.lng),
+          };
+          const endLoc: LatLng = {
+            lat: Number(step.end_location?.lat ?? destination.lat),
+            lng: Number(step.end_location?.lng ?? destination.lng),
+          };
+          steps.push({
+            instruction: stripHtmlInstructions(step.html_instructions || 'Continue'),
+            distanceMeters: stepMeters,
+            distanceText: step.distance?.text || formatDistanceText(stepMeters),
+            durationSeconds: stepSeconds,
+            durationText: step.duration?.text || formatDurationText(stepSeconds),
+            maneuver: step.maneuver,
+            startLocation: startLoc,
+            endLocation: endLoc,
+          });
+          if (step.polyline?.points) {
+            appendUniquePathPoints(detailedPath, decodePolyline(step.polyline.points));
+          }
+        }
+      }
+
+      const overviewPoints = route.overview_polyline?.points
+        ? decodePolyline(route.overview_polyline.points)
+        : [];
+      const path = detailedPath.length >= 2 ? detailedPath : overviewPoints;
+      if (path.length < 2) {
+        return this.fallbackProvider.getDirections(origin, destination, waypoints);
+      }
+
+      const encodedPolyline = route.overview_polyline?.points || encodePolyline(path);
+      return {
+        provider: 'google',
+        distanceKm: Number((totalMeters / 1000).toFixed(2)),
+        durationMinutes: Math.max(1, Math.round(totalSeconds / 60)),
+        distanceText: formatDistanceText(totalMeters),
+        durationText: formatDurationText(totalSeconds),
+        encodedPolyline,
+        path,
+        steps,
+      };
+    } catch {
+      return this.fallbackProvider.getDirections(origin, destination, waypoints);
+    } finally {
+      clearTimeout(timer);
     }
   }
 }

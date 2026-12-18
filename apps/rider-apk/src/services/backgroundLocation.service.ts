@@ -36,6 +36,8 @@ export interface TelemetryTransmissionResult {
 export class BackgroundLocationService {
   private activeWatcherId: string | null = null;
   private browserWatchId: number | null = null;
+  private heartbeatIntervalId: ReturnType<typeof setInterval> | null = null;
+  private lastKnownPing: RiderLocationPing | null = null;
   private currentOptions: ForegroundTrackingOptions | null = null;
   private lastTransmitAt = 0;
 
@@ -155,6 +157,7 @@ export class BackgroundLocationService {
       batteryLevel
     );
     options.onLocation?.(ping);
+    this.lastKnownPing = ping;
 
     const minIntervalMs = options.getMinEmitIntervalMs ? options.getMinEmitIntervalMs() : 0;
     const now = Date.now();
@@ -173,12 +176,43 @@ export class BackgroundLocationService {
     options.onTransmissionResult?.(result);
   }
 
+  private startHeartbeat(options: ForegroundTrackingOptions): void {
+    if (this.heartbeatIntervalId) {
+      clearInterval(this.heartbeatIntervalId);
+    }
+    this.heartbeatIntervalId = setInterval(async () => {
+      if (!this.currentOptions) return;
+      const now = Date.now();
+      if (this.lastTransmitAt > 0 && now - this.lastTransmitAt < 9000) {
+        return;
+      }
+      if (!this.lastKnownPing) return;
+
+      const freshPing: RiderLocationPing = {
+        ...this.lastKnownPing,
+        orderId: options.orderId,
+        trackingCode: options.trackingCode,
+        timestamp: now,
+      };
+      this.lastTransmitAt = now;
+      const activeSocket = options.getSocket ? options.getSocket() : options.socket;
+      const result = await this.transmitTelemetryPing(
+        freshPing,
+        activeSocket,
+        options.authToken,
+        options.apiBaseUrl ?? ''
+      );
+      options.onTransmissionResult?.(result);
+    }, 10000);
+  }
+
   /**
    * Starts persistent Android Foreground Geolocation Service with sticky notification.
    */
   public async startForegroundDeliveryTracking(options: ForegroundTrackingOptions): Promise<string> {
     this.currentOptions = options;
     this.lastTransmitAt = 0;
+    this.startHeartbeat(options);
 
     // Check if running on native Capacitor platform
     const isNative = Capacitor.isNativePlatform();
@@ -191,7 +225,7 @@ export class BackgroundLocationService {
             backgroundMessage: 'Streaming live GPS to customer — Keep service active',
             requestPermissions: true,
             stale: false,
-            distanceFilter: 15, // 15 meters filter for battery efficiency
+            distanceFilter: 5, // 5 meters filter for responsive live customer tracking
           },
           async (location?: NativeLocation, error?: CallbackError) => {
             if (error) {
@@ -245,6 +279,11 @@ export class BackgroundLocationService {
    */
   public async stopForegroundDeliveryTracking(): Promise<void> {
     this.lastTransmitAt = 0;
+    this.lastKnownPing = null;
+    if (this.heartbeatIntervalId) {
+      clearInterval(this.heartbeatIntervalId);
+      this.heartbeatIntervalId = null;
+    }
     if (this.activeWatcherId) {
       if (Capacitor.isNativePlatform() && !this.activeWatcherId.startsWith('browser-')) {
         try {

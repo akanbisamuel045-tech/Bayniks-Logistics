@@ -38,6 +38,9 @@ export interface NewShipmentData {
   isPriority: boolean;
   hasCargoCover: boolean;
   totalFareKobo: number;
+  scheduledFor?: string;
+  scheduledDateLabel?: string;
+  scheduledTimeLabel?: string;
   paymentMethod?: 'pay_on_pickup' | 'wallet' | 'card_bank' | 'pay_on_delivery';
   pickupLocation?: { lat: number; lng: number };
   dropoffLocation?: { lat: number; lng: number };
@@ -143,7 +146,7 @@ export function NewShipmentForm({
     if (user?.fullName) setSenderName((prev) => prev || user.fullName || '');
     if (user?.phone) setSenderPhone((prev) => prev || user.phone || '');
   }, [isTest]);
-  const [packageSize, setPackageSize] = useState<PackageSize>(initialData?.packageSize || 'medium');
+  const [packageSize] = useState<PackageSize>(initialData?.packageSize || 'medium');
   const [isFragile, setIsFragile] = useState(initialData?.isFragile || false);
   const [isPriority, setIsPriority] = useState(initialData?.isPriority || false);
   const [hasCargoCover, setHasCargoCover] = useState(initialData?.hasCargoCover ?? true);
@@ -271,22 +274,7 @@ export function NewShipmentForm({
   const fareBreakdown = useMemo(() => {
     const baseRateKobo = liveRouteBaseKobo ?? 350000; // Authoritative API route fare or ₦3,500.00 baseline
 
-    let sizeSurchargeKobo = 0;
-    switch (packageSize) {
-      case 'small':
-        sizeSurchargeKobo = 0; // ₦0
-        break;
-      case 'medium':
-        sizeSurchargeKobo = 70000; // ₦700.00
-        break;
-      case 'large':
-        sizeSurchargeKobo = 150000; // ₦1,500.00
-        break;
-      case 'freight':
-        sizeSurchargeKobo = 350000; // ₦3,500.00
-        break;
-    }
-
+    const sizeSurchargeKobo = 0;
     const fragileKobo = isFragile ? 30000 : 0; // ₦300.00
     const priorityKobo = isPriority ? 50000 : 0; // ₦500.00
     const insuranceKobo = hasCargoCover ? 20000 : 0; // ₦200.00
@@ -302,7 +290,7 @@ export function NewShipmentForm({
       insuranceKobo,
       totalKobo,
     };
-  }, [packageSize, isFragile, isPriority, hasCargoCover]);
+  }, [liveRouteBaseKobo, isFragile, isPriority, hasCargoCover]);
 
   const handleBack = () => {
     if (onBackClick) {
@@ -652,11 +640,11 @@ export function NewShipmentForm({
             </div>
           </div>
 
-          {/* Section 3: Package Specifications & Size Cards */}
+          {/* Section 3: Package Details & Handling */}
           <div className="p-5 rounded-3xl border border-slate-200 bg-white shadow-sm space-y-4">
             <div className="flex items-center space-x-2 pb-2 border-b border-slate-100">
               <Package className="w-4 h-4 text-bayniks-orange shrink-0" />
-              <h2 className="text-sm font-extrabold text-slate-900 tracking-tight">3. Package Specifications &amp; Weight Tier</h2>
+              <h2 className="text-sm font-extrabold text-slate-900 tracking-tight">3. Package Details &amp; Handling</h2>
             </div>
 
             <div>
@@ -672,72 +660,6 @@ export function NewShipmentForm({
                 required
                 className="w-full text-xs font-semibold px-4 py-3 rounded-2xl border border-slate-300 bg-slate-50 text-slate-900 focus:bg-white placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-bayniks-orange focus:border-bayniks-orange transition shadow-xs"
               />
-            </div>
-
-            {/* Size Selector Cards */}
-            <div>
-              <span className="block text-xs font-bold text-slate-700 mb-2">Select Package Tier</span>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <button
-                  type="button"
-                  onClick={() => setPackageSize('small')}
-                  className={`p-3.5 rounded-2xl border text-left transition ${
-                    packageSize === 'small'
-                      ? 'border-bayniks-orange bg-orange-50/70 shadow-sm ring-1 ring-bayniks-orange'
-                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300 hover:bg-white'
-                  }`}
-                >
-                  <div className="mb-1 text-slate-700"><Mail className="w-5 h-5" /></div>
-                  <div className="text-xs font-bold text-slate-900">Small</div>
-                  <div className="text-[10px] text-slate-500 mt-0.5">Pouch • up to 3kg</div>
-                  <div className="text-[11px] font-mono font-bold text-bayniks-orange mt-1">+₦0</div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setPackageSize('medium')}
-                  className={`p-3.5 rounded-2xl border text-left transition ${
-                    packageSize === 'medium'
-                      ? 'border-bayniks-orange bg-orange-50/70 shadow-sm ring-1 ring-bayniks-orange'
-                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300 hover:bg-white'
-                  }`}
-                >
-                  <div className="mb-1 text-slate-700"><Package className="w-5 h-5" /></div>
-                  <div className="text-xs font-bold text-slate-900">Medium</div>
-                  <div className="text-[10px] text-slate-500 mt-0.5">Parcel box • up to 10kg</div>
-                  <div className="text-[11px] font-mono font-bold text-bayniks-orange mt-1">+₦700</div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setPackageSize('large')}
-                  className={`p-3.5 rounded-2xl border text-left transition ${
-                    packageSize === 'large'
-                      ? 'border-bayniks-orange bg-orange-50/70 shadow-sm ring-1 ring-bayniks-orange'
-                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300 hover:bg-white'
-                  }`}
-                >
-                  <div className="mb-1 text-slate-700"><Box className="w-5 h-5" /></div>
-                  <div className="text-xs font-bold text-slate-900">Large</div>
-                  <div className="text-[10px] text-slate-500 mt-0.5">Bulky carton • up to 25kg</div>
-                  <div className="text-[11px] font-mono font-bold text-bayniks-orange mt-1">+₦1,500</div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setPackageSize('freight')}
-                  className={`p-3.5 rounded-2xl border text-left transition ${
-                    packageSize === 'freight'
-                      ? 'border-bayniks-orange bg-orange-50/70 shadow-sm ring-1 ring-bayniks-orange'
-                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300 hover:bg-white'
-                  }`}
-                >
-                  <div className="mb-1 text-slate-700"><Truck className="w-5 h-5" /></div>
-                  <div className="text-xs font-bold text-slate-900">Freight</div>
-                  <div className="text-[10px] text-slate-500 mt-0.5">Van / Cargo dispatch</div>
-                  <div className="text-[11px] font-mono font-bold text-bayniks-orange mt-1">+₦3,500</div>
-                </button>
-              </div>
             </div>
 
             {/* Add-on Toggles */}
@@ -803,9 +725,6 @@ export function NewShipmentForm({
 
               <div className="text-right text-[11px] font-mono text-slate-600 font-medium">
                 <div>Base: {formatNaira(fareBreakdown.baseRateKobo)}</div>
-                {fareBreakdown.sizeSurchargeKobo > 0 && (
-                  <div>Tier: +{formatNaira(fareBreakdown.sizeSurchargeKobo)}</div>
-                )}
                 {(fareBreakdown.fragileKobo > 0 ||
                   fareBreakdown.priorityKobo > 0 ||
                   fareBreakdown.insuranceKobo > 0) && (
@@ -822,7 +741,7 @@ export function NewShipmentForm({
             </div>
 
             <p className="text-[11px] text-slate-500 font-medium">
-              Computed based on Lagos Mainland to Island corridor, weight tier, and insurance coverage. Escrow hold locked upon confirmation.
+              Computed based on Lagos Mainland to Island corridor and insurance coverage. Escrow hold locked upon confirmation.
             </p>
             {isLiveEstimateFallback && (
               <p className="text-[11px] text-amber-700 bg-amber-100/70 border border-amber-300 rounded-xl px-3 py-1.5 font-semibold">

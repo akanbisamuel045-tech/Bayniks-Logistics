@@ -1,13 +1,16 @@
+import mongoose from 'mongoose';
 import {
   RiderLocationPing,
   TelemetryIngestResult,
   LiveTelemetry,
   TrackingUpdate,
+  OrderStatus,
   getTrackingRoom,
   SOCKET_EVENTS,
 } from '@logistics/shared-types';
 import { getRedisClient } from '../config/redis';
 import { emitToTrackingRoom, emitToAdminFleet } from '../socket/socket.gateway';
+import { Order } from '../models';
 
 /**
  * Calculates Haversine distance in meters between two coordinates.
@@ -38,8 +41,8 @@ export class TelemetryService {
   async ingestRiderPing(riderUserId: string, ping: RiderLocationPing): Promise<TelemetryIngestResult> {
     const now = Date.now();
 
-    // 1. Anti-Jitter & Signal Quality Filters
-    if (ping.accuracy > 50) {
+    // 1. Anti-Jitter & Signal Quality Filters (allow up to 500m urban Android/Wi-Fi fixes)
+    if (ping.accuracy > 500) {
       return {
         accepted: false,
         reason: 'LOW_GPS_ACCURACY',
@@ -71,6 +74,29 @@ export class TelemetryService {
     const pingTimestamp = ping.timestamp || now;
     const prevLastPingTimestamp = Number(prevData?.lastPingTimestamp || prevData?.updatedAt || 0);
 
+    // Resolve active order metadata on cache miss (read-only lookup, Golden Rule 5 compliant)
+    let resolvedTrackingCode = ping.trackingCode || prevData?.trackingCode || '';
+    let resolvedOrderId = ping.orderId || prevData?.activeOrderId || '';
+    let resolvedOrderStatus = (prevData?.orderStatus as OrderStatus | undefined) || undefined;
+
+    if (!resolvedTrackingCode && !prevData?.orderLookupDone && mongoose.connection.readyState === 1) {
+      try {
+        const activeOrder = await Order.findOne({
+          riderId: riderUserId,
+          status: { $in: ['rider_assigned', 'arrived_pickup', 'in_transit', 'arrived_dropoff'] },
+        })
+          .select('_id trackingCode status')
+          .lean();
+        if (activeOrder) {
+          resolvedTrackingCode = activeOrder.trackingCode;
+          resolvedOrderId = resolvedOrderId || activeOrder._id.toString();
+          resolvedOrderStatus = activeOrder.status as OrderStatus;
+        }
+      } catch {
+        // Non-fatal: continue with Redis-only telemetry
+      }
+    }
+
     // CRITICAL OUT-OF-ORDER GUARD:
     // If incoming offline-queued ping has a timestamp older than the latest live position in Redis:
     // 1. DO NOT overwrite live Redis Hash (prevents customer live bike marker from jumping back in time).
@@ -100,7 +126,7 @@ export class TelemetryService {
 
     const pipeline = redis.pipeline();
 
-    // 2. Redis Key 1: rider:telemetry:<riderUserId> (Hash with 60s TTL)
+    // 2. Redis Key 1: rider:telemetry:<riderUserId> (Hash with 10-min TTL)
     const hashPayload: Record<string, string> = {
       lat: String(ping.lat),
       lng: String(ping.lng),
@@ -108,8 +134,10 @@ export class TelemetryService {
       speed: String(ping.speed),
       accuracy: String(ping.accuracy),
       batteryLevel: ping.batteryLevel !== undefined ? String(ping.batteryLevel) : '',
-      activeOrderId: ping.orderId ?? '',
-      trackingCode: ping.trackingCode ?? prevData?.trackingCode ?? '',
+      activeOrderId: resolvedOrderId,
+      trackingCode: resolvedTrackingCode,
+      orderLookupDone: '1',
+      ...(resolvedOrderStatus ? { orderStatus: resolvedOrderStatus } : {}),
       updatedAt: String(now),
       lastPingTimestamp: String(pingTimestamp),
     };
@@ -150,12 +178,11 @@ export class TelemetryService {
     }
 
     pipeline.hset(telemetryKey, hashPayload);
-    pipeline.expire(telemetryKey, 60);
+    pipeline.expire(telemetryKey, 600);
 
     await pipeline.exec();
 
     // 5. Real-Time Socket Broadcast (< 50ms)
-    const resolvedTrackingCode = ping.trackingCode || prevData?.trackingCode;
     let broadcastedRoom: string | undefined;
 
     if (resolvedTrackingCode) {
@@ -167,7 +194,7 @@ export class TelemetryService {
         lng: ping.lng,
         bearing: ping.bearing,
         speed: ping.speed,
-        status: 'in_transit',
+        status: resolvedOrderStatus || 'in_transit',
         updatedAt: now,
       };
 

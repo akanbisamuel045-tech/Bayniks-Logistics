@@ -164,6 +164,19 @@ export default function TrackingPage({
     }
   }, [trackingCode, fetchTracking]);
 
+  // Periodic REST polling backup so live rider location & status stay fresh if WebSocket drops
+  useEffect(() => {
+    if (!trackingCode || !trackingData) return;
+    const isTerminal =
+      trackingData.status === 'delivered' || trackingData.status === 'cancelled';
+    if (isTerminal) return;
+
+    const interval = setInterval(() => {
+      void fetchTracking(false);
+    }, 5000);
+    return () => clearInterval(interval);
+  }, [trackingCode, trackingData?.status, fetchTracking]);
+
   // 2. Real-Time Socket.io Connection
   useEffect(() => {
     if (!trackingCode) return;
@@ -202,7 +215,7 @@ export default function TrackingPage({
     });
 
     socket.on(SOCKET_EVENTS.TRACKING_UPDATE, (update: any) => {
-      if (update.trackingCode === trackingCode.toUpperCase()) {
+      if (String(update?.trackingCode || '').toUpperCase() === trackingCode.toUpperCase()) {
         setLiveTelemetry({
           lat: update.lat,
           lng: update.lng,
@@ -211,9 +224,6 @@ export default function TrackingPage({
           accuracy: update.accuracy || 10,
           timestamp: update.updatedAt || Date.now(),
         });
-        if (update.status) {
-          setTrackingData((prev) => (prev ? { ...prev, status: update.status } : prev));
-        }
       }
     });
 

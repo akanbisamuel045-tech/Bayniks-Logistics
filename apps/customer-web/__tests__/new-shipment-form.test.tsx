@@ -26,7 +26,7 @@ describe('Stage 5: New Shipment Booking & Nigerian Landmark Form', () => {
 
     expect(screen.getByText('1. Sender Information')).toBeDefined();
     expect(screen.getByText('2. Recipient Information')).toBeDefined();
-    expect(screen.getByText('3. Package Specifications & Weight Tier')).toBeDefined();
+    expect(screen.getByText('3. Package Details & Handling')).toBeDefined();
 
     expect(screen.getByLabelText(/Full Name \/ Company/i)).toBeDefined();
     expect(screen.getByLabelText(/Pickup Street Address/i)).toBeDefined();
@@ -35,30 +35,16 @@ describe('Stage 5: New Shipment Booking & Nigerian Landmark Form', () => {
     expect(screen.getByLabelText(/What are you sending\?/i)).toBeDefined();
   });
 
-  it('2. dynamically updates Kobo fare breakdown when package size changes', () => {
+  it('2. omits parcel size tier selector and computes baseline Kobo fare breakdown', () => {
     render(
       <ThemeProvider>
         <NewShipmentForm />
       </ThemeProvider>
     );
 
-    // Default: Medium (+₦700) + Base (₦3,500) + Insurance (₦200) = ₦4,400.00
-    expect(screen.getByText('₦4,400.00')).toBeDefined();
-
-    // Click Small (+₦0)
-    const smallBtn = screen.getByRole('button', { name: /Small Pouch • up to 3kg \+₦0/i });
-    fireEvent.click(smallBtn);
+    // Base (₦3,500) + Insurance (₦200) = ₦3,700.00 (no package tier surcharge)
     expect(screen.getByText('₦3,700.00')).toBeDefined();
-
-    // Click Large (+₦1,500)
-    const largeBtn = screen.getByRole('button', { name: /Large Bulky carton • up to 25kg \+₦1,500/i });
-    fireEvent.click(largeBtn);
-    expect(screen.getByText('₦5,200.00')).toBeDefined();
-
-    // Click Freight (+₦3,500)
-    const freightBtn = screen.getByRole('button', { name: /Freight Van \/ Cargo dispatch \+₦3,500/i });
-    fireEvent.click(freightBtn);
-    expect(screen.getByText('₦7,200.00')).toBeDefined();
+    expect(screen.queryByText(/Select Package Tier/i)).toBeNull();
   });
 
   it('3. dynamically adds Fragile and Priority surcharge addons', () => {
@@ -68,18 +54,18 @@ describe('Stage 5: New Shipment Booking & Nigerian Landmark Form', () => {
       </ThemeProvider>
     );
 
-    // Initial Medium total: ₦4,400.00
-    expect(screen.getByText('₦4,400.00')).toBeDefined();
+    // Initial total: ₦3,700.00
+    expect(screen.getByText('₦3,700.00')).toBeDefined();
 
     // Toggle Fragile (+₦300)
     const fragileCheckbox = screen.getByLabelText(/Fragile Handling/i);
     fireEvent.click(fragileCheckbox);
-    expect(screen.getByText('₦4,700.00')).toBeDefined();
+    expect(screen.getByText('₦4,000.00')).toBeDefined();
 
     // Toggle Express Priority (+₦500)
     const priorityCheckbox = screen.getByLabelText(/Express Priority/i);
     fireEvent.click(priorityCheckbox);
-    expect(screen.getByText('₦5,200.00')).toBeDefined();
+    expect(screen.getByText('₦4,500.00')).toBeDefined();
   });
 
   it('4. enforces mandatory Nigerian landmark validation on pickup location', () => {
@@ -139,7 +125,7 @@ describe('Stage 5: New Shipment Booking & Nigerian Landmark Form', () => {
         dropoffAddress: expect.stringContaining('Adeola Odeku'),
         dropoffLandmark: expect.stringContaining('Zenith Bank'),
         packageSize: 'medium',
-        totalFareKobo: 440000, // ₦4,400.00
+        totalFareKobo: 370000, // ₦3,700.00 (no parcel size surcharge)
       })
     );
   });

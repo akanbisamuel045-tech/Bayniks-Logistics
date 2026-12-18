@@ -20,7 +20,7 @@ describe('Stage 7: Checkout Confirmation & Payment Success Celebration', () => {
   });
 
   describe('1. CheckoutConfirmationView Component', () => {
-    it('renders corridor details, mandatory landmarks, and package specs', () => {
+    it('renders corridor details and mandatory landmarks without Item & Specifications or Paystack banner', () => {
       render(
         <ThemeProvider>
           <CheckoutConfirmationView />
@@ -32,8 +32,8 @@ describe('Stage 7: Checkout Confirmation & Payment Success Celebration', () => {
       expect(screen.getByText('Opposite Ozone Cinemas, Yaba')).toBeDefined();
       expect(screen.getByText('Victoria Island Towers, Plot 4, Adeola Odeku, Lagos')).toBeDefined();
       expect(screen.getByText('Beside Zenith Bank Head Office')).toBeDefined();
-      expect(screen.getByText('Design documents & tech prototype')).toBeDefined();
-      expect(screen.getByTestId('checkout-paystack-only-card')).toBeDefined();
+      expect(screen.queryByText(/Item & Specifications/i)).toBeNull();
+      expect(screen.queryByTestId('checkout-paystack-only-card')).toBeNull();
       expect(screen.getByText(/Total Fare/i)).toBeDefined();
       expect(screen.queryByText(/Pay on Pickup/i)).toBeNull();
       expect(screen.queryByText(/Bayniks Escrow Wallet/i)).toBeNull();
