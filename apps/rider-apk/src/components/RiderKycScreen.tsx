@@ -14,12 +14,14 @@ import {
   Sparkles,
   ExternalLink,
   Camera,
+  Image as ImageIcon,
   Upload,
 } from 'lucide-react';
 import { useRiderStore } from '../store/riderStore';
 import { compressPodPhotoUnder300KB } from '../services/imageCompressor.service';
 import { captureNativeCameraPhoto } from '../services/nativeDevice.service';
 import { playKeypadChime, playMissionAcceptChime, playErrorChime } from '../utils/audioChimes';
+import { formatUserFriendlyError } from '../utils/formatError';
 
 export interface RiderKycScreenProps {
   onBack: () => void;
@@ -102,8 +104,34 @@ export const RiderKycScreen: React.FC<RiderKycScreenProps> = ({ onBack, onComple
 
   const [isCompressing, setIsCompressing] = useState(false);
   const [kycSubmitError, setKycSubmitError] = useState<string | null>(null);
-  const kycFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [photoPickerTarget, setPhotoPickerTarget] = useState<{
+    docType: string;
+    label: string;
+  } | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const galleryInputRef = useRef<HTMLInputElement | null>(null);
   const pendingDocTypeRef = useRef<string>('nin');
+
+  const getDocLabel = (docType: string): string => {
+    switch (docType) {
+      case 'nin':
+        return 'NIN Slip';
+      case 'photo':
+        return 'Profile Photo';
+      case 'riders_card':
+        return "Rider's Card";
+      case 'exterior':
+        return 'Vehicle Exterior Photo';
+      case 'autogenius':
+        return 'Insurance Certificate';
+      case 'lasdri':
+        return 'LASDRI Certificate';
+      case 'hackney':
+        return 'Hackney Permit';
+      default:
+        return 'Upload Document Photo';
+    }
+  };
 
   const markDocUploaded = async (docType: string, dataUrl?: string, byteSize?: number) => {
     setKycSubmitError(null);
@@ -116,7 +144,10 @@ export const RiderKycScreen: React.FC<RiderKycScreenProps> = ({ onBack, onComple
         folder: 'kyc',
       });
       if (!uploaded.success || !uploaded.url) {
-        const errMsg = uploaded.error || 'Document upload failed. Please check connection and retry.';
+        const errMsg = formatUserFriendlyError(
+          uploaded.error,
+          'Document upload failed. Check your connection and retry.'
+        );
         playErrorChime();
         setKycSubmitError(errMsg);
         showToast(errMsg);
@@ -186,32 +217,46 @@ export const RiderKycScreen: React.FC<RiderKycScreenProps> = ({ onBack, onComple
       await markDocUploaded(pendingDocTypeRef.current, compressed.dataUrl, compressed.byteSize);
     } catch (err: any) {
       playErrorChime();
-      const msg = err?.message || 'Could not compress selected document image';
+      const msg = formatUserFriendlyError(
+        err,
+        'Could not process the selected document image.'
+      );
       setKycSubmitError(msg);
       showToast(msg);
     } finally {
       setIsCompressing(false);
-      if (kycFileInputRef.current) kycFileInputRef.current.value = '';
+      if (cameraInputRef.current) cameraInputRef.current.value = '';
+      if (galleryInputRef.current) galleryInputRef.current.value = '';
     }
   };
 
-  // Document Upload handler: uses native Capacitor Camera on Android/iOS, file picker on desktop/mobile web, and canvas fallback in JSDOM tests
-  const handleFileUpload = async (docType: string) => {
+  // Opens our clean in-app Camera / Gallery chooser instead of Android's stretched CameraSource.Prompt dialog
+  const handleFileUpload = (docType: string) => {
     playKeypadChime();
     setKycSubmitError(null);
     pendingDocTypeRef.current = docType;
+    setPhotoPickerTarget({ docType, label: getDocLabel(docType) });
+  };
+
+  const handleChoosePhotoSource = async (source: 'camera' | 'photos') => {
+    const targetDocType = photoPickerTarget?.docType || pendingDocTypeRef.current;
+    pendingDocTypeRef.current = targetDocType;
+    setPhotoPickerTarget(null);
+    setKycSubmitError(null);
     setIsCompressing(true);
+
     try {
-      const nativePhoto = await captureNativeCameraPhoto('prompt');
+      const nativePhoto = await captureNativeCameraPhoto(source);
       if (nativePhoto) {
-        await markDocUploaded(docType, nativePhoto.dataUrl, nativePhoto.byteSize);
+        await markDocUploaded(targetDocType, nativePhoto.dataUrl, nativePhoto.byteSize);
         return;
       }
 
       const isJsdom = typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent || '');
-      if (!isJsdom && !simulationMode && kycFileInputRef.current) {
+      const inputEl = source === 'camera' ? cameraInputRef.current : galleryInputRef.current;
+      if (!isJsdom && !simulationMode && inputEl) {
         setIsCompressing(false);
-        kycFileInputRef.current.click();
+        inputEl.click();
         return;
       }
 
@@ -225,13 +270,17 @@ export const RiderKycScreen: React.FC<RiderKycScreenProps> = ({ onBack, onComple
       }
       const rawDataUrl = dummyCanvas.toDataURL('image/jpeg', 0.9);
       const compressed = await compressPodPhotoUnder300KB(rawDataUrl);
-      await markDocUploaded(docType, compressed.dataUrl, compressed.byteSize);
+      await markDocUploaded(targetDocType, compressed.dataUrl, compressed.byteSize);
     } catch (err: any) {
+      const rawMsg = String(err?.message || '');
+      if (/cancel/i.test(rawMsg)) {
+        return;
+      }
       if (simulationMode) {
-        await markDocUploaded(docType);
+        await markDocUploaded(targetDocType);
       } else {
         playErrorChime();
-        const msg = err?.message || 'Unable to process document image';
+        const msg = formatUserFriendlyError(err, 'Unable to process document image.');
         setKycSubmitError(msg);
         showToast(msg);
       }
@@ -293,7 +342,10 @@ export const RiderKycScreen: React.FC<RiderKycScreenProps> = ({ onBack, onComple
     });
 
     if (!result.success) {
-      const errMsg = result.error || 'Registration submission failed. Please review your details.';
+      const errMsg = formatUserFriendlyError(
+        result.error,
+        'Submission failed. Please review your details and try again.'
+      );
       playErrorChime();
       setKycSubmitError(errMsg);
       showToast(errMsg);
@@ -324,13 +376,21 @@ export const RiderKycScreen: React.FC<RiderKycScreenProps> = ({ onBack, onComple
       data-testid="rider-kyc-screen"
     >
       <input
-        ref={kycFileInputRef}
+        ref={cameraInputRef}
         type="file"
         accept="image/*"
         capture="environment"
         className="hidden"
         onChange={handleKycFileInputChange}
-        data-testid="kyc-photo-file-input"
+        data-testid="kyc-photo-camera-input"
+      />
+      <input
+        ref={galleryInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={handleKycFileInputChange}
+        data-testid="kyc-photo-gallery-input"
       />
       {/* Top Navigation Bar (Reference Image: Only 'Continue later ✕' pill button on right) */}
       <header className="sticky top-0 z-20 bg-white px-5 pt-4 pb-2 flex items-center justify-end">
@@ -1660,6 +1720,90 @@ export const RiderKycScreen: React.FC<RiderKycScreenProps> = ({ onBack, onComple
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* In-App Photo Source Chooser (replaces Android CameraSource.Prompt stretched app icon dialog) */}
+      {photoPickerTarget && (
+        <div
+          className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-xs flex items-end justify-center animate-fadeIn"
+          onClick={() => setPhotoPickerTarget(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Select photo source"
+          data-testid="kyc-photo-source-sheet"
+        >
+          <div
+            className="w-full max-w-lg bg-white rounded-t-3xl px-5 pt-3 pb-7 shadow-2xl border-t border-zinc-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-10 h-1 rounded-full bg-zinc-300 mx-auto mb-4" />
+            <div className="flex items-start justify-between mb-4">
+              <div>
+                <h2 className="text-[17px] font-black text-zinc-900 tracking-tight">
+                  {photoPickerTarget.label}
+                </h2>
+                <p className="text-[12px] text-zinc-500 mt-0.5">
+                  Choose how to add your document photo
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPhotoPickerTarget(null)}
+                aria-label="Close photo chooser"
+                className="w-8 h-8 rounded-full bg-zinc-100 hover:bg-zinc-200 flex items-center justify-center text-zinc-700 cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="space-y-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  void handleChoosePhotoSource('camera');
+                }}
+                data-testid="kyc-source-camera-btn"
+                className="w-full flex items-center gap-3.5 p-3.5 rounded-2xl border border-zinc-200 hover:border-zinc-900 bg-zinc-50 hover:bg-zinc-100 text-left transition-all active:scale-[0.99] cursor-pointer"
+              >
+                <span className="w-10 h-10 rounded-xl bg-[#18181B] text-[#FF5722] flex items-center justify-center shrink-0">
+                  <Camera size={20} strokeWidth={2.2} />
+                </span>
+                <div className="flex-1 min-w-0">
+                  <div className="text-[14px] font-bold text-zinc-900">Take Photo</div>
+                  <div className="text-[11.5px] text-zinc-500">Capture with your camera</div>
+                </div>
+                <ChevronRight size={16} className="text-zinc-400 shrink-0" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  void handleChoosePhotoSource('photos');
+                }}
+                data-testid="kyc-source-gallery-btn"
+                className="w-full flex items-center gap-3.5 p-3.5 rounded-2xl border border-zinc-200 hover:border-zinc-900 bg-zinc-50 hover:bg-zinc-100 text-left transition-all active:scale-[0.99] cursor-pointer"
+              >
+                <span className="w-10 h-10 rounded-xl bg-white text-zinc-900 border border-zinc-200 flex items-center justify-center shrink-0">
+                  <ImageIcon size={20} strokeWidth={2.2} />
+                </span>
+                <div className="flex-1 min-w-0">
+                  <div className="text-[14px] font-bold text-zinc-900">Choose from Gallery</div>
+                  <div className="text-[11.5px] text-zinc-500">Select from your photos</div>
+                </div>
+                <ChevronRight size={16} className="text-zinc-400 shrink-0" />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setPhotoPickerTarget(null)}
+              data-testid="kyc-source-cancel-btn"
+              className="w-full mt-3.5 h-12 rounded-full bg-zinc-100 hover:bg-zinc-200 text-zinc-800 text-[13.5px] font-bold transition-colors cursor-pointer"
+            >
+              Cancel
+            </button>
           </div>
         </div>
       )}

@@ -119,28 +119,43 @@ export async function registerDispatchPushNotifications(
  * callers fall back to `<input type="file" capture="environment">`.
  */
 export async function captureNativeCameraPhoto(
-  mode: 'camera' | 'prompt' = 'camera'
+  mode: 'camera' | 'photos' | 'prompt' = 'camera'
 ): Promise<CompressedPhotoResult | null> {
   if (!Capacitor.isNativePlatform()) {
     return null;
   }
 
-  const perms = await Camera.requestPermissions({ permissions: ['camera', 'photos'] });
-  if (perms.camera === 'denied' && perms.photos === 'denied') {
+  const requestedPermissions: Array<'camera' | 'photos'> =
+    mode === 'camera' ? ['camera'] : mode === 'photos' ? ['photos'] : ['camera', 'photos'];
+  const perms = await Camera.requestPermissions({ permissions: requestedPermissions });
+  if (mode === 'camera' && perms.camera === 'denied') {
+    throw new Error('Camera permission denied. Enable camera access in Settings.');
+  }
+  if (mode === 'photos' && perms.photos === 'denied') {
+    throw new Error('Photo library permission denied. Enable photo access in Settings.');
+  }
+  if (mode === 'prompt' && perms.camera === 'denied' && perms.photos === 'denied') {
     throw new Error('Camera permission denied. Allow camera access in Android Settings.');
   }
+
+  const source =
+    mode === 'camera'
+      ? CameraSource.Camera
+      : mode === 'photos'
+      ? CameraSource.Photos
+      : CameraSource.Prompt;
 
   const captured = await Camera.getPhoto({
     quality: 82,
     allowEditing: false,
     resultType: CameraResultType.DataUrl,
-    source: mode === 'camera' ? CameraSource.Camera : CameraSource.Prompt,
+    source,
     correctOrientation: true,
     width: 1280,
   });
 
   if (!captured.dataUrl) {
-    throw new Error('No photo returned from device camera');
+    throw new Error('No photo returned from device camera.');
   }
 
   return compressPodPhotoUnder300KB(captured.dataUrl);

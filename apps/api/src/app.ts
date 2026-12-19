@@ -124,8 +124,42 @@ export function createApp(): Express {
 
   // Global Error Handler
   app.use((err: any, _req: Request, res: Response, _next: NextFunction): void => {
-    const statusCode = err.statusCode || err.status || 500;
-    const message = err.message || 'Internal Server Error';
+    const rawMsg = String(err?.message || '');
+    let statusCode = err?.statusCode || err?.status || 500;
+    let message = 'Something went wrong on our server. Please try again.';
+    let code: string | number | undefined = err?.code;
+
+    if (err?.code === 11000 || /E11000/i.test(rawMsg)) {
+      statusCode = 409;
+      code = 'DUPLICATE_KEY';
+      const keySource = `${Object.keys(err?.keyPattern || err?.keyValue || {}).join(' ')} ${rawMsg}`.toLowerCase();
+      if (keySource.includes('email')) {
+        message = 'This email address is already registered. Please sign in or use another email.';
+      } else if (keySource.includes('phone')) {
+        message = 'This phone number is already registered. Please sign in instead.';
+      } else if (keySource.includes('platenumber')) {
+        message = 'This vehicle plate number is already registered.';
+      } else if (keySource.includes('riderscardnumber')) {
+        message = 'This rider card number is already registered.';
+      } else {
+        message = 'An account with these details already exists.';
+      }
+    } else if (err?.name === 'ValidationError' && err?.errors) {
+      statusCode = 400;
+      const firstErr = Object.values(err.errors)[0] as any;
+      message = firstErr?.message || 'Please check the information you entered and try again.';
+    } else if (err?.name === 'CastError') {
+      statusCode = 400;
+      message = 'Invalid ID or request format.';
+    } else if (err?.name === 'TokenExpiredError' || err?.name === 'JsonWebTokenError') {
+      statusCode = 401;
+      message = 'Your session has expired. Please sign in again.';
+    } else if (err instanceof SyntaxError && statusCode === 400) {
+      statusCode = 400;
+      message = 'Invalid request payload.';
+    } else if (statusCode < 500 && rawMsg) {
+      message = rawMsg;
+    }
 
     if (process.env.NODE_ENV !== 'test') {
       console.error('[API Error]', err);
@@ -133,8 +167,8 @@ export function createApp(): Express {
 
     res.status(statusCode).json({
       error: message,
-      ...(err.code ? { code: err.code } : {}),
-      ...(process.env.NODE_ENV === 'development' && { stack: err.stack }),
+      ...(code !== undefined ? { code } : {}),
+      ...(process.env.NODE_ENV === 'development' && { stack: err?.stack }),
     });
   });
 

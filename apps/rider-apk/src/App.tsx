@@ -68,6 +68,7 @@ export function App() {
     setMockLocation,
     hydrateRiderData,
     kycStatus,
+    isHydratingProfile,
     isAccountSuspended,
     debtLockNotice,
     dismissDebtLockNotice,
@@ -123,12 +124,20 @@ export function App() {
               window.localStorage.removeItem('bayniks_rider_auth');
               return;
             }
+            const validKyc = ['not_submitted', 'pending_review', 'approved', 'rejected'];
+            const cachedKyc = validKyc.includes(parsed.kycStatus)
+              ? parsed.kycStatus
+              : validKyc.includes(parsed.riderUser?.kycStatus)
+              ? parsed.riderUser.kycStatus
+              : 'not_submitted';
             useRiderStore.setState({
               isLoggedIn: true,
               authToken: parsed.authToken,
               riderUser: parsed.riderUser,
               riderName: parsed.riderUser.fullName || 'Rider',
               plateNumber: parsed.riderUser.plateNumber || '',
+              kycStatus: cachedKyc,
+              isHydratingProfile: !isTestMode && cachedKyc !== 'approved',
               simulationMode: false,
             });
             useRiderStore.getState().hydrateRiderData().catch(() => {});
@@ -277,8 +286,13 @@ export function App() {
     }
   }, [setActiveTab, setDrawerOpen, setAuthModalOpen, triggerDemoOffer]);
 
+  const isProfileLoadingGate =
+    isLoggedIn && !simulationMode && isHydratingProfile && kycStatus !== 'approved';
   const isKycGateActive =
-    isLoggedIn && !simulationMode && (isAccountSuspended || kycStatus !== 'approved');
+    isLoggedIn &&
+    !simulationMode &&
+    !isProfileLoadingGate &&
+    (isAccountSuspended || kycStatus !== 'approved');
   const showLanding = forceLandingView || (!isLoggedIn && activeTab === 'home');
 
   const handleHardwareBackRef = useRef<() => boolean>(() => false);
@@ -689,7 +703,7 @@ export function App() {
 
   return (
     <MobileAppShell
-      hideNav={isFullMapOpen || isKycGateActive || activeTab === 'kyc' || activeTab === 'kyc_pending' || activeTab === 'earnings_dual' || activeTab === 'earnings' || activeTab === 'score' || showLanding}
+      hideNav={isFullMapOpen || isProfileLoadingGate || isKycGateActive || activeTab === 'kyc' || activeTab === 'kyc_pending' || activeTab === 'earnings_dual' || activeTab === 'earnings' || activeTab === 'score' || showLanding}
       onOpenQr={() => {
         setHandoverVerifyMode('qr');
         setIsHandoverVerifyOpen(true);
@@ -699,7 +713,7 @@ export function App() {
       }}
     >
       {/* Scrollable Mobile Viewport Stage: Landing, Cockpit, Inbox, Rides, Settings, Score, Earnings Dual or KYC */}
-      <main className={`mobile-scroll-stage ${isKycGateActive || activeTab === 'kyc' || activeTab === 'kyc_pending' || activeTab === 'home' || activeTab === 'history' || activeTab === 'settings' || activeTab === 'profile' || activeTab === 'earnings_dual' || activeTab === 'earnings' || activeTab === 'score' || showLanding ? '!p-0' : ''}`}>
+      <main className={`mobile-scroll-stage ${isProfileLoadingGate || isKycGateActive || activeTab === 'kyc' || activeTab === 'kyc_pending' || activeTab === 'home' || activeTab === 'history' || activeTab === 'settings' || activeTab === 'profile' || activeTab === 'earnings_dual' || activeTab === 'earnings' || activeTab === 'score' || showLanding ? '!p-0' : ''}`}>
         {showLanding ? (
           <RiderLandingScreen
             onSignIn={() => {
@@ -713,6 +727,19 @@ export function App() {
               setAuthModalOpen(true);
             }}
           />
+        ) : isProfileLoadingGate ? (
+          <div
+            data-testid="rider-session-hydrating"
+            className="min-h-full w-full bg-[#18181B] text-white flex flex-col items-center justify-center px-6 text-center select-none"
+          >
+            <div className="w-12 h-12 rounded-2xl bg-zinc-900 border border-zinc-800 flex items-center justify-center mb-4">
+              <div className="w-6 h-6 rounded-full border-2 border-zinc-700 border-t-[#FF5722] animate-spin" />
+            </div>
+            <p className="text-[15px] font-bold tracking-tight text-white">Bayniks Courier</p>
+            <p className="text-[12px] text-zinc-400 mt-1">
+              Loading your courier workspace...
+            </p>
+          </div>
         ) : isKycGateActive ? (
           kycStatus === 'not_submitted' || activeTab === 'kyc' ? (
             <RiderKycScreen

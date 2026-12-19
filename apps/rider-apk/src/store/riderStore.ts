@@ -12,6 +12,7 @@ import {
   playKeypadChime,
   playErrorChime,
 } from '../utils/audioChimes';
+import { formatUserFriendlyError } from '../utils/formatError';
 import type { RiderMapStyleId } from '../utils/routeGeometry';
 import { RIDER_MAP_STYLE_STORAGE_KEY } from '../utils/routeGeometry';
 
@@ -403,6 +404,7 @@ export interface RiderStoreState {
   // KYC state & actions
   kycStatus: KycReviewStatus;
   kycRejectionReason: string | null;
+  isHydratingProfile: boolean;
   isAccountSuspended: boolean;
   suspensionReason: string | null;
   debtLockNotice: RiderDebtLockNotice | null;
@@ -635,6 +637,39 @@ function isDummyRiderToken(token: unknown): boolean {
   );
 }
 
+const VALID_KYC_STATUSES: KycReviewStatus[] = [
+  'not_submitted',
+  'pending_review',
+  'approved',
+  'rejected',
+];
+
+function isValidKycStatus(value: unknown): value is KycReviewStatus {
+  return typeof value === 'string' && VALID_KYC_STATUSES.includes(value as KycReviewStatus);
+}
+
+function persistAuthKycStatus(status: KycReviewStatus): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    const raw = window.localStorage.getItem('bayniks_rider_auth');
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return;
+    window.localStorage.setItem(
+      'bayniks_rider_auth',
+      JSON.stringify({
+        ...parsed,
+        kycStatus: status,
+        riderUser: parsed.riderUser
+          ? { ...parsed.riderUser, kycStatus: status }
+          : parsed.riderUser,
+      })
+    );
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
 function getInitialAuthState(): {
   isLoggedIn: boolean;
   riderUser: RiderUser | null;
@@ -642,6 +677,7 @@ function getInitialAuthState(): {
   refreshToken: string | null;
   riderName: string;
   plateNumber: string;
+  kycStatus: KycReviewStatus;
 } {
   if (typeof window === 'undefined') {
     return {
@@ -651,6 +687,7 @@ function getInitialAuthState(): {
       refreshToken: null,
       riderName: '',
       plateNumber: '',
+      kycStatus: 'not_submitted',
     };
   }
   const isTestMode = (import.meta as any).env?.MODE === 'test';
@@ -659,6 +696,11 @@ function getInitialAuthState(): {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed && parsed.riderUser && (isTestMode || !isDummyRiderToken(parsed.authToken))) {
+        const cachedKyc = isValidKycStatus(parsed.kycStatus)
+          ? parsed.kycStatus
+          : isValidKycStatus(parsed.riderUser?.kycStatus)
+          ? parsed.riderUser.kycStatus
+          : 'not_submitted';
         return {
           isLoggedIn: true,
           riderUser: parsed.riderUser,
@@ -666,6 +708,7 @@ function getInitialAuthState(): {
           refreshToken: parsed.refreshToken || null,
           riderName: parsed.riderUser.fullName || '',
           plateNumber: parsed.riderUser.plateNumber || '',
+          kycStatus: cachedKyc,
         };
       }
     }
@@ -677,6 +720,7 @@ function getInitialAuthState(): {
     refreshToken: null,
     riderName: '',
     plateNumber: '',
+    kycStatus: 'not_submitted',
   };
 }
 
@@ -857,7 +901,10 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
 
         if (!res.ok) {
           set({ isSubmitting: false });
-          return { success: false, error: data.error || 'Invalid credentials or password' };
+          return {
+            success: false,
+            error: formatUserFriendlyError(data, 'Incorrect phone/email or password.'),
+          };
         }
         if (data.user && token) {
           if (data.user.role && data.user.role !== 'rider') {
@@ -877,41 +924,135 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
             plateNumber: data.user.plateNumber || '',
             vehicleType: data.user.vehicleType || 'bike',
           };
+
+          // Resolve KYC/account status BEFORE flipping isLoggedIn to prevent flashing KYC screen
+          let resolvedKycStatus: KycReviewStatus = isValidKycStatus(data.user.kycStatus)
+            ? data.user.kycStatus
+            : 'not_submitted';
+          let resolvedSuspended = Boolean(data.user.isSuspended);
+          let resolvedPlate = riderUser.plateNumber || '';
+          let resolvedVehicleType = riderUser.vehicleType || 'bike';
+          let resolvedWalletBalance = get().walletBalanceKobo;
+          let resolvedDebtLocked = get().isDebtLocked;
+          let resolvedRejectionReason: string | null = null;
+          let resolvedRidersCardNumber = '';
+          let resolvedRidersCardDocumentUrl = '';
+          let resolvedVehiclePhotoUrl = '';
+
+          try {
+            const profileRes = await fetch(`${targetUrl}/api/v1/riders/me`, {
+              headers: { Authorization: `Bearer ${token}` },
+            });
+            if (profileRes.status === 404) {
+              resolvedKycStatus = 'not_submitted';
+            } else if (profileRes.status === 403) {
+              const errBody = await profileRes.json().catch(() => ({}));
+              if (errBody?.code === 'ACCOUNT_SUSPENDED') {
+                resolvedSuspended = true;
+              }
+            } else if (profileRes.ok) {
+              const profileData = await profileRes.json().catch(() => ({}));
+              const profile = profileData?.profile;
+              const pUser = profileData?.user;
+              if (profile) {
+                if (isValidKycStatus(profile.kycStatus)) {
+                  resolvedKycStatus = profile.kycStatus;
+                }
+                resolvedRejectionReason = profile.kycRejectionReason || null;
+                resolvedPlate = profile.plateNumber || resolvedPlate;
+                resolvedVehicleType = profile.vehicleType || resolvedVehicleType;
+                resolvedRidersCardNumber = profile.ridersCardNumber || '';
+                resolvedRidersCardDocumentUrl = profile.ridersCardDocumentUrl || '';
+                resolvedVehiclePhotoUrl = profile.vehiclePhotoUrl || '';
+              }
+              if (pUser && typeof pUser.isSuspended === 'boolean') {
+                resolvedSuspended = pUser.isSuspended;
+              }
+              if (typeof profileData?.wallet?.balanceKobo === 'number') {
+                resolvedWalletBalance = profileData.wallet.balanceKobo;
+              }
+              if (typeof profileData?.wallet?.isDebtLocked === 'boolean') {
+                resolvedDebtLocked = profileData.wallet.isDebtLocked;
+              }
+            }
+          } catch {
+            // Transient network error: keep default/login status
+          }
+
+          const updatedRiderUser: RiderUser = {
+            ...riderUser,
+            plateNumber: resolvedPlate,
+            vehicleType: resolvedVehicleType,
+          };
+
           try {
             if (typeof window !== 'undefined' && window.localStorage) {
               window.localStorage.setItem(
                 'bayniks_rider_auth',
-                JSON.stringify({ isLoggedIn: true, riderUser, authToken: token, refreshToken })
+                JSON.stringify({
+                  isLoggedIn: true,
+                  riderUser: { ...updatedRiderUser, kycStatus: resolvedKycStatus },
+                  authToken: token,
+                  refreshToken,
+                  kycStatus: resolvedKycStatus,
+                })
               );
             }
           } catch {}
-          set({
+
+          const nextTab: RiderTab =
+            resolvedKycStatus === 'approved'
+              ? 'home'
+              : resolvedKycStatus === 'pending_review' || resolvedKycStatus === 'rejected'
+              ? 'kyc_pending'
+              : 'kyc';
+
+          set((state) => ({
             isLoggedIn: true,
-            riderUser,
-            riderName: riderUser.fullName,
-            plateNumber: riderUser.plateNumber || '',
+            riderUser: updatedRiderUser,
+            riderName: updatedRiderUser.fullName,
+            plateNumber: resolvedPlate,
             authToken: token,
             refreshToken,
+            kycStatus: resolvedKycStatus,
+            kycRejectionReason: resolvedRejectionReason,
+            isAccountSuspended: resolvedSuspended,
+            walletBalanceKobo: resolvedWalletBalance,
+            isDebtLocked: resolvedDebtLocked,
+            activeTab: nextTab,
+            kycDocuments: {
+              ...state.kycDocuments,
+              vehicleType: resolvedVehicleType,
+              plateNumber: resolvedPlate || state.kycDocuments.plateNumber,
+              ridersCardNumber: resolvedRidersCardNumber || state.kycDocuments.ridersCardNumber,
+              ridersCardDocumentUrl:
+                resolvedRidersCardDocumentUrl || state.kycDocuments.ridersCardDocumentUrl,
+              licensePhotoUrl:
+                resolvedRidersCardDocumentUrl || state.kycDocuments.licensePhotoUrl,
+              vehiclePhotoUrl: resolvedVehiclePhotoUrl || state.kycDocuments.vehiclePhotoUrl,
+              passportPhotoUrl: resolvedVehiclePhotoUrl || state.kycDocuments.passportPhotoUrl,
+            },
             simulationMode: false,
-          });
-          await get().fetchRiderProfile(targetUrl).catch(() => {});
-          set({
             isAuthModalOpen: false,
             isSubmitting: false,
-          });
+            isHydratingProfile: false,
+          }));
           get().hydrateRiderData(targetUrl).catch(() => {});
-          get().showToast(`Welcome back, ${riderUser.fullName.split(' ')[0]}!`);
+          get().showToast(`Welcome back, ${updatedRiderUser.fullName.split(' ')[0]}!`);
           return { success: true };
         }
 
         set({ isSubmitting: false });
-        return { success: false, error: 'Invalid authentication payload from server' };
+        return { success: false, error: 'Unable to sign in right now. Please try again.' };
       } catch (err: any) {
         if (!allowSimFallback) {
           set({ isSubmitting: false });
           return {
             success: false,
-            error: err?.message || 'Unable to reach Bayniks auth server. Check network and retry.',
+            error: formatUserFriendlyError(
+              err,
+              'Unable to reach Bayniks server. Check your internet connection.'
+            ),
           };
         }
       }
@@ -977,7 +1118,13 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
           set({ isSubmitting: false });
-          return { success: false, error: data.error || 'Registration failed. Please check your details.' };
+          return {
+            success: false,
+            error: formatUserFriendlyError(
+              data,
+              'Registration failed. Please check your details.'
+            ),
+          };
         }
         set({
           isSubmitting: false,
@@ -989,7 +1136,13 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
       } catch (err: any) {
         if (!allowSimFallback) {
           set({ isSubmitting: false });
-          return { success: false, error: err?.message || 'Unable to connect to Bayniks server' };
+          return {
+            success: false,
+            error: formatUserFriendlyError(
+              err,
+              'Unable to connect. Check your internet connection.'
+            ),
+          };
         }
       }
     }
@@ -1039,7 +1192,10 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          return { success: false, error: data.error || 'Failed to send verification code' };
+          return {
+            success: false,
+            error: formatUserFriendlyError(data, 'Failed to send verification code.'),
+          };
         }
         get().showToast(
           channel === 'email' && (data.email || email)
@@ -1049,7 +1205,10 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
         return { success: true };
       } catch (err: any) {
         if (!allowSimFallback) {
-          return { success: false, error: err?.message || 'Unable to reach OTP server' };
+          return {
+            success: false,
+            error: formatUserFriendlyError(err, 'Unable to reach verification service.'),
+          };
         }
       }
     }
@@ -1089,7 +1248,10 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
 
         if (!res.ok || !token) {
           set({ isSubmitting: false });
-          return { success: false, error: data.error || 'Invalid or expired verification code' };
+          return {
+            success: false,
+            error: formatUserFriendlyError(data, 'Invalid or expired verification code.'),
+          };
         }
 
         const user = data.user || get().riderUser;
@@ -1104,7 +1266,13 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
           if (typeof window !== 'undefined' && window.localStorage) {
             window.localStorage.setItem(
               'bayniks_rider_auth',
-              JSON.stringify({ isLoggedIn: true, riderUser: user, authToken: token, refreshToken })
+              JSON.stringify({
+                isLoggedIn: true,
+                riderUser: { ...user, kycStatus: 'not_submitted' },
+                authToken: token,
+                refreshToken,
+                kycStatus: 'not_submitted',
+              })
             );
           }
         } catch {}
@@ -1115,6 +1283,8 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
           riderUser: user,
           riderName: user?.fullName || get().riderName,
           plateNumber: user?.plateNumber || get().plateNumber,
+          kycStatus: 'not_submitted',
+          isHydratingProfile: false,
           activeTab: 'kyc',
           simulationMode: false,
           isSubmitting: false,
@@ -1125,7 +1295,10 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
       } catch (err: any) {
         if (!allowSimFallback) {
           set({ isSubmitting: false });
-          return { success: false, error: err?.message || 'Unable to verify OTP with server' };
+          return {
+            success: false,
+            error: formatUserFriendlyError(err, 'Unable to verify code right now.'),
+          };
         }
       }
     }
@@ -1193,14 +1366,20 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
         const data = await res.json().catch(() => ({}));
         set({ isSubmitting: false });
         if (!res.ok) {
-          return { success: false, error: data.error || 'Failed to save password' };
+          return {
+            success: false,
+            error: formatUserFriendlyError(data, 'Failed to save password.'),
+          };
         }
         get().showToast('Password saved! Now complete your document verification.');
         return { success: true };
       } catch (err: any) {
         set({ isSubmitting: false });
         if (!allowSimFallback) {
-          return { success: false, error: err?.message || 'Unable to save password' };
+          return {
+            success: false,
+            error: formatUserFriendlyError(err, 'Unable to save password right now.'),
+          };
         }
       }
     }
@@ -1234,6 +1413,9 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
       suspensionReason: null,
       debtLockNotice: null,
       accountStatusNotice: null,
+      kycStatus: 'not_submitted',
+      kycRejectionReason: null,
+      isHydratingProfile: false,
       isLoggedIn: false,
       riderUser: null,
       authToken: null,
@@ -1246,9 +1428,13 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
     get().showToast('Signed out of Bayniks Courier');
   },
 
-  // KYC state & actions (Clean production initial state: not submitted)
-  kycStatus: 'not_submitted',
+  // KYC state & actions (Restore cached KYC status immediately to prevent flashing KYC screen)
+  kycStatus: initialAuth.kycStatus,
   kycRejectionReason: null,
+  isHydratingProfile:
+    initialAuth.isLoggedIn &&
+    (import.meta as any).env?.MODE !== 'test' &&
+    initialAuth.kycStatus !== 'approved',
   isAccountSuspended: false,
   suspensionReason: null,
   debtLockNotice: null,
@@ -1299,24 +1485,38 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data?.url) {
-        return { success: false, error: data?.error || 'Failed to upload image to object storage' };
+        return {
+          success: false,
+          error: formatUserFriendlyError(data, 'Failed to upload image. Please try again.'),
+        };
       }
       return { success: true, url: data.url as string };
     } catch (err: any) {
-      return { success: false, error: err?.message || 'Network error uploading image' };
+      return {
+        success: false,
+        error: formatUserFriendlyError(err, 'Network error uploading image.'),
+      };
     }
   },
 
   fetchRiderProfile: async (apiBaseUrl = '') => {
     const { authToken, simulationMode } = get();
     const baseUrl = resolveApiBaseUrl(apiBaseUrl);
-    if (!authToken || simulationMode || !baseUrl) return;
+    if (!authToken || simulationMode || !baseUrl) {
+      if (get().isHydratingProfile) set({ isHydratingProfile: false });
+      return;
+    }
+
+    if (get().kycStatus !== 'approved' && (import.meta as any).env?.MODE !== 'test') {
+      set({ isHydratingProfile: true });
+    }
 
     try {
       const res = await fetch(`${baseUrl}/api/v1/riders/me`, {
         headers: { Authorization: `Bearer ${authToken}` },
       });
       if (res.status === 404) {
+        persistAuthKycStatus('not_submitted');
         set({ kycStatus: 'not_submitted', kycRejectionReason: null });
         return;
       }
@@ -1340,8 +1540,13 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
 
       const wasSuspended = get().isAccountSuspended;
       const prevKyc = get().kycStatus;
+      const nextKycStatus: KycReviewStatus = isValidKycStatus(profile.kycStatus)
+        ? profile.kycStatus
+        : prevKyc;
+      persistAuthKycStatus(nextKycStatus);
+
       const justReactivated =
-        (wasSuspended || prevKyc === 'rejected') && profile.kycStatus === 'approved';
+        (wasSuspended || prevKyc === 'rejected') && nextKycStatus === 'approved';
 
       set((state) => ({
         isAccountSuspended: Boolean(user?.isSuspended),
@@ -1362,11 +1567,11 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
                 'Your Bayniks Rider account has been reactivated by Operations Admin. You can go online and accept deliveries now.',
             }
           : state.accountStatusNotice,
-        kycStatus: (profile.kycStatus as KycReviewStatus) || state.kycStatus,
+        kycStatus: nextKycStatus,
         kycRejectionReason: profile.kycRejectionReason || null,
         activeTab:
-          profile.kycStatus === 'approved' &&
-          (state.activeTab === 'kyc_pending' || justReactivated)
+          nextKycStatus === 'approved' &&
+          (state.activeTab === 'kyc_pending' || state.activeTab === 'kyc' || justReactivated)
             ? 'home'
             : state.activeTab,
         riderStatus:
@@ -1400,6 +1605,10 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
       }));
     } catch {
       // Ignore transient network errors on profile hydration
+    } finally {
+      if (get().isHydratingProfile) {
+        set({ isHydratingProfile: false });
+      }
     }
   },
 
@@ -1516,8 +1725,12 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
       if (!res.ok) {
         set({ isSubmitting: false });
         const firstIssue = Array.isArray(data?.issues) ? data.issues[0]?.message : undefined;
-        return { success: false, error: firstIssue || data.error || 'Failed to submit KYC' };
+        return {
+          success: false,
+          error: formatUserFriendlyError(firstIssue || data, 'Failed to submit documents.'),
+        };
       }
+      persistAuthKycStatus('pending_review');
       set({
         kycDocuments: {
           ...mergedDocs,
@@ -1534,10 +1747,16 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
       return { success: true };
     } catch (err: any) {
       set({ isSubmitting: false });
-      return { success: false, error: err.message || 'Network error submitting KYC' };
+      return {
+        success: false,
+        error: formatUserFriendlyError(err, 'Network error submitting documents.'),
+      };
     }
   },
-  setKycStatus: (status) => set({ kycStatus: status }),
+  setKycStatus: (status) => {
+    persistAuthKycStatus(status);
+    set({ kycStatus: status });
+  },
   updateKycDocuments: (docs) =>
     set((state) => ({
       kycDocuments: { ...state.kycDocuments, ...docs },
@@ -1830,7 +2049,7 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
         return {
           success: false,
           newBalanceKobo: walletBalanceKobo,
-          error: err?.message || 'Network error refreshing wallet balance',
+          error: formatUserFriendlyError(err, 'Network error refreshing wallet balance.'),
         };
       }
     }
@@ -2054,7 +2273,7 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
             });
             return;
           }
-          showToast(errData.error || 'Unable to change dispatch availability');
+          showToast(formatUserFriendlyError(errData, 'Unable to change dispatch availability.'));
           return;
         }
       } catch {
@@ -2129,7 +2348,7 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
         if (!res.ok) {
           const errData = await res.json().catch(() => ({}));
           if (errData?.error) {
-            showToast(errData.error);
+            showToast(formatUserFriendlyError(errData, 'Unable to accept delivery offer.'));
           }
           set({ isSubmitting: false });
           return false;
@@ -2373,7 +2592,10 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
       const data = await res.json();
       if (!res.ok) {
         set({ isSubmitting: false });
-        return { success: false, error: data.error || 'Failed to verify pickup PIN' };
+        return {
+          success: false,
+          error: formatUserFriendlyError(data, 'Failed to verify pickup PIN.'),
+        };
       }
 
       set({
@@ -2384,7 +2606,10 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
       return { success: true };
     } catch (err: any) {
       set({ isSubmitting: false });
-      return { success: false, error: err.message || 'Network error verifying pickup PIN' };
+      return {
+        success: false,
+        error: formatUserFriendlyError(err, 'Network error verifying pickup PIN.'),
+      };
     }
   },
 
@@ -2459,7 +2684,10 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
       const data = await res.json();
       if (!res.ok) {
         set({ isSubmitting: false });
-        return { success: false, error: data.error || 'Failed to verify delivery PIN' };
+        return {
+          success: false,
+          error: formatUserFriendlyError(data, 'Failed to verify delivery PIN.'),
+        };
       }
 
       if (data.order?.status === 'delivered') {
@@ -2472,7 +2700,10 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
       return { success: true };
     } catch (err: any) {
       set({ isSubmitting: false });
-      return { success: false, error: err.message || 'Network error verifying delivery PIN' };
+      return {
+        success: false,
+        error: formatUserFriendlyError(err, 'Network error verifying delivery PIN.'),
+      };
     }
   },
 
@@ -2901,11 +3132,17 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        return { success: false, error: err.error || 'Failed to save preferences' };
+        return {
+          success: false,
+          error: formatUserFriendlyError(err, 'Failed to save preferences.'),
+        };
       }
       return { success: true };
     } catch (err: any) {
-      return { success: false, error: err?.message || 'Offline — saved locally' };
+      return {
+        success: false,
+        error: formatUserFriendlyError(err, 'Offline — saved locally.'),
+      };
     }
   },
 
@@ -2961,9 +3198,15 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
             authorizationUrl: data.authorizationUrl,
           };
         }
-        return { success: false, error: data.error || 'Paystack initialization failed' };
+        return {
+          success: false,
+          error: formatUserFriendlyError(data, 'Paystack initialization failed.'),
+        };
       } catch (err: any) {
-        return { success: false, error: err?.message || 'Network error initializing Paystack' };
+        return {
+          success: false,
+          error: formatUserFriendlyError(err, 'Network error initializing Paystack.'),
+        };
       }
     }
 
@@ -3121,7 +3364,7 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          const msg = data.error || `Cashout failed (${res.status})`;
+          const msg = formatUserFriendlyError(data, `Cashout failed (${res.status}).`);
           playErrorChime();
           showToast(msg);
           return { success: false, message: msg };
@@ -3135,7 +3378,7 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
         showToast(successMsg);
         return { success: true, message: successMsg };
       } catch (err: any) {
-        const msg = err?.message || 'Cashout network error';
+        const msg = formatUserFriendlyError(err, 'Cashout network error. Please try again.');
         playErrorChime();
         showToast(msg);
         return { success: false, message: msg };
@@ -3203,7 +3446,7 @@ export const useRiderStore = create<RiderStoreState>((set, get) => {
         });
         if (!res.ok) {
           const err = await res.json().catch(() => ({}));
-          showToast(err.error || 'Could not send message to customer');
+          showToast(formatUserFriendlyError(err, 'Could not send message to customer.'));
         }
       } catch {
         showToast('Network error sending message');

@@ -45,6 +45,15 @@ describe('Settings Page Redesign (Video-Exact Workflow + Black & Atomic Orange)'
     expect(screen.getByTestId('settings-logout-btn')).toBeDefined();
     expect(screen.getByText('Want to send a parcel?')).toBeDefined();
     expect(screen.getByText('Get customer app')).toBeDefined();
+
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
+    fireEvent.click(screen.getByTestId('settings-passenger-banner'));
+    expect(openSpy).toHaveBeenCalledWith(
+      'https://baynikscourier.vercel.app/',
+      '_blank',
+      'noopener,noreferrer'
+    );
+    openSpy.mockRestore();
   });
 
   it('supports Vehicles selection and adding a new vehicle', () => {

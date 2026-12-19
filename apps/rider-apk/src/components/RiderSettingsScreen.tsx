@@ -118,6 +118,8 @@ const SubScreenHeader: React.FC<{
   </header>
 );
 
+export const CUSTOMER_WEB_APP_URL = 'https://baynikscourier.vercel.app/';
+
 export const RiderSettingsScreen: React.FC<RiderSettingsScreenProps> = ({
   onOpenKyc,
   onOpenSupport,
@@ -1085,6 +1087,12 @@ export const RiderSettingsScreen: React.FC<RiderSettingsScreenProps> = ({
           onClick={() => {
             playKeypadChime();
             showToast('Opening Bayniks Customer App...');
+            if (typeof window !== 'undefined') {
+              const opened = window.open(CUSTOMER_WEB_APP_URL, '_blank', 'noopener,noreferrer');
+              if (!opened && !/jsdom/i.test(navigator.userAgent || '')) {
+                window.location.href = CUSTOMER_WEB_APP_URL;
+              }
+            }
           }}
           data-testid="settings-passenger-banner"
           className="w-full bg-[#18181B] text-white px-4 py-3.5 rounded-xl flex items-center justify-between text-left hover:bg-zinc-800 active:scale-[0.99] transition-all"

@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { useRiderStore } from '../store/riderStore';
 import { playKeypadChime, playMissionAcceptChime, playErrorChime } from '../utils/audioChimes';
+import { formatUserFriendlyError } from '../utils/formatError';
 
 export interface RiderAuthModalProps {
   isOpen: boolean;
@@ -151,10 +152,12 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
     } else {
       playErrorChime();
       setErrorMsg(
-        res.error ||
-          (loginMethod === 'email'
+        formatUserFriendlyError(
+          res.error,
+          loginMethod === 'email'
             ? 'Failed to sign in. Please verify your email and password.'
-            : 'Failed to sign in. Please verify your phone and password.')
+            : 'Failed to sign in. Please verify your phone and password.'
+        )
       );
     }
   };
@@ -195,7 +198,12 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
       setIsResent(false);
     } else {
       playErrorChime();
-      setErrorMsg(res.error || 'Registration failed. Phone number may already exist.');
+      setErrorMsg(
+        formatUserFriendlyError(
+          res.error,
+          'Registration failed. Please check your details and try again.'
+        )
+      );
     }
   };
 
@@ -216,7 +224,7 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
       .getState()
       .requestRiderOtp(normalizedPhone, channel, '', email.trim() || undefined);
     if (!res.success && res.error) {
-      setErrorMsg(res.error);
+      setErrorMsg(formatUserFriendlyError(res.error, 'Failed to send verification code.'));
     }
   };
 
@@ -232,8 +240,9 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
       .getState()
       .requestRiderOtp(normalizedPhone, otpMethod, '', email.trim() || undefined);
     if (!res.success && res.error) {
-      setErrorMsg(res.error);
-      showToast(res.error);
+      const friendly = formatUserFriendlyError(res.error, 'Failed to resend verification code.');
+      setErrorMsg(friendly);
+      showToast(friendly);
     }
   };
   const handleOtpInputChange = async (val: string) => {
@@ -260,7 +269,9 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
         setMode('set_password');
       } else {
         playErrorChime();
-        setErrorMsg(res.error || 'Invalid verification code. Please try again.');
+        setErrorMsg(
+          formatUserFriendlyError(res.error, 'Invalid verification code. Please try again.')
+        );
       }
     }
   };
@@ -312,7 +323,9 @@ export const RiderAuthModal: React.FC<RiderAuthModalProps> = ({
       setMode('set_password');
     } else {
       playErrorChime();
-      setErrorMsg(res.error || 'Invalid verification code. Please try again.');
+      setErrorMsg(
+        formatUserFriendlyError(res.error, 'Invalid verification code. Please try again.')
+      );
     }
   };
 

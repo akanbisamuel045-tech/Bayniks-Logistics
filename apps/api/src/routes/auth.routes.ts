@@ -56,6 +56,18 @@ authRouter.post('/register', async (req: Request, res: Response, next: NextFunct
       return;
     }
 
+    const normalizedEmail =
+      typeof email === 'string' && email.trim() ? email.trim().toLowerCase() : undefined;
+    if (normalizedEmail) {
+      const existingEmail = await User.findOne({ email: normalizedEmail });
+      if (existingEmail) {
+        res.status(409).json({
+          error: 'This email address is already registered. Please sign in or use another email.',
+        });
+        return;
+      }
+    }
+
     const passwordHash = await authService.hashPassword(password);
 
     // MongoDB ACID Multi-Document Transaction: User + Wallet
@@ -70,7 +82,7 @@ authRouter.post('/register', async (req: Request, res: Response, next: NextFunct
               role,
               fullName,
               phone: normalizedPhone,
-              email: email || undefined,
+              email: normalizedEmail,
               passwordHash,
               isVerified: false,
             },

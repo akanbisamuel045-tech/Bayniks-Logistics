@@ -148,8 +148,7 @@ describe('Dual Real Map Integration (#1 Google Maps + #2 MapLibre GL JS)', () =>
     );
 
     expect(screen.getByTestId('cockpit-live-map')).toBeDefined();
-    fireEvent.click(screen.getByTestId('cockpit-map-engine-pill'));
-    expect(useRiderStore.getState().preferredMapEngine).toBe('maplibre');
+    expect(screen.queryByTestId('cockpit-map-engine-pill')).toBeNull();
 
     cleanup();
 
@@ -168,8 +167,11 @@ describe('Dual Real Map Integration (#1 Google Maps + #2 MapLibre GL JS)', () =>
     render(<RiderSettingsScreen onOpenKyc={vi.fn()} onOpenSupport={vi.fn()} />);
     fireEvent.click(screen.getByTestId('settings-navigation-row'));
     const engineRow = screen.getByTestId('settings-map-engine-row');
-    expect(engineRow.textContent).toContain('MapLibre Vector (#2 Open-Source)');
+    expect(engineRow.textContent).toContain('Google Maps (#1 Primary)');
     fireEvent.click(engineRow);
+    expect(useRiderStore.getState().preferredMapEngine).toBe('maplibre');
+    expect(screen.getByTestId('settings-map-engine-row').textContent).toContain('MapLibre Vector (#2 Open-Source)');
+    fireEvent.click(screen.getByTestId('settings-map-engine-row'));
     expect(useRiderStore.getState().preferredMapEngine).toBe('google');
     expect(screen.getByTestId('settings-map-engine-row').textContent).toContain('Google Maps (#1 Primary)');
   });

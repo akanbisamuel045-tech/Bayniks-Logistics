@@ -79,7 +79,6 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
     simulationMode,
     autoConfirm,
     preferredMapEngine,
-    setPreferredMapEngine,
     currentLocation,
     currentBearing,
     currentAccuracy,
@@ -245,10 +244,6 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
       );
     }
   };
-
-  const googleKeyConfigured = Boolean(
-    ((import.meta as any).env?.VITE_GOOGLE_MAPS_API_KEY || '').trim()
-  );
 
   const pickupCoord = activeOrder?.pickup?.location || { lat: 6.5882, lng: 3.3489 };
   const dropoffCoord = isDestinationUpdated
@@ -536,32 +531,6 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
             </div>
           </div>
         )}
-
-        {/* Map Engine Quick-Switch Badge (#1 Google Maps <-> #2 MapLibre Vector) */}
-        <button
-          type="button"
-          onClick={() => {
-            playKeypadChime();
-            const nextEngine = preferredMapEngine === 'google' ? 'maplibre' : 'google';
-            setPreferredMapEngine(nextEngine);
-            showToast(
-              nextEngine === 'google'
-                ? googleKeyConfigured
-                  ? 'Switched to Google Maps (#1)'
-                  : 'Google Maps (#1) selected • using MapLibre (#2) until API key is set'
-                : 'Switched to MapLibre GL Vector (#2)'
-            );
-          }}
-          data-testid="cockpit-map-engine-pill"
-          className="absolute left-16 bottom-3 z-20 px-2.5 py-1 rounded-full bg-white/95 backdrop-blur-xs border border-zinc-200 shadow-xs flex items-center gap-1.5 text-[10.5px] font-bold text-[#18181B] hover:bg-white cursor-pointer"
-        >
-          <span className="w-1.5 h-1.5 rounded-full bg-[#FF5722]" />
-          <span>
-            {preferredMapEngine === 'google' && googleKeyConfigured
-              ? 'Google Maps'
-              : 'Bayniks • MapLibre'}
-          </span>
-        </button>
 
         {/* FLOATING TOP BUTTONS (when Offline OR during Active Delivery) */}
         {(!isOnline || hasActiveDelivery) && (
