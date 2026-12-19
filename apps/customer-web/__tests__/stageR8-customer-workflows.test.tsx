@@ -102,7 +102,7 @@ describe('Stage R8: Live Deliveries, Schedule, Saved Addresses, Profile Persiste
     expect(screen.queryByText('Tariq Danladi')).toBeNull();
   });
 
-  it('2. ScheduleDeliveryView uses unified BookingForm with scheduledFor draft & mobile nav clearance', async () => {
+  it('2. ScheduleDeliveryView walks route -> time -> details with scheduledFor draft & mobile nav clearance', async () => {
     global.fetch = vi.fn().mockResolvedValue(new Response('{}', { status: 200 })) as any;
     sessionStorage.clear();
 
@@ -113,9 +113,16 @@ describe('Stage R8: Live Deliveries, Schedule, Saved Addresses, Profile Persiste
     );
 
     expect(container.firstElementChild?.className).toContain('pb-28');
-    expect(screen.getByTestId('schedule-datetime-card')).toBeDefined();
     expect(screen.getByTestId('schedule-dropoff-search-input')).toBeDefined();
 
+    fireEvent.click(screen.getByText('Onigbongbo'));
+    expect(screen.getByTestId('schedule-datetime-card')).toBeDefined();
+
+    fireEvent.click(screen.getByTestId('schedule-time-picker-btn'));
+    fireEvent.click(screen.getByRole('button', { name: '14:00' }));
+    fireEvent.click(screen.getByTestId('schedule-time-ok'));
+
+    fireEvent.click(screen.getByTestId('schedule-continue-btn'));
     fireEvent.click(screen.getByRole('button', { name: /Continue to Scheduled Checkout/i }));
 
     await waitFor(() => {

@@ -24,28 +24,25 @@ describe('Stage 10: Schedule Delivery & Repeat Order Suite', () => {
   });
 
   describe('1. ScheduleDeliveryView Component', () => {
-    it('renders unified Dispatch Booking layout with Delivery Date & Time and Drop-off Search (no parcel size)', () => {
+    it('renders Bolt-style Scheduled delivery route step with framed inputs and distance suggestions (no parcel size)', () => {
       render(
         <ThemeProvider>
           <ScheduleDeliveryView
             defaultPickup="12 Commercial Avenue, Sabo Yaba, Lagos"
             defaultPickupLandmark="Near Ozone Cinemas"
-            defaultDropoff="Victoria Island Towers, Adeola Odeku, Lagos"
-            defaultDropoffLandmark="Opposite Eko Hotel Roundabout"
           />
         </ThemeProvider>
       );
 
-      expect(screen.getByText(/Schedule Delivery/i)).toBeDefined();
-      expect(screen.getByTestId('schedule-datetime-card')).toBeDefined();
-      expect(screen.getByLabelText(/Delivery Date/i)).toBeDefined();
-      expect(screen.getByLabelText(/Delivery Time/i)).toBeDefined();
+      expect(screen.getByText('Scheduled delivery route')).toBeDefined();
+      expect(screen.getByTestId('schedule-pickup-search-input')).toBeDefined();
       expect(screen.getByTestId('schedule-dropoff-search-input')).toBeDefined();
+      expect(screen.getByTestId('schedule-route-suggestions')).toBeDefined();
       expect(screen.queryByTestId('mobile-package-size-selector')).toBeNull();
       expect(screen.queryByLabelText(/Package Size Tier/i)).toBeNull();
     });
 
-    it('allows changing delivery date and time slot and submits scheduled reservation', () => {
+    it('walks route -> Select pickup time -> custom Calendar & Time modals -> details checkout', () => {
       const onConfirmMock = vi.fn();
 
       render(
@@ -54,17 +51,32 @@ describe('Stage 10: Schedule Delivery & Repeat Order Suite', () => {
         </ThemeProvider>
       );
 
-      fireEvent.change(screen.getByLabelText(/Delivery Date/i), {
-        target: { value: '2026-12-28' },
-      });
-      fireEvent.click(screen.getByRole('button', { name: '15:00' }));
+      // Step 1: Select popular suggestion to advance smoothly to Step 2
+      fireEvent.click(screen.getByText('Shoprite Ikeja City Mall'));
+      expect(screen.getByText('Select pickup time')).toBeDefined();
+      expect(screen.getByText('From 30 min to 90 days in advance')).toBeDefined();
 
-      const submitBtn = screen.getByRole('button', { name: /Continue to Scheduled Checkout/i });
-      fireEvent.click(submitBtn);
+      // Open custom Calendar modal & pick date
+      fireEvent.click(screen.getByTestId('schedule-date-picker-btn'));
+      expect(screen.getByTestId('schedule-calendar-modal')).toBeDefined();
+      fireEvent.click(screen.getByTestId('schedule-calendar-ok'));
+
+      // Open custom Time Picker modal & choose 15:00
+      fireEvent.click(screen.getByTestId('schedule-time-picker-btn'));
+      expect(screen.getByTestId('schedule-time-modal')).toBeDefined();
+      fireEvent.change(screen.getByTestId('schedule-hour-input'), { target: { value: '15' } });
+      fireEvent.change(screen.getByTestId('schedule-minute-input'), { target: { value: '00' } });
+      fireEvent.click(screen.getByTestId('schedule-time-ok'));
+
+      expect(screen.getByTestId('schedule-estimated-dropoff')).toBeDefined();
+      expect(screen.getByText('15:00')).toBeDefined();
+
+      // Advance to Step 3 & submit
+      fireEvent.click(screen.getByTestId('schedule-continue-btn'));
+      fireEvent.click(screen.getByRole('button', { name: /Continue to Scheduled Checkout/i }));
 
       expect(onConfirmMock).toHaveBeenCalledTimes(1);
       const reservation = onConfirmMock.mock.calls[0]![0];
-      expect(reservation.dateLabel).toBe('2026-12-28');
       expect(reservation.timeSlot).toBe('15:00');
       expect(reservation.scheduledFor).toBeDefined();
       expect(reservation.totalKobo).toBeGreaterThan(0);
