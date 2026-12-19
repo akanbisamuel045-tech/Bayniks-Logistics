@@ -36,12 +36,15 @@ import { isUnitTestEnv, getStoredAuth } from '../lib/runtime';
 import { navigateBackOrHome } from '../lib/navigation';
 
 export interface ScheduleDeliveryViewProps {
+  mode?: 'schedule' | 'dispatch';
   onBackClick?: () => void;
   onConfirmSchedule?: (reservation: ScheduledReservation) => void;
   defaultPickup?: string;
   defaultPickupLandmark?: string;
+  defaultPickupLocation?: LatLng;
   defaultDropoff?: string;
   defaultDropoffLandmark?: string;
+  defaultDropoffLocation?: LatLng;
 }
 
 export interface ScheduledReservation {
@@ -215,18 +218,24 @@ function addMinutesToTimeStr(timeStr: string, addMinutes: number): string {
 }
 
 export function ScheduleDeliveryView({
+  mode = 'schedule',
   onBackClick,
   onConfirmSchedule,
   defaultPickup,
   defaultPickupLandmark,
+  defaultPickupLocation,
   defaultDropoff,
   defaultDropoffLandmark,
+  defaultDropoffLocation,
 }: ScheduleDeliveryViewProps) {
   const router = useRouter();
   const isTest = isUnitTestEnv();
+  const isDispatchMode = mode === 'dispatch';
 
-  // Step state: 'route' -> 'time' -> 'details' (matching Bolt video flow)
-  const [step, setStep] = useState<ScheduleStep>('route');
+  // Step state: 'route' -> ('time' in schedule mode) -> 'details'
+  const [step, setStep] = useState<ScheduleStep>(() =>
+    isDispatchMode && defaultDropoff && defaultDropoff.trim().length > 0 ? 'details' : 'route'
+  );
   const [isSwapping, setIsSwapping] = useState(false);
 
   // Route state
@@ -236,11 +245,15 @@ export function ScheduleDeliveryView({
   const [pickupLandmark, setPickupLandmark] = useState(
     defaultPickupLandmark ?? (isTest ? 'Otigba Street, opposite Slot' : '')
   );
-  const [pickupLocation, setPickupLocation] = useState<LatLng>(DEFAULT_LAGOS_COORDS);
+  const [pickupLocation, setPickupLocation] = useState<LatLng>(
+    defaultPickupLocation ?? DEFAULT_LAGOS_COORDS
+  );
 
   const [dropoffAddress, setDropoffAddress] = useState(defaultDropoff ?? '');
   const [dropoffLandmark, setDropoffLandmark] = useState(defaultDropoffLandmark ?? '');
-  const [dropoffLocation, setDropoffLocation] = useState<LatLng>({ lat: 6.4474, lng: 3.4723 });
+  const [dropoffLocation, setDropoffLocation] = useState<LatLng>(
+    defaultDropoffLocation ?? { lat: 6.4474, lng: 3.4723 }
+  );
 
   const [activeInput, setActiveInput] = useState<'pickup' | 'dropoff'>('dropoff');
   const [predictions, setPredictions] = useState<PlacePrediction[]>([]);
@@ -393,8 +406,8 @@ export function ScheduleDeliveryView({
           location: loc,
         })
       );
-      // Smoothly transition straight into Step 2 (Select pickup time), matching the Bolt video!
-      setStep('time');
+      // In dispatch mode, skip Select pickup time and go straight to details
+      setStep(isDispatchMode ? 'details' : 'time');
     }
   };
 
@@ -511,16 +524,22 @@ export function ScheduleDeliveryView({
             dropoffLandmark: (dropoffLandmark || dropoffAddress).trim(),
             dropoffLocation,
             deliveryNotes: '',
-            packageDescription: packageDescription.trim() || 'Scheduled Parcel Delivery',
+            packageDescription:
+              packageDescription.trim() ||
+              (isDispatchMode ? 'General Goods / Parcel' : 'Scheduled Parcel Delivery'),
             packageSize: 'medium',
             paymentMethod: 'card_bank',
             isFragile: false,
             isPriority: false,
             hasCargoCover: true,
             totalFareKobo: routeEstimate.totalFareKobo,
-            scheduledFor: scheduledForIso,
-            scheduledDateLabel: formatDatePillLabel(selectedDate),
-            scheduledTimeLabel: timeVal,
+            ...(isDispatchMode
+              ? {}
+              : {
+                  scheduledFor: scheduledForIso,
+                  scheduledDateLabel: formatDatePillLabel(selectedDate),
+                  scheduledTimeLabel: timeVal,
+                }),
             stops: [
               {
                 recipientName: recipientName.trim(),
@@ -528,25 +547,29 @@ export function ScheduleDeliveryView({
                 dropoffAddress: dropoffAddress.trim(),
                 dropoffLandmark: (dropoffLandmark || dropoffAddress).trim(),
                 dropoffLocation,
-                packageDescription: packageDescription.trim() || 'Scheduled Parcel Delivery',
+                packageDescription:
+                  packageDescription.trim() ||
+                  (isDispatchMode ? 'General Goods / Parcel' : 'Scheduled Parcel Delivery'),
               },
             ],
           })
         );
       }
 
-      onConfirmSchedule?.({
-        id: `SCH-${Date.now().toString().slice(-6)}`,
-        scheduledFor: scheduledForIso,
-        timingMode: 'pickup',
-        dateLabel: dateIsoLabel,
-        timeSlot: timeVal,
-        pickupAddress: pickupAddress.trim(),
-        pickupLandmark: (pickupLandmark || pickupAddress).trim(),
-        dropoffAddress: dropoffAddress.trim(),
-        dropoffLandmark: (dropoffLandmark || dropoffAddress).trim(),
-        totalKobo: routeEstimate.totalFareKobo,
-      });
+      if (!isDispatchMode) {
+        onConfirmSchedule?.({
+          id: `SCH-${Date.now().toString().slice(-6)}`,
+          scheduledFor: scheduledForIso,
+          timingMode: 'pickup',
+          dateLabel: dateIsoLabel,
+          timeSlot: timeVal,
+          pickupAddress: pickupAddress.trim(),
+          pickupLandmark: (pickupLandmark || pickupAddress).trim(),
+          dropoffAddress: dropoffAddress.trim(),
+          dropoffLandmark: (dropoffLandmark || dropoffAddress).trim(),
+          totalKobo: routeEstimate.totalFareKobo,
+        });
+      }
 
       router.push('/shipment/confirm');
     } finally {
@@ -568,14 +591,15 @@ export function ScheduleDeliveryView({
           <header className="px-4 pt-4 pb-3 flex items-center gap-3 sticky top-0 bg-white z-20">
             <button
               type="button"
+              data-testid="booking-back-btn"
               onClick={handleClose}
-              aria-label="Close schedule route"
+              aria-label={isDispatchMode ? 'Close dispatch route' : 'Close schedule route'}
               className="w-10 h-10 -ml-1.5 rounded-full hover:bg-zinc-100 text-[#18181B] flex items-center justify-center transition cursor-pointer shrink-0"
             >
               <X className="w-6 h-6 stroke-[2]" />
             </button>
             <h1 className="text-[19px] font-extrabold tracking-tight text-[#18181B]">
-              Scheduled delivery route
+              {isDispatchMode ? 'Dispatch delivery route' : 'Scheduled delivery route'}
             </h1>
           </header>
 
@@ -661,10 +685,17 @@ export function ScheduleDeliveryView({
               <div className="flex flex-col items-center justify-center gap-3 shrink-0">
                 <button
                   type="button"
-                  aria-label="Continue to select pickup time"
+                  aria-label={
+                    isDispatchMode
+                      ? 'Continue to delivery details'
+                      : 'Continue to select pickup time'
+                  }
                   onClick={() => {
-                    if (dropoffAddress.trim().length >= 2) setStep('time');
-                    else dropoffInputRef.current?.focus();
+                    if (dropoffAddress.trim().length >= 2) {
+                      setStep(isDispatchMode ? 'details' : 'time');
+                    } else {
+                      dropoffInputRef.current?.focus();
+                    }
                   }}
                   className="w-9 h-9 rounded-full hover:bg-zinc-100 flex items-center justify-center text-[#18181B] transition cursor-pointer"
                 >
@@ -738,7 +769,7 @@ export function ScheduleDeliveryView({
                   <button
                     type="button"
                     onClick={() => {
-                      if (activeInput === 'dropoff') setStep('time');
+                      if (activeInput === 'dropoff') setStep(isDispatchMode ? 'details' : 'time');
                       else {
                         setActiveInput('dropoff');
                         dropoffInputRef.current?.focus();
@@ -753,7 +784,11 @@ export function ScheduleDeliveryView({
                       <p className="text-[14px] font-semibold text-[#18181B] truncate">
                         Use &ldquo;{activeQuery.trim()}&rdquo;
                       </p>
-                      <p className="text-xs text-zinc-500">Continue to select pickup time</p>
+                      <p className="text-xs text-zinc-500">
+                        {isDispatchMode
+                          ? 'Continue to delivery details'
+                          : 'Continue to select pickup time'}
+                      </p>
                     </div>
                   </button>
                 )}
@@ -837,8 +872,8 @@ export function ScheduleDeliveryView({
         </div>
       )}
 
-      {/* STEP 2: SELECT PICKUP TIME (Exact Bolt screen in Black & Atomic Orange) */}
-      {step === 'time' && (
+      {/* STEP 2: SELECT PICKUP TIME (Schedule mode only — omitted for normal dispatch) */}
+      {!isDispatchMode && step === 'time' && (
         <div
           data-testid="schedule-datetime-card"
           className="flex flex-col flex-1 w-full max-w-xl mx-auto px-5 pt-4 animate-step-in"
@@ -962,14 +997,16 @@ export function ScheduleDeliveryView({
           <div className="flex items-center justify-between">
             <button
               type="button"
-              onClick={() => setStep('time')}
-              aria-label="Back to pickup time"
+              onClick={() => setStep(isDispatchMode ? 'route' : 'time')}
+              aria-label={isDispatchMode ? 'Back to route' : 'Back to pickup time'}
               className="w-10 h-10 -ml-2 rounded-full hover:bg-zinc-100 text-[#18181B] flex items-center justify-center transition cursor-pointer"
             >
               <ArrowLeft className="w-5 h-5" />
             </button>
             <span className="text-xs font-bold px-3 py-1 rounded-full bg-[#18181B] text-white">
-              {formatDatePillLabel(selectedDate)} • {selectedTime || '11:00'}
+              {isDispatchMode
+                ? 'Instant Dispatch'
+                : `${formatDatePillLabel(selectedDate)} • ${selectedTime || '11:00'}`}
             </span>
           </div>
 
@@ -1121,7 +1158,11 @@ export function ScheduleDeliveryView({
             disabled={isSubmitting}
             className="w-full h-14 rounded-full bg-[#FF5722] hover:bg-[#E64A19] text-white font-bold text-[16px] shadow-sm transition active:scale-[0.98] disabled:opacity-50 cursor-pointer"
           >
-            {isSubmitting ? 'Preparing Checkout...' : 'Continue to Scheduled Checkout →'}
+            {isSubmitting
+              ? 'Preparing Checkout...'
+              : isDispatchMode
+              ? 'Continue Payment →'
+              : 'Continue to Scheduled Checkout →'}
           </button>
         </form>
       )}

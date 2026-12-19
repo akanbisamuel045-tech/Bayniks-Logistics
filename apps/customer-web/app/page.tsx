@@ -292,38 +292,17 @@ function BookingPage() {
           </main>
         </div>
       ) : (
-        <div className="flex-1 flex flex-col h-full w-full min-w-0 overflow-hidden relative bg-slate-50">
-          {/* Mobile & Tablet Express Booking View (< 1280px) */}
-          <main className="flex-1 w-full flex flex-col overflow-y-auto px-3 py-3 md:p-6 space-y-3 md:space-y-4 pb-24">
-            <div className="max-w-2xl mx-auto w-full space-y-3 md:space-y-4">
-              {/* Top Action Bar */}
-              <div className="flex items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={handleGoBack}
-                  aria-label="Go back to previous page"
-                  data-testid="booking-back-btn"
-                  className="px-3.5 py-2 min-h-[44px] rounded-xl bg-white border border-slate-200 text-xs font-mono font-bold text-slate-700 hover:text-slate-900 hover:border-[#FF6D1F] shadow-sm flex items-center space-x-1.5 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722]"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Back</span>
-                </button>
-                <h1 className="text-xs font-mono text-[#C2410C] font-extrabold">
-                  Express Dispatch Booking
-                </h1>
-              </div>
-
-              <div className="rounded-3xl overflow-hidden border border-slate-200 shadow-sm bg-white">
-                <BookingForm
-                  onRouteUpdated={handleRouteUpdated}
-                  onOpenQrPass={handleOpenQrForOrder}
-                  initialDropoff={selectedDestination ?? undefined}
-                  initialPickup={pinnedCustomerPickup ?? undefined}
-                  initialPickupLocation={pickup.location}
-                />
-              </div>
-            </div>
-          </main>
+        <div className="flex-1 flex flex-col h-full w-full min-w-0 overflow-y-auto pb-28 relative bg-white">
+          <ScheduleDeliveryView
+            mode="dispatch"
+            onBackClick={handleGoBack}
+            defaultPickup={pinnedCustomerPickup?.address || pickup.address}
+            defaultPickupLandmark={pinnedCustomerPickup?.landmark || pickup.landmark}
+            defaultPickupLocation={pinnedCustomerPickup?.location || pickup.location}
+            defaultDropoff={selectedDestination?.address}
+            defaultDropoffLandmark={selectedDestination?.landmark}
+            defaultDropoffLocation={selectedDestination?.location}
+          />
         </div>
       )}
 

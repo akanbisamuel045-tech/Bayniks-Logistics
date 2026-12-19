@@ -119,5 +119,26 @@ describe('Bolt-Style Home Sheet & Schedule UI/Animation Upgrades', () => {
     expect(pickupInput.value).toBe('Ikoyi');
     expect(dropoffInput.value).toBe(prevPickup);
   });
+
+  it('renders normal dispatch delivery with the same Bolt route UI while skipping Select pickup time', () => {
+    render(
+      <ThemeProvider>
+        <ScheduleDeliveryView mode="dispatch" />
+      </ThemeProvider>
+    );
+
+    expect(screen.getByText('Dispatch delivery route')).toBeDefined();
+    fireEvent.click(screen.getByText('Shoprite Ikeja City Mall'));
+
+    // Must skip "Select pickup time" and land straight on Confirm delivery details
+    expect(screen.queryByText('Select pickup time')).toBeNull();
+    expect(screen.getByText('Instant Dispatch')).toBeDefined();
+    expect(screen.getByText('Confirm delivery details')).toBeDefined();
+
+    fireEvent.click(screen.getByRole('button', { name: /Continue Payment/i }));
+    const draft = JSON.parse(sessionStorage.getItem('bayniks-active-draft-shipment')!);
+    expect(draft.scheduledFor).toBeUndefined();
+    expect(mockPush).toHaveBeenCalledWith('/shipment/confirm');
+  });
 });
 
