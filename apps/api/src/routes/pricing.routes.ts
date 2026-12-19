@@ -1,6 +1,11 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import mongoose from 'mongoose';
-import { FareEstimateRequestSchema, toGeoJsonPoint, fromGeoJsonPoint } from '@logistics/shared-types';
+import {
+  FareEstimateRequestSchema,
+  PlaceCategorySchema,
+  toGeoJsonPoint,
+  fromGeoJsonPoint,
+} from '@logistics/shared-types';
 import { getMapsProvider } from '../providers/maps.provider';
 import { getPricingService } from '../services/pricing.service';
 import { AdminConfig, DEFAULT_PRICING_CONFIG, DEFAULT_SERVICE_AREAS, RiderProfile } from '../models';
@@ -10,8 +15,8 @@ export const mapsRouter = Router();
 export const pricingRouter = Router();
 
 /**
- * GET /api/v1/maps/autocomplete?q=...
- * Returns an array of PlacePrediction matching the query for Nigerian locations.
+ * GET /api/v1/maps/autocomplete?q=...&lat=...&lng=...&category=...
+ * Returns an array of PlacePrediction (offices, stores, hospitals, hotels, streets, landmarks).
  */
 mapsRouter.get(
   '/autocomplete',
@@ -25,8 +30,15 @@ mapsRouter.get(
         ? req.query.input
         : '';
 
+      const latRaw = Number(req.query.lat);
+      const lngRaw = Number(req.query.lng);
+      const lat = Number.isFinite(latRaw) && req.query.lat !== undefined ? latRaw : undefined;
+      const lng = Number.isFinite(lngRaw) && req.query.lng !== undefined ? lngRaw : undefined;
+      const parsedCat = PlaceCategorySchema.safeParse(req.query.category);
+      const category = parsedCat.success ? parsedCat.data : undefined;
+
       const mapsProvider = getMapsProvider();
-      const predictions = await mapsProvider.autocomplete(q);
+      const predictions = await mapsProvider.autocomplete(q, { lat, lng, category });
       res.status(200).json(predictions);
     } catch (error) {
       next(error);
@@ -35,8 +47,8 @@ mapsRouter.get(
 );
 
 /**
- * GET /api/v1/maps/geocode?q=...
- * Resolves a Nigerian street address string into coordinate predictions.
+ * GET /api/v1/maps/geocode?q=...&lat=...&lng=...
+ * Resolves a Nigerian street address or POI string into coordinate predictions.
  */
 mapsRouter.get(
   '/geocode',
@@ -47,8 +59,12 @@ mapsRouter.get(
         res.status(200).json({ results: [] });
         return;
       }
+      const latRaw = Number(req.query.lat);
+      const lngRaw = Number(req.query.lng);
+      const lat = Number.isFinite(latRaw) && req.query.lat !== undefined ? latRaw : undefined;
+      const lng = Number.isFinite(lngRaw) && req.query.lng !== undefined ? lngRaw : undefined;
       const mapsProvider = getMapsProvider();
-      const results = await mapsProvider.autocomplete(q);
+      const results = await mapsProvider.autocomplete(q, { lat, lng });
       res.status(200).json({ results });
     } catch (error) {
       next(error);

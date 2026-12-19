@@ -4,6 +4,27 @@ import { LatLngSchema } from './geo';
 import { KoboAmountSchema } from './currency';
 
 /**
+ * Supported Point-of-Interest / place categories for Nigerian location search.
+ */
+export const PlaceCategorySchema = z.enum([
+  'office',
+  'store',
+  'hospital',
+  'hotel',
+  'restaurant',
+  'bank',
+  'pharmacy',
+  'mall',
+  'fuel',
+  'school',
+  'airport',
+  'landmark',
+  'district',
+  'street',
+]);
+export type PlaceCategory = z.infer<typeof PlaceCategorySchema>;
+
+/**
  * Autocomplete address prediction schema.
  * Represents a suggested place/address in Nigerian cities.
  */
@@ -14,6 +35,7 @@ export const PlacePredictionSchema = z.object({
   secondaryText: z.string(),
   lat: z.number().optional(),
   lng: z.number().optional(),
+  category: PlaceCategorySchema.optional(),
 });
 export type PlacePrediction = z.infer<typeof PlacePredictionSchema>;
 

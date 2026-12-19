@@ -104,6 +104,7 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
     mapStyleMode,
     setMapStyleMode,
     scheduledOrders,
+    defaultNavApp,
   } = useRiderStore();
 
   const isOnline = riderStatus === 'available' || riderStatus === 'busy';
@@ -450,14 +451,36 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
               <span className="w-2 h-2 rounded-full bg-[#FF5722] shrink-0" />
               <span className="text-[12px] font-semibold truncate">{searchedPlace.address}</span>
             </div>
-            <button
-              type="button"
-              onClick={() => setSearchedPlace(null)}
-              aria-label="Clear searched location"
-              className="text-zinc-400 hover:text-white shrink-0"
-            >
-              <X size={14} />
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                data-testid="searched-place-navigate-btn"
+                onClick={() => {
+                  playKeypadChime();
+                  const { lat, lng } = searchedPlace.coords;
+                  const navUrl =
+                    defaultNavApp === 'waze'
+                      ? `https://waze.com/ul?ll=${lat},${lng}&navigate=yes`
+                      : `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}&travelmode=driving`;
+                  showToast(`Navigating to ${searchedPlace.label || searchedPlace.address}`);
+                  if (typeof window !== 'undefined') {
+                    window.open(navUrl, '_blank', 'noopener,noreferrer');
+                  }
+                }}
+                className="px-2.5 py-1 rounded-full bg-[#FF5722] hover:bg-[#e64a19] text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <Navigation size={11} />
+                <span>Navigate</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSearchedPlace(null)}
+                aria-label="Clear searched location"
+                className="text-zinc-400 hover:text-white shrink-0"
+              >
+                <X size={14} />
+              </button>
+            </div>
           </div>
         )}
 
@@ -1245,9 +1268,10 @@ export const RiderCockpitMapHome: React.FC<RiderCockpitMapHomeProps> = ({
       <MapLocationSearchSheet
         isOpen={isSearchSheetOpen}
         onClose={() => setIsSearchSheetOpen(false)}
+        currentLocation={currentLocation}
         onSelectPlace={(place) => {
           setSearchedPlace(place);
-          showToast(`Showing ${place.address} on map`);
+          showToast(`Showing ${place.label || place.address} on map`);
         }}
         onUseRealLocation={handleSyncRealGps}
       />

@@ -1,10 +1,153 @@
-import { LatLng, PlacePrediction, haversineDistanceMeters } from '@logistics/shared-types';
+import { LatLng, PlaceCategory, PlacePrediction, haversineDistanceMeters } from '@logistics/shared-types';
 import { isUnitTestEnv } from './runtime';
 
 export interface CuratedNigeriaPlace extends PlacePrediction {
   lat: number;
   lng: number;
-  category?: 'airport' | 'mall' | 'landmark' | 'district';
+  category?: PlaceCategory;
+}
+
+export interface PoiCategoryChipOption {
+  id: PlaceCategory;
+  label: string;
+  query: string;
+}
+
+export const CUSTOMER_POI_CATEGORIES: PoiCategoryChipOption[] = [
+  { id: 'office', label: 'Offices', query: 'office' },
+  { id: 'store', label: 'Stores', query: 'store' },
+  { id: 'hospital', label: 'Hospitals', query: 'hospital' },
+  { id: 'hotel', label: 'Hotels', query: 'hotel' },
+  { id: 'restaurant', label: 'Restaurants', query: 'restaurant' },
+  { id: 'pharmacy', label: 'Pharmacies', query: 'pharmacy' },
+  { id: 'bank', label: 'Banks', query: 'bank' },
+  { id: 'mall', label: 'Malls', query: 'mall' },
+];
+
+const QUERY_CATEGORY_MAP: Record<string, PlaceCategory> = {
+  office: 'office',
+  offices: 'office',
+  workspace: 'office',
+  coworking: 'office',
+  hq: 'office',
+  headquarters: 'office',
+  store: 'store',
+  stores: 'store',
+  shop: 'store',
+  shops: 'store',
+  supermarket: 'store',
+  supermarkets: 'store',
+  mart: 'store',
+  market: 'store',
+  grocery: 'store',
+  hospital: 'hospital',
+  hospitals: 'hospital',
+  clinic: 'hospital',
+  clinics: 'hospital',
+  medical: 'hospital',
+  hotel: 'hotel',
+  hotels: 'hotel',
+  suite: 'hotel',
+  suites: 'hotel',
+  resort: 'hotel',
+  lodging: 'hotel',
+  restaurant: 'restaurant',
+  restaurants: 'restaurant',
+  eatery: 'restaurant',
+  cafe: 'restaurant',
+  food: 'restaurant',
+  bank: 'bank',
+  banks: 'bank',
+  atm: 'bank',
+  pharmacy: 'pharmacy',
+  pharmacies: 'pharmacy',
+  chemist: 'pharmacy',
+  mall: 'mall',
+  malls: 'mall',
+  fuel: 'fuel',
+  petrol: 'fuel',
+  school: 'school',
+  schools: 'school',
+  university: 'school',
+  airport: 'airport',
+  airports: 'airport',
+};
+
+export function inferCustomerPlaceCategory(text: string, rawTypes?: string[]): PlaceCategory {
+  const joined = `${(rawTypes || []).join(' ')} ${text}`.toLowerCase();
+  if (
+    /\b(hospital|clinic|medical|health\s*center|luth|lasuth|reddington|lagoon\s+hospital|evercare|st\.?\s*nicholas|doctor|dentist)\b/.test(
+      joined
+    )
+  ) {
+    return 'hospital';
+  }
+  if (/\b(pharmacy|chemist|medplus|healthplus|drug\s*store|drugstore)\b/.test(joined)) {
+    return 'pharmacy';
+  }
+  if (
+    /\b(hotel|suites|resort|marriott|radisson|sheraton|hilton|lodging|guest\s*house|wheatbaker|eko\s+hotel|inn)\b/.test(
+      joined
+    )
+  ) {
+    return 'hotel';
+  }
+  if (/\b(mall|shoprite|palms\s+shopping|novare|shopping_mall|jara\s+shopping)\b/.test(joined)) {
+    return 'mall';
+  }
+  if (
+    /\b(bank|gtbank|guaranty\s+trust|zenith|access\s+bank|uba|first\s+bank|stanbic|fidelity|atm)\b/.test(
+      joined
+    )
+  ) {
+    return 'bank';
+  }
+  if (
+    /\b(fuel|petrol|filling\s+station|gas_station|totalenergies|mobil|nnpc|ardova|oando|conoil)\b/.test(
+      joined
+    )
+  ) {
+    return 'fuel';
+  }
+  if (
+    /\b(restaurant|cafe|eatery|kitchen|chicken|pizza|bistro|bakery|bar|food|fast_food|dining)\b/.test(
+      joined
+    )
+  ) {
+    return 'restaurant';
+  }
+  if (
+    /\b(store|supermarket|mart|spar|ebeano|market|shop|slot|boutique|grocery|convenience|retail|department_store)\b/.test(
+      joined
+    )
+  ) {
+    return 'store';
+  }
+  if (/\b(university|college|school|polytechnic|unilag|yabatech|academy)\b/.test(joined)) {
+    return 'school';
+  }
+  if (/\b(airport|terminal|mma2?|aerodrome|flight)\b/.test(joined)) {
+    return 'airport';
+  }
+  if (
+    /\b(office|tower|towers|plaza|secretariat|headquarters|hq|corporate|cchub|hub|coworking|civic|heritage\s+place|wings\s+office|company)\b/.test(
+      joined
+    )
+  ) {
+    return 'office';
+  }
+  if (/\b(street|road|avenue|crescent|drive|way|close|lane)\b/.test(joined)) {
+    return 'street';
+  }
+  return 'landmark';
+}
+
+function detectCustomerQueryCategory(query: string): PlaceCategory | undefined {
+  const words = normalizeSearchText(query).split(' ').filter(Boolean);
+  for (const w of words) {
+    if (QUERY_CATEGORY_MAP[w]) return QUERY_CATEGORY_MAP[w];
+  }
+  return undefined;
 }
 
 export const CURATED_NIGERIA_PLACES: CuratedNigeriaPlace[] = [
@@ -270,6 +413,254 @@ export const CURATED_NIGERIA_PLACES: CuratedNigeriaPlace[] = [
     lng: 7.4792,
     category: 'district',
   },
+  // Hospitals
+  {
+    placeId: 'ng_hospital_luth',
+    mainText: 'LUTH (Lagos University Teaching Hospital)',
+    secondaryText: 'Idi-Araba, Surulere, Lagos',
+    description: 'Lagos University Teaching Hospital (LUTH), Idi-Araba, Surulere, Lagos',
+    lat: 6.5177,
+    lng: 3.3539,
+    category: 'hospital',
+  },
+  {
+    placeId: 'ng_hospital_lasuth',
+    mainText: 'LASUTH (Ikeja Teaching Hospital)',
+    secondaryText: 'Oba Akinjobi Way, Ikeja GRA, Lagos',
+    description: 'Lagos State University Teaching Hospital (LASUTH), Ikeja, Lagos',
+    lat: 6.5897,
+    lng: 3.3446,
+    category: 'hospital',
+  },
+  {
+    placeId: 'ng_hospital_reddington_vi',
+    mainText: 'Reddington Hospital, VI',
+    secondaryText: '12 Idowu Martins Street, Victoria Island, Lagos',
+    description: 'Reddington Hospital, 12 Idowu Martins Street, Victoria Island, Lagos',
+    lat: 6.4292,
+    lng: 3.4163,
+    category: 'hospital',
+  },
+  {
+    placeId: 'ng_hospital_lagoon_ikoyi',
+    mainText: 'Lagoon Hospital, Ikoyi',
+    secondaryText: '17B Bourdillon Road, Ikoyi, Lagos',
+    description: 'Lagoon Hospital, 17B Bourdillon Road, Ikoyi, Lagos',
+    lat: 6.4479,
+    lng: 3.4384,
+    category: 'hospital',
+  },
+  {
+    placeId: 'ng_hospital_evercare_lekki',
+    mainText: 'Evercare Hospital, Lekki',
+    secondaryText: 'Admiralty Way, Lekki Phase 1, Lagos',
+    description: 'Evercare Hospital Lekki, Admiralty Way, Lekki Phase 1, Lagos',
+    lat: 6.4449,
+    lng: 3.4799,
+    category: 'hospital',
+  },
+  {
+    placeId: 'ng_hospital_st_nicholas',
+    mainText: 'St. Nicholas Hospital',
+    secondaryText: '57 Campbell Street, Lagos Island, Lagos',
+    description: 'St. Nicholas Hospital, 57 Campbell Street, Lagos Island, Lagos',
+    lat: 6.4534,
+    lng: 3.3941,
+    category: 'hospital',
+  },
+  // Hotels
+  {
+    placeId: 'ng_hotel_eko_vi',
+    mainText: 'Eko Hotel & Suites',
+    secondaryText: 'Plot 1415 Adetokunbo Ademola Street, VI, Lagos',
+    description: 'Eko Hotel & Suites, Victoria Island, Lagos',
+    lat: 6.4269,
+    lng: 3.4312,
+    category: 'hotel',
+  },
+  {
+    placeId: 'ng_hotel_marriott_ikeja',
+    mainText: 'Lagos Marriott Hotel Ikeja',
+    secondaryText: '122 Joel Ogunnaike Street, Ikeja GRA, Lagos',
+    description: 'Lagos Marriott Hotel Ikeja, Ikeja GRA, Lagos',
+    lat: 6.5825,
+    lng: 3.3474,
+    category: 'hotel',
+  },
+  {
+    placeId: 'ng_hotel_radisson_ikeja',
+    mainText: 'Radisson Blu Hotel, Ikeja GRA',
+    secondaryText: '38-40 Isaac John Street, Ikeja GRA, Lagos',
+    description: 'Radisson Blu Hotel, Isaac John Street, Ikeja GRA, Lagos',
+    lat: 6.5858,
+    lng: 3.3561,
+    category: 'hotel',
+  },
+  {
+    placeId: 'ng_hotel_sheraton_ikeja',
+    mainText: 'Sheraton Lagos Hotel',
+    secondaryText: '30 Mobolaji Bank Anthony Way, Ikeja, Lagos',
+    description: 'Sheraton Lagos Hotel, Mobolaji Bank Anthony Way, Ikeja, Lagos',
+    lat: 6.5781,
+    lng: 3.3596,
+    category: 'hotel',
+  },
+  {
+    placeId: 'ng_hotel_wheatbaker_ikoyi',
+    mainText: 'The Wheatbaker Hotel',
+    secondaryText: '4 Onitolo Road, Ikoyi, Lagos',
+    description: 'The Wheatbaker Hotel, Onitolo Road, Ikoyi, Lagos',
+    lat: 6.4533,
+    lng: 3.4371,
+    category: 'hotel',
+  },
+  // Offices & Corporate Towers
+  {
+    placeId: 'ng_office_civic_towers',
+    mainText: 'Civic Towers Office Complex',
+    secondaryText: 'Ozumba Mbadiwe Avenue, Victoria Island, Lagos',
+    description: 'Civic Towers, Ozumba Mbadiwe Avenue, Victoria Island, Lagos',
+    lat: 6.4345,
+    lng: 3.4191,
+    category: 'office',
+  },
+  {
+    placeId: 'ng_office_heritage_place',
+    mainText: 'Heritage Place Office Tower',
+    secondaryText: '21 Lugard Avenue, Ikoyi, Lagos',
+    description: 'Heritage Place, Lugard Avenue, Ikoyi, Lagos',
+    lat: 6.4494,
+    lng: 3.4352,
+    category: 'office',
+  },
+  {
+    placeId: 'ng_office_wings_vi',
+    mainText: 'Wings Office Complex',
+    secondaryText: '17A Ozumba Mbadiwe Avenue, Victoria Island, Lagos',
+    description: 'Wings Office Complex, Victoria Island, Lagos',
+    lat: 6.4337,
+    lng: 3.4168,
+    category: 'office',
+  },
+  {
+    placeId: 'ng_office_mtn_ikoyi',
+    mainText: 'MTN Nigeria Plaza, Ikoyi',
+    secondaryText: 'Golden Plaza, Falomo, Ikoyi, Lagos',
+    description: 'MTN Nigeria Plaza, Falomo, Ikoyi, Lagos',
+    lat: 6.4472,
+    lng: 3.4292,
+    category: 'office',
+  },
+  {
+    placeId: 'ng_office_cchub_yaba',
+    mainText: 'Co-Creation Hub (CcHUB)',
+    secondaryText: '294 Herbert Macaulay Way, Yaba, Lagos',
+    description: 'Co-Creation Hub (CcHUB), Herbert Macaulay Way, Yaba, Lagos',
+    lat: 6.5095,
+    lng: 3.3792,
+    category: 'office',
+  },
+  // Stores & Supermarkets
+  {
+    placeId: 'ng_store_spar_vi',
+    mainText: 'SPAR Supermarket, VI',
+    secondaryText: 'Adeola Odeku Street, Victoria Island, Lagos',
+    description: 'SPAR Supermarket, Adeola Odeku Street, Victoria Island, Lagos',
+    lat: 6.4288,
+    lng: 3.4126,
+    category: 'store',
+  },
+  {
+    placeId: 'ng_store_ebeano_lekki',
+    mainText: 'Prince Ebeano Supermarket',
+    secondaryText: 'Admiralty Way, Lekki Phase 1, Lagos',
+    description: 'Prince Ebeano Supermarket, Admiralty Way, Lekki Phase 1, Lagos',
+    lat: 6.4479,
+    lng: 3.4706,
+    category: 'store',
+  },
+  {
+    placeId: 'ng_store_slot_ikeja',
+    mainText: 'SLOT Systems Store, Ikeja',
+    secondaryText: '2B Medical Road, Computer Village, Ikeja, Lagos',
+    description: 'SLOT Systems Store, Medical Road, Computer Village, Ikeja, Lagos',
+    lat: 6.5944,
+    lng: 3.3408,
+    category: 'store',
+  },
+  {
+    placeId: 'ng_mall_the_palms_lekki',
+    mainText: 'The Palms Shopping Mall',
+    secondaryText: '1 Bisway Street, Maroko, Lekki, Lagos',
+    description: 'The Palms Shopping Mall, Lekki, Lagos',
+    lat: 6.4357,
+    lng: 3.4508,
+    category: 'mall',
+  },
+  {
+    placeId: 'ng_mall_jara_ikeja',
+    mainText: 'Jara Shopping Mall',
+    secondaryText: 'Simbiat Abiola Way, Ikeja, Lagos',
+    description: 'Jara Shopping Mall, Simbiat Abiola Way, Ikeja, Lagos',
+    lat: 6.5889,
+    lng: 3.3471,
+    category: 'mall',
+  },
+  // Banks, Pharmacies & Restaurants
+  {
+    placeId: 'ng_bank_zenith_hq',
+    mainText: 'Zenith Bank Head Office',
+    secondaryText: '84 Ajose Adeogun Street, Victoria Island, Lagos',
+    description: 'Zenith Bank Head Office, Victoria Island, Lagos',
+    lat: 6.4272,
+    lng: 3.4281,
+    category: 'bank',
+  },
+  {
+    placeId: 'ng_bank_gtbank_hq',
+    mainText: 'GTBank Head Office',
+    secondaryText: '635 Akin Adesola Street, Victoria Island, Lagos',
+    description: 'GTBank Head Office, Victoria Island, Lagos',
+    lat: 6.4264,
+    lng: 3.4176,
+    category: 'bank',
+  },
+  {
+    placeId: 'ng_pharm_healthplus_ikeja',
+    mainText: 'HealthPlus Pharmacy, Ikeja GRA',
+    secondaryText: 'Isaac John Street, Ikeja GRA, Lagos',
+    description: 'HealthPlus Pharmacy, Isaac John Street, Ikeja GRA, Lagos',
+    lat: 6.5844,
+    lng: 3.3548,
+    category: 'pharmacy',
+  },
+  {
+    placeId: 'ng_pharm_medplus_vi',
+    mainText: 'Medplus Pharmacy, VI',
+    secondaryText: 'Adeola Odeku Street, Victoria Island, Lagos',
+    description: 'Medplus Pharmacy, Adeola Odeku Street, Victoria Island, Lagos',
+    lat: 6.4289,
+    lng: 3.4184,
+    category: 'pharmacy',
+  },
+  {
+    placeId: 'ng_rest_mega_chicken_ikeja',
+    mainText: 'Mega Chicken Restaurant',
+    secondaryText: 'First Gate, Agidingbi, Ikeja, Lagos',
+    description: 'Mega Chicken Restaurant, Agidingbi, Ikeja, Lagos',
+    lat: 6.6209,
+    lng: 3.3502,
+    category: 'restaurant',
+  },
+  {
+    placeId: 'ng_rest_chicken_republic_allen',
+    mainText: 'Chicken Republic, Allen Avenue',
+    secondaryText: 'Allen Avenue, Ikeja, Lagos',
+    description: 'Chicken Republic, Allen Avenue, Ikeja, Lagos',
+    lat: 6.6012,
+    lng: 3.3519,
+    category: 'restaurant',
+  },
 ];
 
 let backendAutocompleteFailedAt = 0;
@@ -291,6 +682,9 @@ interface NominatimItem {
   lon: string;
   name?: string;
   display_name: string;
+  category?: string;
+  class?: string;
+  type?: string;
   address?: NominatimAddress;
 }
 
@@ -333,10 +727,16 @@ export function matchCuratedPlaces(query: string): CuratedNigeriaPlace[] {
   const normalized = normalizeSearchText(query);
   if (!normalized) return [];
   const tokens = normalized.split(' ').filter(Boolean);
+  const queryCategory = detectCustomerQueryCategory(normalized);
 
   return CURATED_NIGERIA_PLACES.filter((place) => {
-    const haystack = normalizeSearchText(`${place.mainText} ${place.secondaryText} ${place.description}`);
-    return tokens.every((token) => haystack.includes(token));
+    const placeCat = place.category || inferCustomerPlaceCategory(`${place.mainText} ${place.description}`);
+    const haystack = normalizeSearchText(
+      `${place.mainText} ${place.secondaryText} ${place.description} ${placeCat}`
+    );
+    if (tokens.every((token) => haystack.includes(token))) return true;
+    if (queryCategory && placeCat === queryCategory && tokens.length <= 2) return true;
+    return false;
   });
 }
 
@@ -373,6 +773,7 @@ function mapNominatimToPrediction(item: NominatimItem, housePrefix: string | nul
         : item.display_name,
     lat,
     lng,
+    category: inferCustomerPlaceCategory(rawMain, [item.category || '', item.class || '', item.type || '']),
   };
 }
 
@@ -391,30 +792,87 @@ function mergePredictions(primary: PlacePrediction[], secondary: PlacePrediction
   return merged;
 }
 
-async function searchGoogleClientServices(query: string, housePrefix: string | null): Promise<PlacePrediction[]> {
+async function searchGoogleClientServices(
+  query: string,
+  housePrefix: string | null,
+  biasLocation?: LatLng
+): Promise<PlacePrediction[]> {
   if (typeof window === 'undefined') return [];
   const g = (window as any).google;
   if (!g?.maps) return [];
 
+  const collected: PlacePrediction[] = [];
+  const centerBias =
+    biasLocation && isWithinNigeriaBounds(biasLocation)
+      ? biasLocation
+      : DEFAULT_LAGOS_COORDS;
+
   try {
-    if (g.maps.places?.AutocompleteService) {
-      const service = new g.maps.places.AutocompleteService();
-      const predictions: any[] = await new Promise((resolve) => {
-        service.getPlacePredictions(
-          { input: query, componentRestrictions: { country: 'ng' } },
-          (res: any[], status: string) => {
+    // 1. PlacesService.textSearch: best for offices, stores, hospitals, hotels, restaurants, banks, pharmacies
+    if (g.maps.places?.PlacesService) {
+      const dummyEl = typeof document !== 'undefined' ? document.createElement('div') : null;
+      if (dummyEl) {
+        const placesService = new g.maps.places.PlacesService(dummyEl);
+        const textResults: any[] = await new Promise((resolve) => {
+          const req: Record<string, any> = {
+            query: `${query} Nigeria`,
+            region: 'ng',
+          };
+          if (typeof g.maps.LatLng === 'function') {
+            req.location = new g.maps.LatLng(centerBias.lat, centerBias.lng);
+            req.radius = 20000;
+          }
+          placesService.textSearch(req, (res: any[], status: string) => {
             if (status === 'OK' && Array.isArray(res)) resolve(res);
             else resolve([]);
+          });
+        });
+
+        for (const r of textResults.slice(0, 6)) {
+          const loc = r.geometry?.location;
+          const lat = loc ? (typeof loc.lat === 'function' ? loc.lat() : Number(loc.lat)) : undefined;
+          const lng = loc ? (typeof loc.lng === 'function' ? loc.lng() : Number(loc.lng)) : undefined;
+          if (lat !== undefined && lng !== undefined && !isWithinNigeriaBounds({ lat, lng })) {
+            continue;
           }
-        );
+          const mainText = String(r.name || r.formatted_address?.split(',')[0]?.trim() || query);
+          const secondaryText = String(r.formatted_address || 'Nigeria');
+          collected.push({
+            placeId: r.place_id || `gtxt_${collected.length}`,
+            mainText,
+            secondaryText,
+            description: r.formatted_address ? `${mainText}, ${r.formatted_address}` : mainText,
+            ...(lat !== undefined && lng !== undefined ? { lat, lng } : {}),
+            category: inferCustomerPlaceCategory(`${mainText} ${secondaryText}`, r.types),
+          });
+        }
+      }
+    }
+
+    // 2. AutocompleteService (all POI types + street addresses)
+    if (g.maps.places?.AutocompleteService) {
+      const service = new g.maps.places.AutocompleteService();
+      const autoReq: Record<string, any> = {
+        input: query,
+        componentRestrictions: { country: 'ng' },
+      };
+      if (typeof g.maps.LatLng === 'function') {
+        autoReq.location = new g.maps.LatLng(centerBias.lat, centerBias.lng);
+        autoReq.radius = 25000;
+      }
+      const predictions: any[] = await new Promise((resolve) => {
+        service.getPlacePredictions(autoReq, (res: any[], status: string) => {
+          if (status === 'OK' && Array.isArray(res)) resolve(res);
+          else resolve([]);
+        });
       });
       if (predictions.length > 0) {
         const geocoder = g.maps.Geocoder ? new g.maps.Geocoder() : null;
-        return await Promise.all(
+        const autoMapped = await Promise.all(
           predictions.slice(0, 5).map(async (p, idx) => {
             let lat: number | undefined;
             let lng: number | undefined;
-            if (idx < 2 && geocoder && p.place_id) {
+            if (idx < 5 && geocoder && p.place_id) {
               try {
                 const geoRes: any = await geocoder.geocode({ placeId: p.place_id });
                 const loc = geoRes?.results?.[0]?.geometry?.location;
@@ -426,16 +884,23 @@ async function searchGoogleClientServices(query: string, housePrefix: string | n
                 // Non-fatal
               }
             }
+            const mainText = p.structured_formatting?.main_text || p.description;
             return {
               placeId: p.place_id || `gp_${idx}`,
-              mainText: p.structured_formatting?.main_text || p.description,
+              mainText,
               secondaryText: p.structured_formatting?.secondary_text || 'Nigeria',
               description: p.description,
               ...(lat !== undefined && lng !== undefined ? { lat, lng } : {}),
+              category: inferCustomerPlaceCategory(`${mainText} ${p.description}`, p.types),
             };
           })
         );
+        collected.push(...autoMapped);
       }
+    }
+
+    if (collected.length > 0) {
+      return collected;
     }
 
     if (g.maps.Geocoder) {
@@ -460,23 +925,31 @@ async function searchGoogleClientServices(query: string, housePrefix: string | n
           secondaryText: formatted.split(',').slice(1, 3).join(',').trim() || 'Nigeria',
           description: formatted,
           ...(lat !== undefined && lng !== undefined ? { lat, lng } : {}),
+          category: inferCustomerPlaceCategory(formatted, r.types),
         };
       });
     }
   } catch {
     // Non-fatal Google Maps JS SDK fallback
   }
-  return [];
+  return collected;
 }
 
 async function queryPhotonPredictions(
   queryVariant: string,
   housePrefix: string | null,
-  signal: AbortSignal
+  signal: AbortSignal,
+  biasLocation?: LatLng
 ): Promise<PlacePrediction[]> {
   try {
+    const center =
+      biasLocation && isWithinNigeriaBounds(biasLocation)
+        ? biasLocation
+        : { lat: 6.5244, lng: 3.3792 };
     const res = await fetch(
-      `https://photon.komoot.io/api/?q=${encodeURIComponent(queryVariant)}&limit=6&lat=6.5244&lon=3.3792`,
+      `https://photon.komoot.io/api/?q=${encodeURIComponent(
+        queryVariant
+      )}&limit=8&lat=${center.lat}&lon=${center.lng}`,
       { signal, headers: { Accept: 'application/json' } }
     );
     if (!res.ok) return [];
@@ -512,6 +985,7 @@ async function queryPhotonPredictions(
         description: `${mainText}, ${secondaryText}`,
         lat,
         lng,
+        category: inferCustomerPlaceCategory(String(baseName), [p.osm_key || '', p.osm_value || '']),
       });
     }
     return list;
@@ -520,9 +994,15 @@ async function queryPhotonPredictions(
   }
 }
 
+export interface SearchCustomerLocationsOptions {
+  biasLocation?: LatLng;
+  category?: PlaceCategory;
+}
+
 export async function searchCustomerLocations(
   query: string,
-  externalSignal?: AbortSignal
+  externalSignal?: AbortSignal,
+  options?: SearchCustomerLocationsOptions
 ): Promise<PlacePrediction[]> {
   const trimmed = query.trim();
   if (trimmed.length < 2) return [];
@@ -543,6 +1023,10 @@ export async function searchCustomerLocations(
   const housePrefix = extractHousePrefix(trimmed);
   const queryVariants = buildCustomerQueryVariants(trimmed);
   const primarySearchQuery = queryVariants.length > 1 ? queryVariants[1]! : queryVariants[0] || trimmed;
+  const bias =
+    options?.biasLocation && isWithinNigeriaBounds(options.biasLocation)
+      ? options.biasLocation
+      : undefined;
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 4500);
@@ -553,16 +1037,29 @@ export async function searchCustomerLocations(
   }
 
   try {
-    // 1. Live Nominatim (with normalized street query so "no 8, ajegunle street..." resolves) + Photon + Backend in parallel
+    // 1. Google Places TextSearch+Autocomplete + Backend + Nominatim (viewbox) + Photon in parallel
     const backendCanTry = Date.now() - backendAutocompleteFailedAt > BACKEND_AUTOCOMPLETE_COOLDOWN_MS;
-    const osmUrl = `https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=ng&addressdetails=1&limit=6&q=${encodeURIComponent(
+    const viewboxParam = bias
+      ? `&viewbox=${(bias.lng - 0.35).toFixed(4)},${(bias.lat + 0.35).toFixed(4)},${(
+          bias.lng + 0.35
+        ).toFixed(4)},${(bias.lat - 0.35).toFixed(4)}&bounded=0`
+      : '';
+    const osmUrl = `https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=ng&addressdetails=1&extratags=1&limit=8&q=${encodeURIComponent(
       primarySearchQuery
-    )}`;
+    )}${viewboxParam}`;
+    const backendParams = new URLSearchParams({ q: trimmed });
+    if (bias) {
+      backendParams.set('lat', String(bias.lat));
+      backendParams.set('lng', String(bias.lng));
+    }
+    if (options?.category) {
+      backendParams.set('category', options.category);
+    }
 
     const [googleJsHits, backendHits, osmHits, photonHits] = await Promise.all([
-      searchGoogleClientServices(trimmed, housePrefix),
+      searchGoogleClientServices(trimmed, housePrefix, bias),
       backendCanTry
-        ? fetch(`/api/v1/maps/autocomplete?q=${encodeURIComponent(trimmed)}`, {
+        ? fetch(`/api/v1/maps/autocomplete?${backendParams.toString()}`, {
             signal: controller.signal,
           })
             .then(async (r) => {
@@ -594,7 +1091,7 @@ export async function searchCustomerLocations(
             : [];
         })
         .catch(() => [] as PlacePrediction[]),
-      queryPhotonPredictions(primarySearchQuery, housePrefix, controller.signal),
+      queryPhotonPredictions(primarySearchQuery, housePrefix, controller.signal, bias),
     ]);
 
     remotePredictions.push(...googleJsHits, ...backendHits, ...osmHits, ...photonHits);
@@ -605,7 +1102,7 @@ export async function searchCustomerLocations(
         fetch(
           `https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=ng&addressdetails=1&limit=5&q=${encodeURIComponent(
             trimmed
-          )}`,
+          )}${viewboxParam}`,
           { signal: controller.signal, headers: { Accept: 'application/json' } }
         )
           .then(async (r) => (r.ok ? ((await r.json()) as NominatimItem[]) : []))
@@ -615,7 +1112,7 @@ export async function searchCustomerLocations(
               .filter((p): p is PlacePrediction => Boolean(p))
           )
           .catch(() => [] as PlacePrediction[]),
-        queryPhotonPredictions(trimmed, housePrefix, controller.signal),
+        queryPhotonPredictions(trimmed, housePrefix, controller.signal, bias),
       ]);
       remotePredictions.push(...rawOsm, ...rawPhoton);
     }

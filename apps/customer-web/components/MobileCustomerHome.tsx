@@ -16,6 +16,7 @@ import {
 import { MobileCustomerMap, CustomerMapStyleId } from './MobileCustomerMap';
 import { LatLng, PlacePrediction } from '@logistics/shared-types';
 import {
+  CUSTOMER_POI_CATEGORIES,
   matchCuratedPlaces,
   searchCustomerLocations,
   ResolvedPinAddress,
@@ -27,6 +28,7 @@ import {
   removeRecentSearch,
   clearRecentSearches,
 } from '../lib/locationSearch';
+import { PlaceCategoryIcon, getCategoryBadgeLabel } from './PlaceCategoryIcon';
 import { isUnitTestEnv, isFetchMocked, getStoredAuth } from '../lib/runtime';
 import { CancelDeliveryModal, isOrderCancellableByCustomer } from './CancelDeliveryModal';
 
@@ -310,7 +312,9 @@ export function MobileCustomerHome({
     const controller = new AbortController();
     const timer = setTimeout(async () => {
       try {
-        const results = await searchCustomerLocations(trimmedPickupQuery, controller.signal);
+        const results = await searchCustomerLocations(trimmedPickupQuery, controller.signal, {
+          biasLocation: resolvedPickup?.location,
+        });
         if (!controller.signal.aborted) {
           setPickupSearchResults(results);
         }
@@ -416,7 +420,9 @@ export function MobileCustomerHome({
     const controller = new AbortController();
     const timer = setTimeout(async () => {
       try {
-        const results = await searchCustomerLocations(trimmedQuery, controller.signal);
+        const results = await searchCustomerLocations(trimmedQuery, controller.signal, {
+          biasLocation: resolvedPickup?.location,
+        });
         if (!controller.signal.aborted) {
           setSearchResults(results);
         }
@@ -940,7 +946,7 @@ export function MobileCustomerHome({
                         }
                       }
                     }}
-                    placeholder="Where to?"
+                    placeholder="Where to? (office, store, hospital, hotel...)"
                     aria-label="Where to destination search"
                     className="w-full bg-transparent text-[15px] font-bold text-[#18181B] placeholder:text-[#18181B] focus:outline-none py-1"
                   />
@@ -964,6 +970,41 @@ export function MobileCustomerHome({
                   <CalendarClock className="w-4 h-4 text-[#18181B]" />
                   <span>Later</span>
                 </button>
+              </div>
+
+              {/* Quick POI Category Chips */}
+              <div
+                data-testid="home-poi-category-chips"
+                className="mt-2.5 flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar animate-sheet-item"
+                style={{ animationDelay: '120ms' }}
+              >
+                {CUSTOMER_POI_CATEGORIES.map((cat) => {
+                  const isActive =
+                    trimmedQuery.toLowerCase() === cat.query.toLowerCase() ||
+                    trimmedQuery.toLowerCase() === cat.label.toLowerCase();
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      data-testid={`home-poi-chip-${cat.id}`}
+                      onClick={() => {
+                        if (sheetState === 'half') setSheetSnap('expanded');
+                        setSearchQuery(cat.query);
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 border transition cursor-pointer ${
+                        isActive
+                          ? 'bg-[#18181B] text-white border-[#18181B]'
+                          : 'bg-zinc-50 hover:bg-zinc-100 text-[#18181B] border-zinc-200'
+                      }`}
+                    >
+                      <PlaceCategoryIcon
+                        category={cat.id}
+                        className={`w-3.5 h-3.5 ${isActive ? 'text-[#FF5722]' : 'text-[#FF5722]'}`}
+                      />
+                      <span>{cat.label}</span>
+                    </button>
+                  );
+                })}
               </div>
 
               {/* Search Results / Shimmer Skeleton / Recent Searches */}
@@ -1005,12 +1046,23 @@ export function MobileCustomerHome({
                         className="w-full py-3.5 flex items-center gap-3.5 text-left hover:bg-zinc-50/70 transition active:scale-[0.99] rounded-xl px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722] cursor-pointer"
                       >
                         <div className="w-10 h-10 rounded-xl bg-[#F4F4F5] flex items-center justify-center text-[#FF5722] shrink-0">
-                          <MapPin className="w-5 h-5 stroke-[2]" />
+                          <PlaceCategoryIcon
+                            category={place.category}
+                            text={`${place.mainText} ${place.secondaryText}`}
+                            className="w-5 h-5 stroke-[2]"
+                          />
                         </div>
                         <div className="flex-1 min-w-0">
-                          <p className="text-[14px] font-semibold text-[#18181B] leading-snug truncate">
-                            {place.mainText}
-                          </p>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <p className="text-[14px] font-semibold text-[#18181B] leading-snug truncate">
+                              {place.mainText}
+                            </p>
+                            {getCategoryBadgeLabel(place.category) && (
+                              <span className="px-1.5 py-0.5 rounded-md bg-zinc-100 text-zinc-700 text-[10px] font-bold shrink-0">
+                                {getCategoryBadgeLabel(place.category)}
+                              </span>
+                            )}
+                          </div>
                           <p className="text-xs text-zinc-500 mt-0.5 truncate">
                             {place.secondaryText}
                           </p>

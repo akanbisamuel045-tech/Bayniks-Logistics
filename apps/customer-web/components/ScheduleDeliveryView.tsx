@@ -24,6 +24,7 @@ import {
   haversineDistanceMeters,
 } from '@logistics/shared-types';
 import {
+  CUSTOMER_POI_CATEGORIES,
   matchCuratedPlaces,
   searchCustomerLocations,
   loadSavedPickupPin,
@@ -32,6 +33,7 @@ import {
   RecentSearchItem,
   DEFAULT_LAGOS_COORDS,
 } from '../lib/locationSearch';
+import { PlaceCategoryIcon, getCategoryBadgeLabel } from './PlaceCategoryIcon';
 import { isUnitTestEnv, getStoredAuth } from '../lib/runtime';
 import { navigateBackOrHome } from '../lib/navigation';
 
@@ -181,16 +183,15 @@ function formatDistanceFromPickup(pickup: LatLng, target?: LatLng): string | nul
   return km < 10 ? `${km.toFixed(1)} km` : `${km.toFixed(1)} km`;
 }
 
-function getPlaceIcon(text: string, isRecent = false): React.ReactNode {
+function getPlaceIcon(text: string, isRecent = false, category?: PlacePrediction['category']): React.ReactNode {
   if (isRecent) return <Clock className="w-[18px] h-[18px] text-zinc-600" />;
-  const lower = text.toLowerCase();
-  if (lower.includes('airport') || lower.includes('terminal') || lower.includes('mma')) {
-    return <Plane className="w-[18px] h-[18px] text-zinc-600" />;
-  }
-  if (lower.includes('mall') || lower.includes('shoprite') || lower.includes('market')) {
-    return <ShoppingBag className="w-[18px] h-[18px] text-zinc-600" />;
-  }
-  return <MapPin className="w-[18px] h-[18px] text-zinc-600" />;
+  return (
+    <PlaceCategoryIcon
+      category={category}
+      text={text}
+      className="w-[18px] h-[18px] text-[#FF5722]"
+    />
+  );
 }
 
 function renderHighlighted(text: string, query: string): React.ReactNode {
@@ -330,7 +331,9 @@ export function ScheduleDeliveryView({
     searchAbortRef.current = controller;
     searchTimerRef.current = setTimeout(async () => {
       try {
-        const results = await searchCustomerLocations(trimmed, controller.signal);
+        const results = await searchCustomerLocations(trimmed, controller.signal, {
+          biasLocation: pickupLocation,
+        });
         if (!controller.signal.aborted) {
           setPredictions(results);
         }
@@ -627,7 +630,7 @@ export function ScheduleDeliveryView({
                         setActiveInput('pickup');
                         setPickupAddress(e.target.value);
                       }}
-                      placeholder="Pickup location"
+                      placeholder="Pickup (office, store, street...)"
                       aria-label="Pickup location"
                       className="w-full bg-transparent text-[15px] font-semibold text-[#18181B] placeholder:text-zinc-400 focus:outline-none py-1"
                     />
@@ -655,7 +658,7 @@ export function ScheduleDeliveryView({
                         setActiveInput('dropoff');
                         setDropoffAddress(e.target.value);
                       }}
-                      placeholder="Dropoff location"
+                      placeholder="Dropoff (office, store, hospital, hotel...)"
                       aria-label="Dropoff location"
                       className="w-full bg-transparent text-[15px] font-semibold text-[#18181B] placeholder:text-zinc-400 focus:outline-none py-1"
                     />
@@ -713,6 +716,42 @@ export function ScheduleDeliveryView({
                 </button>
               </div>
             </div>
+            {/* Quick POI Category Chips */}
+            <div
+              data-testid="route-poi-category-chips"
+              className="mt-2.5 flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar"
+            >
+              {CUSTOMER_POI_CATEGORIES.map((cat) => {
+                const isActive =
+                  activeQuery.trim().toLowerCase() === cat.query.toLowerCase() ||
+                  activeQuery.trim().toLowerCase() === cat.label.toLowerCase();
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    data-testid={`route-poi-chip-${cat.id}`}
+                    onClick={() => {
+                      if (activeInput === 'pickup') {
+                        setPickupAddress(cat.query);
+                      } else {
+                        setDropoffAddress(cat.query);
+                      }
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 border transition cursor-pointer ${
+                      isActive
+                        ? 'bg-[#18181B] text-white border-[#18181B]'
+                        : 'bg-zinc-50 hover:bg-zinc-100 text-[#18181B] border-zinc-200'
+                    }`}
+                  >
+                    <PlaceCategoryIcon
+                      category={cat.id}
+                      className="w-3.5 h-3.5 text-[#FF5722]"
+                    />
+                    <span>{cat.label}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* Search Shimmer Skeleton OR Live Predictions / Popular Lagos Places */}
@@ -746,12 +785,19 @@ export function ScheduleDeliveryView({
                       className="w-full py-3.5 flex items-center gap-3.5 text-left hover:bg-zinc-50 active:scale-[0.99] transition rounded-xl px-1 cursor-pointer"
                     >
                       <div className="w-9 h-9 rounded-xl bg-[#F4F4F5] flex items-center justify-center shrink-0">
-                        {getPlaceIcon(place.mainText)}
+                        {getPlaceIcon(place.mainText, false, place.category)}
                       </div>
                       <div className="flex-1 min-w-0">
-                        <p className="text-[14px] font-semibold text-[#18181B] leading-snug truncate">
-                          {renderHighlighted(place.mainText, activeQuery)}
-                        </p>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <p className="text-[14px] font-semibold text-[#18181B] leading-snug truncate">
+                            {renderHighlighted(place.mainText, activeQuery)}
+                          </p>
+                          {getCategoryBadgeLabel(place.category) && (
+                            <span className="px-1.5 py-0.5 rounded-md bg-zinc-100 text-zinc-700 text-[10px] font-bold shrink-0">
+                              {getCategoryBadgeLabel(place.category)}
+                            </span>
+                          )}
+                        </div>
                         <p className="text-xs text-zinc-500 mt-0.5 truncate">
                           {renderHighlighted(place.secondaryText, activeQuery)}
                         </p>
