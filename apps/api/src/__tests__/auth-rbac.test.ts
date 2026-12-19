@@ -276,5 +276,35 @@ describe('Stage 3: Authentication, Nigerian Phone Normalization, OTP & RBAC', ()
       });
     expect(nosqlRes.status).toBe(400);
   });
+
+  it('8. rejects duplicate email registration with a friendly 409 message (never leaking E11000)', async () => {
+    const firstPhone = '+2348088112201';
+    const secondPhone = '+2348088112202';
+    const dupEmail = 'duplicate.rider@bayniks.com';
+    await User.deleteMany({ phone: { $in: [firstPhone, secondPhone] } });
+    await User.deleteMany({ email: dupEmail });
+
+    const firstRes = await request(app).post('/api/v1/auth/register').send({
+      fullName: 'First Rider',
+      phone: firstPhone,
+      email: dupEmail,
+      password: 'Password123!',
+      role: 'rider',
+    });
+    expect(firstRes.status).toBe(201);
+
+    const dupRes = await request(app).post('/api/v1/auth/register').send({
+      fullName: 'Second Rider',
+      phone: secondPhone,
+      email: 'DUPLICATE.RIDER@BAYNIKS.COM',
+      password: 'Password123!',
+      role: 'rider',
+    });
+    expect(dupRes.status).toBe(409);
+    expect(dupRes.body.error).toBe(
+      'This email address is already registered. Please sign in or use another email.'
+    );
+    expect(dupRes.body.error).not.toMatch(/E11000/i);
+  });
 });
 
